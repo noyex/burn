@@ -53,7 +53,17 @@ enum AntigravityUsage {
         1417: "gemini-4-argon",
         1418: "gemini-4-argon",
         1419: "gemini-4-argon",
+        1427: "gemini-4-carbon",
+        1437: "gemini-4-carbon",
+        1525: "gemini-4-hydrogen",
+        1526: "gemini-4-hydrogen",
+        1527: "gemini-4-hydrogen",
+        1532: "gemini-4-neon",
+        1533: "gemini-4-neon",
         1537: "gemini-pro-orchestrator-neon",
+        1667: "gemini-pro-orchestrator",
+        1669: "gemini-4-hydrogen-orchestrator",
+        1681: "gemini-pro-orchestrator-argon",
     ]
 
     /// Maps an Antigravity model slug to its LiteLLM pricing key (mirrors `antigravityRateModel`).
@@ -63,9 +73,15 @@ enum AntigravityUsage {
         }
         if model == "gemini-3.7-flash-safety-le" { return "gemini-3.7-flash" }
         if model == "gemini-pro-orchestrator-neon" { return "gemini-4-neon" }
-        if model == "gemini-pro-orchestrator-g1-pro" { return "gemini-4-argon" }
+        if model == "gemini-pro-orchestrator-argon" || model == "gemini-pro-orchestrator-g1-pro" {
+            return "gemini-4-argon"
+        }
+        if model == "gemini-pro-orchestrator" { return "gemini-4-carbon" }
         var base = model
-        let suffixes = ["-extra-low", "-low", "-medium", "-high", "-tiered", "-control", "-thinking", "-agent", "-orchestrator"]
+        let suffixes = [
+            "-extra-low", "-low", "-medium", "-high", "-tiered", "-control",
+            "-thinking", "-agent", "-orchestrator", "-trial", "-n", "-r",
+        ]
         var stripped = true
         while stripped {
             stripped = false
@@ -287,9 +303,11 @@ enum AntigravityUsage {
         var owner: Int
     }
 
-    private static func rememberModel(_ map: inout [Int: String?], id: Int, model: String) {
+    static func rememberModel(_ map: inout [Int: String?], id: Int, model: String) {
         if let existing = map[id] {
-            if existing != model { map[id] = .some(nil) }
+            guard existing != model else { return }
+            if let existing, rateModel(for: existing) == rateModel(for: model) { return }
+            map[id] = .some(nil)
         } else {
             map[id] = .some(model)
         }

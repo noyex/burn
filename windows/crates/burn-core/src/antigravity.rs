@@ -42,7 +42,13 @@ fn model_id_name(id: i64) -> Option<&'static str> {
         1322 => "gemini-3.8-flash-tiered",
         1402 => "claude-opus-5-5",
         1417..=1419 => "gemini-4-argon",
+        1427 | 1437 => "gemini-4-carbon",
+        1525..=1527 => "gemini-4-hydrogen",
+        1532 | 1533 => "gemini-4-neon",
         1537 => "gemini-pro-orchestrator-neon",
+        1667 => "gemini-pro-orchestrator",
+        1669 => "gemini-4-hydrogen-orchestrator",
+        1681 => "gemini-pro-orchestrator-argon",
         _ => return None,
     })
 }
@@ -64,11 +70,26 @@ pub fn rate_model(model: &str) -> String {
     if model == "gemini-pro-orchestrator-neon" {
         return "gemini-4-neon".into();
     }
-    if model == "gemini-pro-orchestrator-g1-pro" {
+    if matches!(model, "gemini-pro-orchestrator-argon" | "gemini-pro-orchestrator-g1-pro") {
         return "gemini-4-argon".into();
     }
-    const SUFFIXES: [&str; 9] =
-        ["-extra-low", "-low", "-medium", "-high", "-tiered", "-control", "-thinking", "-agent", "-orchestrator"];
+    if model == "gemini-pro-orchestrator" {
+        return "gemini-4-carbon".into();
+    }
+    const SUFFIXES: [&str; 12] = [
+        "-extra-low",
+        "-low",
+        "-medium",
+        "-high",
+        "-tiered",
+        "-control",
+        "-thinking",
+        "-agent",
+        "-orchestrator",
+        "-trial",
+        "-n",
+        "-r",
+    ];
     let mut base = model;
     loop {
         let mut stripped = false;
@@ -392,8 +413,13 @@ struct Group {
 
 fn remember_model(map: &mut HashMap<i64, Option<String>>, id: i64, model: &str) {
     match map.get_mut(&id) {
-        Some(Some(prev)) if prev != model => *map.get_mut(&id).unwrap() = None,
-        Some(_) => {}
+        Some(slot @ Some(_)) => {
+            let prev = slot.as_deref().unwrap_or("");
+            if prev != model && rate_model(prev) != rate_model(model) {
+                *slot = None;
+            }
+        }
+        Some(None) => {}
         None => {
             map.insert(id, Some(model.to_string()));
         }
@@ -694,10 +720,26 @@ mod tests {
     fn rate_model_mappings() {
         assert_eq!(rate_model("gemini-4-neon-high"), "gemini-4-neon");
         assert_eq!(rate_model("gemini-4-hydrogen-tiered-high"), "gemini-4-hydrogen");
+        assert_eq!(rate_model("gemini-4-argon-trial"), "gemini-4-argon");
+        assert_eq!(rate_model("gemini-4-neon-n"), "gemini-4-neon");
+        assert_eq!(rate_model("gemini-4-neon-r"), "gemini-4-neon");
         assert_eq!(rate_model("gemini-pro-orchestrator-neon"), "gemini-4-neon");
+        assert_eq!(rate_model("gemini-pro-orchestrator-argon"), "gemini-4-argon");
         assert_eq!(rate_model("gemini-pro-orchestrator-g1-pro"), "gemini-4-argon");
+        assert_eq!(rate_model("gemini-pro-orchestrator"), "gemini-4-carbon");
+        assert_eq!(rate_model("gemini-4-hydrogen-orchestrator"), "gemini-4-hydrogen");
         assert_eq!(rate_model("gemini-3-flash-agent"), "gemini-3.5-flash");
         assert_eq!(rate_model("gemini-3-flash-high"), "gemini-3-flash-preview");
+    }
+
+    #[test]
+    fn remember_model_allows_same_rate_model_variants() {
+        let mut map = HashMap::new();
+        remember_model(&mut map, 1532, "gemini-4-neon");
+        remember_model(&mut map, 1532, "gemini-4-neon-high");
+        assert_eq!(map.get(&1532), Some(&Some("gemini-4-neon".to_string())));
+        remember_model(&mut map, 1532, "gemini-4-argon");
+        assert_eq!(map.get(&1532), Some(&None));
     }
 
     #[test]

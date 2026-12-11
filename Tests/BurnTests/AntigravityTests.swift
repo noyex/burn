@@ -7,11 +7,46 @@ struct AntigravityTests {
     @Test func rateModelStripsEffortAndAliases() {
         #expect(AntigravityUsage.rateModel(for: "gemini-4-neon-high") == "gemini-4-neon")
         #expect(AntigravityUsage.rateModel(for: "gemini-4-hydrogen-tiered-high") == "gemini-4-hydrogen")
+        #expect(AntigravityUsage.rateModel(for: "gemini-4-argon-trial") == "gemini-4-argon")
+        #expect(AntigravityUsage.rateModel(for: "gemini-4-neon-n") == "gemini-4-neon")
+        #expect(AntigravityUsage.rateModel(for: "gemini-4-neon-r") == "gemini-4-neon")
         #expect(AntigravityUsage.rateModel(for: "gemini-pro-orchestrator-neon") == "gemini-4-neon")
+        #expect(AntigravityUsage.rateModel(for: "gemini-pro-orchestrator-argon") == "gemini-4-argon")
         #expect(AntigravityUsage.rateModel(for: "gemini-pro-orchestrator-g1-pro") == "gemini-4-argon")
+        #expect(AntigravityUsage.rateModel(for: "gemini-pro-orchestrator") == "gemini-4-carbon")
+        #expect(AntigravityUsage.rateModel(for: "gemini-4-hydrogen-orchestrator") == "gemini-4-hydrogen")
         #expect(AntigravityUsage.rateModel(for: "gemini-3-flash-agent") == "gemini-3.5-flash")
         #expect(AntigravityUsage.rateModel(for: "gemini-3-flash-high") == "gemini-3-flash-preview")
         #expect(AntigravityUsage.rateModel(for: "gemini-3.7-flash-safety-le") == "gemini-3.7-flash")
+    }
+
+    @Test func rememberModelAllowsSameRateModelVariants() {
+        var map: [Int: String?] = [:]
+        AntigravityUsage.rememberModel(&map, id: 1532, model: "gemini-4-neon")
+        AntigravityUsage.rememberModel(&map, id: 1532, model: "gemini-4-neon-high")
+        #expect(map[1532] == .some("gemini-4-neon"))
+        AntigravityUsage.rememberModel(&map, id: 1532, model: "gemini-4-argon")
+        #expect(map[1532] == .some(nil))
+    }
+
+    @Test func contextTiersPriceLongPrompts() {
+        let doc: [String: Any] = [
+            "gemini/gemini-3.1-pro-preview": [
+                "input_cost_per_token": 2e-6,
+                "output_cost_per_token": 1.2e-5,
+                "cache_read_input_token_cost": 2e-7,
+                "input_cost_per_token_above_200k_tokens": 4e-6,
+                "output_cost_per_token_above_200k_tokens": 1.8e-5,
+                "cache_read_input_token_cost_above_200k_tokens": 4e-7,
+            ],
+        ]
+        let rates = ModelRates(table: ModelRates.parseTable(doc), overrides: [:], aliases: [:], hash: "test")
+        let short = rates.cost(model: "gemini-3.1-pro-preview", rateModel: nil, speed: .standard,
+                               uncached: 100_000, cached: 100_000, cacheCreation: 0, output: 1_000, reported: nil)
+        #expect(abs(short - (100_000 * 2e-6 + 100_000 * 2e-7 + 1_000 * 1.2e-5)) < 1e-12)
+        let long = rates.cost(model: "gemini-3.1-pro-preview", rateModel: nil, speed: .standard,
+                              uncached: 100_001, cached: 100_000, cacheCreation: 0, output: 1_000, reported: nil)
+        #expect(abs(long - (100_001 * 4e-6 + 100_000 * 4e-7 + 1_000 * 1.8e-5)) < 1e-12)
     }
 
     @Test func modelNameNormalization() {

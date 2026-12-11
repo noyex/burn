@@ -10,7 +10,7 @@ enum UsageStore {
     }
 
     /// Bump whenever parsing, ids or pricing semantics change: the importer drops and rebuilds `usage` and `files`.
-    static let schemaVersion = "4"
+    static let schemaVersion = "5"
 
     static let schema = """
     CREATE TABLE IF NOT EXISTS usage (
