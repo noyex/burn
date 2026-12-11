@@ -459,7 +459,7 @@ pub(crate) fn parse_summary(json: &Value, requested_at: i64) -> Vec<LimitWindow>
                 Some("weekly") => Some(10080),
                 _ => None,
             };
-            let raw_reset = b.get("resetTime").and_then(Value::as_str).and_then(parse_iso_ms);
+            let raw_reset = b.get("resetTime").and_then(Value::as_str).and_then(parse_iso_ms).filter(|&ms| ms > 0);
             let has_desc = b.get("description").and_then(Value::as_str).is_some();
             let resets_at = match (rem == 1.0, has_desc, window_mins, raw_reset) {
                 (true, false, Some(mins), Some(r)) if (r - requested_at - mins * 60_000).abs() <= 60_000 => None,
@@ -508,7 +508,7 @@ pub(crate) fn parse_models(json: &Value) -> Vec<LimitWindow> {
                 family.to_string()
             };
             let percent = (1.0 - rem.clamp(0.0, 1.0)) * 100.0;
-            let resets_at = quota.get("resetTime").and_then(Value::as_str).and_then(parse_iso_ms);
+            let resets_at = quota.get("resetTime").and_then(Value::as_str).and_then(parse_iso_ms).filter(|&ms| ms > 0);
             let candidate = LimitWindow { id: id.clone(), label, percent, resets_at, minor: family != "Gemini" };
             if best.get(&id).is_some_and(|prev| prev.percent >= candidate.percent) {
                 continue;

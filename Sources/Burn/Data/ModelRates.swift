@@ -10,17 +10,39 @@ struct TokenRates: Sendable, Equatable {
     }
 }
 
-/// Standard rates plus the optional fast / ultrafast tiers of one model.
+/// Speed tiers of a model (either base context or an above-Nk-tokens context tier).
+struct SpeedRates: Sendable, Equatable {
+    let standard: TokenRates
+    let fast: TokenRates?
+    let ultrafast: TokenRates?
+}
+
+/// Long-context pricing tier (e.g. `_above_200k_tokens` in LiteLLM).
+struct ContextTier: Sendable, Equatable {
+    let thresholdTokens: Int64
+    let rate: SpeedRates
+}
+
+/// Standard rates plus optional fast / ultrafast tiers and long-context tiers of one model.
 struct ModelRate: Sendable, Equatable {
     let standard: TokenRates
     let fast: TokenRates?
     let ultrafast: TokenRates?
+    let contextTiers: [ContextTier]
 
-    func rates(at speed: Speed) -> TokenRates {
+    init(standard: TokenRates, fast: TokenRates?, ultrafast: TokenRates?, contextTiers: [ContextTier] = []) {
+        self.standard = standard
+        self.fast = fast
+        self.ultrafast = ultrafast
+        self.contextTiers = contextTiers
+    }
+
+    func rates(at speed: Speed, promptTokens: Int64 = 0) -> TokenRates {
+        let tier = contextTiers.first { promptTokens > $0.thresholdTokens }?.rate
         switch speed {
-        case .standard: standard
-        case .fast: fast ?? standard
-        case .ultrafast: ultrafast ?? standard
+        case .standard: return tier?.standard ?? standard
+        case .fast: return tier?.fast ?? fast ?? tier?.standard ?? standard
+        case .ultrafast: return tier?.ultrafast ?? ultrafast ?? tier?.standard ?? standard
         }
     }
 }
@@ -52,9 +74,10 @@ struct ModelRates: Sendable {
         let reported = override == nil ? reported.flatMap { $0.isFinite ? $0 : nil } : nil
         let base: ModelRate?
         if let override { base = ModelRate(standard: override, fast: nil, ultrafast: nil) }
-        else { base = resolve(rateModel ?? model) }
+        else { base = rateModel.flatMap(resolve) ?? resolve(model) }
         guard let base else { return reported ?? 0 }
-        let r = base.rates(at: speed)
+        let promptTokens = uncached + cached + cacheCreation
+        let r = base.rates(at: speed, promptTokens: promptTokens)
         // Same summation order as T3: input + cacheRead + cacheWrite + output.
         let list = Double(uncached) * r.input + Double(cached) * r.cacheRead
             + Double(cacheCreation) * r.cacheCreation + Double(output) * r.output
@@ -74,7 +97,7 @@ struct ModelRates: Sendable {
 
     /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
     /// Bump `builtinVersion` on every change so stored costs get recomputed.
-    static let builtinVersion = "2"
+    static let builtinVersion = "3"
     static let builtin: [String: ModelRate] = {
         func rate(_ input: Double, _ output: Double, cacheRead: Double, fast: Double?) -> ModelRate {
             // Cache writes (5 min) cost 1.25x input.
@@ -108,11 +131,13 @@ struct ModelRates: Sendable {
         return d.isFinite ? d : nil
     }
 
-    /// `readTokenRates`: both input and output are required; missing cache rates scale from the standard tier,
-    /// or fall back to the plain input rate.
-    private static func readTokenRates(_ e: [String: Any], _ suffix: String, standard: TokenRates? = nil) -> TokenRates? {
+    /// `readTokenRates`: both input and output are required (unless `fallbackOutput` is supplied);
+    /// missing cache rates scale from the standard tier, or fall back to the plain input rate.
+    private static func readTokenRates(
+        _ e: [String: Any], _ suffix: String, standard: TokenRates? = nil, fallbackOutput: Double? = nil
+    ) -> TokenRates? {
         guard let input = finite(e["input_cost_per_token" + suffix]),
-              let output = finite(e["output_cost_per_token" + suffix]) else { return nil }
+              let output = finite(e["output_cost_per_token" + suffix]) ?? fallbackOutput else { return nil }
         func cache(_ name: String, _ std: KeyPath<TokenRates, Double>) -> Double {
             if let v = finite(e[name + suffix]) { return v }
             if let standard, standard.input > 0 { return standard[keyPath: std] / standard.input * input }
@@ -121,6 +146,70 @@ struct ModelRates: Sendable {
         return TokenRates(input: input, output: output,
                           cacheRead: cache("cache_read_input_token_cost", \.cacheRead),
                           cacheCreation: cache("cache_creation_input_token_cost", \.cacheCreation))
+    }
+
+    private static func readSpeedRates(_ e: [String: Any], standard: TokenRates, prefix: String = "") -> SpeedRates {
+        var multiple: Double?
+        if let specific = e["provider_specific_entry"] as? [String: Any], let f = finite(specific["fast"]), f > 0 {
+            multiple = f
+        }
+        return SpeedRates(
+            standard: standard,
+            fast: multiple.map { standard.scaled(by: $0) } ?? readTokenRates(e, prefix + "_priority", standard: standard),
+            ultrafast: readTokenRates(e, prefix + "_ultrafast", standard: standard)
+        )
+    }
+
+    private static func readContextTiers(_ e: [String: Any], standard: TokenRates) -> [ContextTier] {
+        var thresholds = Set<Int64>()
+        let head = "input_cost_per_token_above_"
+        for key in e.keys where key.hasPrefix(head) {
+            let rest = key.dropFirst(head.count)
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty, digits.count <= 7 else { continue }
+            let tail = rest.dropFirst(digits.count)
+            guard tail == "k_tokens" || tail == "k_tokens_priority" || tail == "k_tokens_ultrafast",
+                  let k = Int64(digits) else { continue }
+            thresholds.insert(k)
+        }
+        return thresholds.sorted(by: >).map { k in
+            let suffix = "_above_\(k)k_tokens"
+            let base = readTokenRates(e, suffix, standard: standard, fallbackOutput: standard.output) ?? standard
+            return ContextTier(thresholdTokens: k * 1000, rate: readSpeedRates(e, standard: base, prefix: suffix))
+        }
+    }
+
+    private static func mergeSpeedRates(_ a: SpeedRates, _ b: SpeedRates) -> SpeedRates? {
+        let fast = a.fast ?? b.fast
+        let ultrafast = a.ultrafast ?? b.ultrafast
+        guard a.standard == b.standard,
+              (b.fast == nil || fast == b.fast),
+              (b.ultrafast == nil || ultrafast == b.ultrafast) else { return nil }
+        return SpeedRates(standard: a.standard, fast: fast, ultrafast: ultrafast)
+    }
+
+    private static func mergeAliasRate(_ a: ModelRate, _ b: ModelRate) -> ModelRate? {
+        guard let speed = mergeSpeedRates(
+            SpeedRates(standard: a.standard, fast: a.fast, ultrafast: a.ultrafast),
+            SpeedRates(standard: b.standard, fast: b.fast, ultrafast: b.ultrafast)
+        ) else { return nil }
+        let tiers: [ContextTier]
+        if a.contextTiers.isEmpty {
+            tiers = b.contextTiers
+        } else if b.contextTiers.isEmpty {
+            tiers = a.contextTiers
+        } else {
+            guard a.contextTiers.count == b.contextTiers.count else { return nil }
+            var merged: [ContextTier] = []
+            merged.reserveCapacity(a.contextTiers.count)
+            for (ta, tb) in zip(a.contextTiers, b.contextTiers) {
+                guard ta.thresholdTokens == tb.thresholdTokens,
+                      let r = mergeSpeedRates(ta.rate, tb.rate) else { return nil }
+                merged.append(ContextTier(thresholdTokens: ta.thresholdTokens, rate: r))
+            }
+            tiers = merged
+        }
+        return ModelRate(standard: speed.standard, fast: speed.fast, ultrafast: speed.ultrafast, contextTiers: tiers)
     }
 
     private static let firstPartyProviders: Set<String> = [
@@ -137,12 +226,12 @@ struct ModelRates: Sendable {
                   let standard = readTokenRates(e, "") else { continue }
             let key = normalizeKey(name)
             if key.isEmpty { continue }
-            var multiple: Double?
-            if let specific = e["provider_specific_entry"] as? [String: Any], let f = finite(specific["fast"]), f > 0 { multiple = f }
+            let speed = readSpeedRates(e, standard: standard)
             table[key] = ModelRate(
-                standard: standard,
-                fast: multiple.map { standard.scaled(by: $0) } ?? readTokenRates(e, "_priority", standard: standard),
-                ultrafast: readTokenRates(e, "_ultrafast", standard: standard))
+                standard: speed.standard,
+                fast: speed.fast,
+                ultrafast: speed.ultrafast,
+                contextTiers: readContextTiers(e, standard: standard))
         }
         var candidates: [String: (rate: ModelRate?, firstParty: Bool)] = [:]
         for (key, rate) in table {
@@ -152,8 +241,8 @@ struct ModelRates: Sendable {
             if let held = candidates[alias] {
                 if firstParty && !held.firstParty {
                     candidates[alias] = (rate, true)
-                } else if firstParty == held.firstParty, let h = held.rate, h != rate {
-                    candidates[alias] = (nil, firstParty)
+                } else if firstParty == held.firstParty, let h = held.rate {
+                    candidates[alias] = (mergeAliasRate(h, rate), firstParty)
                 }
             } else {
                 candidates[alias] = (rate, firstParty)

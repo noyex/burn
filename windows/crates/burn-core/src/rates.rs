@@ -30,18 +30,39 @@ impl TokenRates {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ModelRate {
+pub struct SpeedRates {
     pub standard: TokenRates,
     pub fast: Option<TokenRates>,
     pub ultrafast: Option<TokenRates>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContextTier {
+    pub threshold_tokens: i64,
+    pub rate: SpeedRates,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelRate {
+    pub standard: TokenRates,
+    pub fast: Option<TokenRates>,
+    pub ultrafast: Option<TokenRates>,
+    pub context_tiers: Vec<ContextTier>,
+}
+
 impl ModelRate {
-    pub fn rates(&self, speed: Speed) -> TokenRates {
+    pub fn rates(&self, speed: Speed, prompt_tokens: i64) -> TokenRates {
+        let tier = self.context_tiers.iter().find(|t| prompt_tokens > t.threshold_tokens).map(|t| t.rate);
         match speed {
-            Speed::Standard => self.standard,
-            Speed::Fast => self.fast.unwrap_or(self.standard),
-            Speed::Ultrafast => self.ultrafast.unwrap_or(self.standard),
+            Speed::Standard => tier.map_or(self.standard, |t| t.standard),
+            Speed::Fast => {
+                tier.and_then(|t| t.fast).or(self.fast).or_else(|| tier.map(|t| t.standard)).unwrap_or(self.standard)
+            }
+            Speed::Ultrafast => tier
+                .and_then(|t| t.ultrafast)
+                .or(self.ultrafast)
+                .or_else(|| tier.map(|t| t.standard))
+                .unwrap_or(self.standard),
         }
     }
 }
@@ -63,7 +84,7 @@ const CACHE_MAX_AGE_SECS: f64 = 24.0 * 3600.0;
 
 /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
 /// Bump `BUILTIN_VERSION` on every change so stored costs get recomputed.
-pub const BUILTIN_VERSION: &str = "2";
+pub const BUILTIN_VERSION: &str = "3";
 
 static BUILTIN: LazyLock<HashMap<String, ModelRate>> = LazyLock::new(|| {
     let rate = |input: f64, output: f64, cache_read: f64, fast: Option<f64>| {
@@ -74,10 +95,10 @@ static BUILTIN: LazyLock<HashMap<String, ModelRate>> = LazyLock::new(|| {
             cache_read: cache_read / 1e6,
             cache_creation: input * 1.25 / 1e6,
         };
-        ModelRate { standard: std, fast: fast.map(|m| std.scaled(m)), ultrafast: None }
+        ModelRate { standard: std, fast: fast.map(|m| std.scaled(m)), ultrafast: None, context_tiers: Vec::new() }
     };
     let fable52 = rate(8.0, 40.0, 0.2, Some(2.0));
-    HashMap::from([("claude-fable-5-2".to_string(), fable52), ("claude-mythos-5-2".to_string(), fable52)])
+    HashMap::from([("claude-fable-5-2".to_string(), fable52.clone()), ("claude-mythos-5-2".to_string(), fable52)])
 });
 
 const UNPRICEABLE: [&str; 6] = ["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"];
@@ -109,11 +130,12 @@ impl ModelRates {
         let over = self.overrides.get(model.trim());
         let reported = if over.is_none() { reported.filter(|r| r.is_finite()) } else { None };
         let base = match over {
-            Some(o) => Some(ModelRate { standard: *o, fast: None, ultrafast: None }),
-            None => self.resolve(rate_model.unwrap_or(model)),
+            Some(o) => Some(ModelRate { standard: *o, fast: None, ultrafast: None, context_tiers: Vec::new() }),
+            None => rate_model.and_then(|rm| self.resolve(rm)).or_else(|| self.resolve(model)),
         };
         let Some(base) = base else { return reported.unwrap_or(0.0) };
-        let r = base.rates(speed);
+        let prompt_tokens = uncached + cached + cache_creation;
+        let r = base.rates(speed, prompt_tokens);
         // Same summation order as T3: input + cacheRead + cacheWrite + output.
         let list = uncached as f64 * r.input
             + cached as f64 * r.cache_read
@@ -129,7 +151,7 @@ impl ModelRates {
         if bare.is_empty() || UNPRICEABLE.contains(&bare) {
             return None;
         }
-        self.table.get(key.as_str()).or_else(|| BUILTIN.get(key.as_str())).or_else(|| BUILTIN.get(bare)).copied()
+        self.table.get(key.as_str()).or_else(|| BUILTIN.get(key.as_str())).or_else(|| BUILTIN.get(bare)).cloned()
     }
 
     /// T3's rates copy, then fresh Burn cache, then network, then any stale copy, then nothing. Blocking.
@@ -214,11 +236,16 @@ fn finite(v: Option<&Value>) -> Option<f64> {
     }
 }
 
-/// `readTokenRates`: both input and output are required; missing cache rates scale from the standard tier,
-/// or fall back to the plain input rate.
-fn read_token_rates(e: &Map<String, Value>, suffix: &str, standard: Option<&TokenRates>) -> Option<TokenRates> {
+/// `readTokenRates`: both input and output are required (unless `fallback_output` is supplied);
+/// missing cache rates scale from the standard tier, or fall back to the plain input rate.
+fn read_token_rates(
+    e: &Map<String, Value>,
+    suffix: &str,
+    standard: Option<&TokenRates>,
+    fallback_output: Option<f64>,
+) -> Option<TokenRates> {
     let input = finite(e.get(&format!("input_cost_per_token{suffix}")))?;
-    let output = finite(e.get(&format!("output_cost_per_token{suffix}")))?;
+    let output = finite(e.get(&format!("output_cost_per_token{suffix}"))).or(fallback_output)?;
     let cache = |name: &str, std: fn(&TokenRates) -> f64| -> f64 {
         if let Some(v) = finite(e.get(&format!("{name}{suffix}"))) {
             return v;
@@ -236,6 +263,86 @@ fn read_token_rates(e: &Map<String, Value>, suffix: &str, standard: Option<&Toke
     })
 }
 
+fn read_speed_rates(e: &Map<String, Value>, standard: TokenRates, prefix: &str) -> SpeedRates {
+    let multiple = match e.get("provider_specific_entry") {
+        Some(Value::Object(s)) => finite(s.get("fast")).filter(|f| *f > 0.0),
+        _ => None,
+    };
+    let fast = match multiple {
+        Some(m) => Some(standard.scaled(m)),
+        None => read_token_rates(e, &format!("{prefix}_priority"), Some(&standard), None),
+    };
+    let ultrafast = read_token_rates(e, &format!("{prefix}_ultrafast"), Some(&standard), None);
+    SpeedRates { standard, fast, ultrafast }
+}
+
+fn read_context_tiers(e: &Map<String, Value>, standard: TokenRates) -> Vec<ContextTier> {
+    let mut thresholds = HashSet::new();
+    const HEAD: &str = "input_cost_per_token_above_";
+    for key in e.keys() {
+        let Some(rest) = key.strip_prefix(HEAD) else { continue };
+        let digit_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digit_len == 0 || digit_len > 7 {
+            continue;
+        }
+        let (digits, tail) = rest.split_at(digit_len);
+        if matches!(tail, "k_tokens" | "k_tokens_priority" | "k_tokens_ultrafast")
+            && let Ok(k) = digits.parse::<i64>()
+        {
+            thresholds.insert(k);
+        }
+    }
+    let mut ks: Vec<i64> = thresholds.into_iter().collect();
+    ks.sort_by(|a, b| b.cmp(a));
+    ks.into_iter()
+        .map(|k| {
+            let suffix = format!("_above_{k}k_tokens");
+            let base = read_token_rates(e, &suffix, Some(&standard), Some(standard.output)).unwrap_or(standard);
+            ContextTier { threshold_tokens: k * 1000, rate: read_speed_rates(e, base, &suffix) }
+        })
+        .collect()
+}
+
+fn merge_speed_rates(a: SpeedRates, b: SpeedRates) -> Option<SpeedRates> {
+    let fast = a.fast.or(b.fast);
+    let ultrafast = a.ultrafast.or(b.ultrafast);
+    if a.standard != b.standard
+        || (b.fast.is_some() && fast != b.fast)
+        || (b.ultrafast.is_some() && ultrafast != b.ultrafast)
+    {
+        return None;
+    }
+    Some(SpeedRates { standard: a.standard, fast, ultrafast })
+}
+
+fn merge_alias_rate(a: &ModelRate, b: &ModelRate) -> Option<ModelRate> {
+    let speed = merge_speed_rates(
+        SpeedRates { standard: a.standard, fast: a.fast, ultrafast: a.ultrafast },
+        SpeedRates { standard: b.standard, fast: b.fast, ultrafast: b.ultrafast },
+    )?;
+    let context_tiers = if a.context_tiers.is_empty() {
+        b.context_tiers.clone()
+    } else if b.context_tiers.is_empty() {
+        a.context_tiers.clone()
+    } else {
+        if a.context_tiers.len() != b.context_tiers.len() {
+            return None;
+        }
+        let mut merged = Vec::with_capacity(a.context_tiers.len());
+        for (ta, tb) in a.context_tiers.iter().zip(&b.context_tiers) {
+            if ta.threshold_tokens != tb.threshold_tokens {
+                return None;
+            }
+            merged.push(ContextTier {
+                threshold_tokens: ta.threshold_tokens,
+                rate: merge_speed_rates(ta.rate, tb.rate)?,
+            });
+        }
+        merged
+    };
+    Some(ModelRate { standard: speed.standard, fast: speed.fast, ultrafast: speed.ultrafast, context_tiers })
+}
+
 const FIRST_PARTY_PROVIDERS: [&str; 7] = ["anthropic", "deepseek", "gemini", "meta", "mistral", "openai", "xai"];
 
 /// `parseRateTable` (LiteLLM document -> normalized-name table, plus bare-name aliases preferring first-party).
@@ -246,21 +353,17 @@ pub fn parse_table(document: &Map<String, Value>) -> HashMap<String, ModelRate> 
     names.sort();
     for name in names {
         let Value::Object(e) = &document[name] else { continue };
-        let Some(standard) = read_token_rates(e, "", None) else { continue };
+        let Some(standard) = read_token_rates(e, "", None, None) else { continue };
         let key = normalize_key(name);
         if key.is_empty() {
             continue;
         }
-        let multiple = match e.get("provider_specific_entry") {
-            Some(Value::Object(s)) => finite(s.get("fast")).filter(|f| *f > 0.0),
-            _ => None,
-        };
-        let fast = match multiple {
-            Some(m) => Some(standard.scaled(m)),
-            None => read_token_rates(e, "_priority", Some(&standard)),
-        };
-        let ultrafast = read_token_rates(e, "_ultrafast", Some(&standard));
-        table.insert(key, ModelRate { standard, fast, ultrafast });
+        let speed = read_speed_rates(e, standard, "");
+        let context_tiers = read_context_tiers(e, standard);
+        table.insert(
+            key,
+            ModelRate { standard: speed.standard, fast: speed.fast, ultrafast: speed.ultrafast, context_tiers },
+        );
     }
     // (None, _) = ambiguous within the same tier.
     let mut candidates: HashMap<String, (Option<ModelRate>, bool)> = HashMap::new();
@@ -273,17 +376,16 @@ pub fn parse_table(document: &Map<String, Value>) -> HashMap<String, ModelRate> 
         match candidates.get_mut(alias) {
             Some((held, held_fp)) => {
                 if first_party && !*held_fp {
-                    *held = Some(*rate);
+                    *held = Some(rate.clone());
                     *held_fp = true;
                 } else if first_party == *held_fp
-                    && let Some(h) = held
-                    && h != rate
+                    && let Some(h) = held.as_ref()
                 {
-                    *held = None;
+                    *held = merge_alias_rate(h, rate);
                 }
             }
             None => {
-                candidates.insert(alias.to_string(), (Some(*rate), first_party));
+                candidates.insert(alias.to_string(), (Some(rate.clone()), first_party));
             }
         }
     }
@@ -599,5 +701,27 @@ mod tests {
         assert!(r.table.contains_key("gpt-x"));
         assert!(ModelRates::load_t3_only(&p).is_some());
         assert!(ModelRates::load_t3_only(&tmp_paths("load-none")).is_none());
+    }
+
+    #[test]
+    fn context_tiers_price_long_prompts() {
+        let p = tmp_paths("ctx");
+        let r = ModelRates::from_document(
+            &json!({
+                "gemini/gemini-3.1-pro-preview": {
+                    "input_cost_per_token": 2e-6,
+                    "output_cost_per_token": 1.2e-5,
+                    "cache_read_input_token_cost": 2e-7,
+                    "input_cost_per_token_above_200k_tokens": 4e-6,
+                    "output_cost_per_token_above_200k_tokens": 1.8e-5,
+                    "cache_read_input_token_cost_above_200k_tokens": 4e-7
+                }
+            }),
+            &p,
+        );
+        let short = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_000, 100_000, 0, 1_000, None);
+        assert!((short - (100_000.0 * 2e-6 + 100_000.0 * 2e-7 + 1_000.0 * 1.2e-5)).abs() < 1e-12);
+        let long = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_001, 100_000, 0, 1_000, None);
+        assert!((long - (100_001.0 * 4e-6 + 100_000.0 * 4e-7 + 1_000.0 * 1.8e-5)).abs() < 1e-12);
     }
 }

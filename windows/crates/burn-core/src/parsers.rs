@@ -734,7 +734,7 @@ pub fn parse_t3_cache(path: &Path) -> io::Result<Vec<T3CacheFile>> {
     let Value::Object(d) = &root else {
         return Ok(vec![]);
     };
-    let Some(version) = num(d.get("version")).filter(|v| (4.0..=17.0).contains(v)) else { return Ok(vec![]) };
+    let Some(version) = num(d.get("version")).filter(|v| (4.0..=18.0).contains(v)) else { return Ok(vec![]) };
     let (Some(models), Some(sessions), Some(files)) =
         (string_array(d.get("models")), string_array(d.get("sessions")), obj(d.get("files")))
     else {
@@ -1009,9 +1009,11 @@ mod tests {
         assert_eq!(cx.speed, Speed::Ultrafast);
         assert_eq!(cx.project, None);
 
-        // Versions outside 4...17 decode to nothing; version 6 ignores the tier column.
+        // Versions outside 4...18 decode to nothing; version 6 ignores the tier column.
         let v18 = json.replace("\"version\": 7", "\"version\": 18");
-        assert!(parse_t3_cache(&tmp_file("t3cache18", &v18)).unwrap().is_empty());
+        assert_eq!(parse_t3_cache(&tmp_file("t3cache18", &v18)).unwrap().len(), 2);
+        let v19 = json.replace("\"version\": 7", "\"version\": 19");
+        assert!(parse_t3_cache(&tmp_file("t3cache19", &v19)).unwrap().is_empty());
         let v6 = json.replace("\"version\": 7", "\"version\": 6");
         let f6 = parse_t3_cache(&tmp_file("t3cache6", &v6)).unwrap();
         assert_eq!(f6[1].records[0].tier_turn, None);
