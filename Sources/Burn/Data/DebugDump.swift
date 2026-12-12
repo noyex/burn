@@ -121,7 +121,8 @@ func runVerifyT3() {
             }
             func price(_ r: UsageRecord) -> Double {
                 rates.cost(model: r.model, rateModel: r.rateModel, speed: r.speed, uncached: r.totals.uncached, cached: r.totals.cached,
-                           cacheCreation: r.totals.cacheCreation, output: r.totals.output, reported: r.reportedCost)
+                           cacheCreation: r.totals.cacheCreation, cacheCreation1h: r.totals.cacheCreation1h,
+                           output: r.totals.output, reported: r.reportedCost)
             }
             t.costT3 += price(a); t.costBurn += price(b)
             t.tokensT3 += a.totals.total; t.tokensBurn += b.totals.total

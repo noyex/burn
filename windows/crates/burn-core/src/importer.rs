@@ -242,22 +242,29 @@ fn bind_row(stmt: &mut Statement<'_>, r: &UsageRow) -> rusqlite::Result<usize> {
         r.cost,
         r.origin,
         r.source,
+        r.totals.cache_creation_1h,
     ])
 }
 
-/// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4 re-index only
-/// Antigravity `.db` files and scan caches so retained Claude/Codex history stays intact.
+/// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4/v5 add `cache_write_1h`
+/// and re-index files on disk and T3 scan caches in place so retained history stays intact.
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")?;
     let version: Option<String> =
         conn.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0)).optional()?;
-    if matches!(version.as_deref(), Some("3" | "4")) {
+    if matches!(version.as_deref(), Some("3" | "4" | "5")) {
         let tx = conn.transaction()?;
-        tx.execute_batch(
-            "DELETE FROM usage WHERE provider = 'antigravity'; \
-             DELETE FROM files WHERE path LIKE '%.db'; \
-             DELETE FROM meta WHERE key = 'cache_sig'",
-        )?;
+        let has_col: i64 =
+            tx.query_row("SELECT count(*) FROM pragma_table_info('usage') WHERE name='cache_write_1h'", [], |r| {
+                r.get(0)
+            })?;
+        if has_col == 0 {
+            tx.execute_batch("ALTER TABLE usage ADD COLUMN cache_write_1h INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if matches!(version.as_deref(), Some("3" | "4")) {
+            tx.execute_batch("DELETE FROM usage WHERE provider = 'antigravity'")?;
+        }
+        tx.execute_batch("DELETE FROM files; DELETE FROM meta WHERE key IN ('cache_sig', 'rates_hash')")?;
         tx.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", [SCHEMA_VERSION])?;
         tx.commit()?;
     } else if version.as_deref() != Some(SCHEMA_VERSION) {
@@ -277,7 +284,7 @@ struct Pending {
     id: String,
     request: tier::Request,
     rate_model: Option<String>,
-    tokens: [i64; 4],
+    tokens: [i64; 5],
     reported: Option<f64>,
 }
 
@@ -285,7 +292,7 @@ struct Pending {
 fn resolve_tiers(conn: &mut Connection, paths: &Paths, rates: &ModelRates) -> Result<()> {
     let pending: Vec<Pending> = {
         let mut find = conn.prepare(
-            "SELECT id, session_id, tier_turn, model, rate_model, input, cache_read, cache_write, output, reported_cost \
+            "SELECT id, session_id, tier_turn, model, rate_model, input, cache_read, cache_write, cache_write_1h, output, reported_cost \
              FROM usage WHERE tier_turn IS NOT NULL AND session_id IS NOT NULL",
         )?;
         find.query_map([], |r| {
@@ -297,8 +304,8 @@ fn resolve_tiers(conn: &mut Connection, paths: &Paths, rates: &ModelRates) -> Re
                     model: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                 },
                 rate_model: r.get(4)?,
-                tokens: [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?],
-                reported: r.get(9)?,
+                tokens: [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?],
+                reported: r.get(10)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?
@@ -331,8 +338,8 @@ fn resolve_tiers(conn: &mut Connection, paths: &Paths, rates: &ModelRates) -> Re
         let mut update = tx.prepare("UPDATE usage SET speed=?, tier_turn=NULL, cost_usd=? WHERE id=?")?;
         for p in &pending {
             let Some(&speed) = resolved.get(&p.request) else { continue };
-            let [u, c, w, o] = p.tokens;
-            let cost = rates.cost(&p.request.model, p.rate_model.as_deref(), speed, u, c, w, o, p.reported);
+            let [u, c, w, w1h, o] = p.tokens;
+            let cost = rates.cost(&p.request.model, p.rate_model.as_deref(), speed, u, c, w, w1h, o, p.reported);
             update.execute(params![speed.as_str(), cost, p.id])?;
         }
     }
@@ -356,7 +363,7 @@ fn reprice(conn: &mut Connection, rates: &ModelRates) -> Result<()> {
     }
     let changes: Vec<(String, f64)> = {
         let mut find = conn.prepare(
-            "SELECT id, model, rate_model, speed, input, cache_read, cache_write, output, reported_cost, cost_usd FROM usage",
+            "SELECT id, model, rate_model, speed, input, cache_read, cache_write, cache_write_1h, output, reported_cost, cost_usd FROM usage",
         )?;
         let rows = find.query_map([], |r| {
             let model: Option<String> = r.get(1)?;
@@ -371,8 +378,9 @@ fn reprice(conn: &mut Connection, rates: &ModelRates) -> Result<()> {
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             );
-            let old: f64 = r.get(9)?;
+            let old: f64 = r.get(10)?;
             Ok((r.get::<_, String>(0)?, cost, old))
         })?;
         let mut out = Vec::new();
