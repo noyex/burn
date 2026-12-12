@@ -47,6 +47,26 @@ struct AntigravityTests {
         let long = rates.cost(model: "gemini-3.1-pro-preview", rateModel: nil, speed: .standard,
                               uncached: 100_001, cached: 100_000, cacheCreation: 0, output: 1_000, reported: nil)
         #expect(abs(long - (100_001 * 4e-6 + 100_000 * 4e-7 + 1_000 * 1.8e-5)) < 1e-12)
+
+        // Null or zero-k tier keys must not create phantom tiers that shadow lower valid tiers.
+        let docWithNulls: [String: Any] = [
+            "gemini/gemini-3.1-pro-preview": [
+                "input_cost_per_token": 2e-6,
+                "output_cost_per_token": 1.2e-5,
+                "cache_read_input_token_cost": 2e-7,
+                "input_cost_per_token_above_0k_tokens": 9e-6,
+                "input_cost_per_token_above_200k_tokens": 4e-6,
+                "output_cost_per_token_above_200k_tokens": 1.8e-5,
+                "cache_read_input_token_cost_above_200k_tokens": 4e-7,
+                "input_cost_per_token_above_1000k_tokens": NSNull(),
+                "input_cost_per_token_above_500k_tokens_priority": 8e-6,
+            ],
+        ]
+        let ratesWithNulls = ModelRates(table: ModelRates.parseTable(docWithNulls), overrides: [:], aliases: [:], hash: "test")
+        #expect(ratesWithNulls.resolve("gemini-3.1-pro-preview")?.contextTiers.map(\.thresholdTokens) == [200_000])
+        let veryLong = ratesWithNulls.cost(model: "gemini-3.1-pro-preview", rateModel: nil, speed: .standard,
+                                           uncached: 1_100_000, cached: 0, cacheCreation: 0, output: 1_000, reported: nil)
+        #expect(abs(veryLong - (1_100_000 * 4e-6 + 1_000 * 1.8e-5)) < 1e-12)
     }
 
     @Test func modelNameNormalization() {

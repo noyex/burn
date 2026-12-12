@@ -134,14 +134,15 @@ impl ModelRates {
             None => rate_model.and_then(|rm| self.resolve(rm)).or_else(|| self.resolve(model)),
         };
         let Some(base) = base else { return reported.unwrap_or(0.0) };
-        let prompt_tokens = uncached + cached + cache_creation;
+        let prompt_tokens = uncached.saturating_add(cached).saturating_add(cache_creation);
         let r = base.rates(speed, prompt_tokens);
         // Same summation order as T3: input + cacheRead + cacheWrite + output.
         let list = uncached as f64 * r.input
             + cached as f64 * r.cache_read
             + cache_creation as f64 * r.cache_creation
             + output as f64 * r.output;
-        reported.unwrap_or(list)
+        let safe_list = if list.is_finite() { list } else { 0.0 };
+        reported.unwrap_or(safe_list)
     }
 
     /// `resolveRate`: lowercase, drop a `[1m]`-style suffix, refuse bare family names.
@@ -279,7 +280,10 @@ fn read_speed_rates(e: &Map<String, Value>, standard: TokenRates, prefix: &str) 
 fn read_context_tiers(e: &Map<String, Value>, standard: TokenRates) -> Vec<ContextTier> {
     let mut thresholds = HashSet::new();
     const HEAD: &str = "input_cost_per_token_above_";
-    for key in e.keys() {
+    for (key, value) in e {
+        if finite(Some(value)).is_none() {
+            continue;
+        }
         let Some(rest) = key.strip_prefix(HEAD) else { continue };
         let digit_len = rest.bytes().take_while(u8::is_ascii_digit).count();
         if digit_len == 0 || digit_len > 7 {
@@ -288,6 +292,7 @@ fn read_context_tiers(e: &Map<String, Value>, standard: TokenRates) -> Vec<Conte
         let (digits, tail) = rest.split_at(digit_len);
         if matches!(tail, "k_tokens" | "k_tokens_priority" | "k_tokens_ultrafast")
             && let Ok(k) = digits.parse::<i64>()
+            && k > 0
         {
             thresholds.insert(k);
         }
@@ -295,10 +300,17 @@ fn read_context_tiers(e: &Map<String, Value>, standard: TokenRates) -> Vec<Conte
     let mut ks: Vec<i64> = thresholds.into_iter().collect();
     ks.sort_by(|a, b| b.cmp(a));
     ks.into_iter()
-        .map(|k| {
+        .filter_map(|k| {
             let suffix = format!("_above_{k}k_tokens");
-            let base = read_token_rates(e, &suffix, Some(&standard), Some(standard.output)).unwrap_or(standard);
-            ContextTier { threshold_tokens: k * 1000, rate: read_speed_rates(e, base, &suffix) }
+            let tier_base = read_token_rates(e, &suffix, Some(&standard), Some(standard.output));
+            let has_explicit_speed = read_token_rates(e, &format!("{suffix}_priority"), Some(&standard), None)
+                .is_some()
+                || read_token_rates(e, &format!("{suffix}_ultrafast"), Some(&standard), None).is_some();
+            if tier_base.is_none() && !has_explicit_speed {
+                return None;
+            }
+            let base = tier_base.unwrap_or(standard);
+            Some(ContextTier { threshold_tokens: k * 1000, rate: read_speed_rates(e, base, &suffix) })
         })
         .collect()
 }
@@ -723,5 +735,28 @@ mod tests {
         assert!((short - (100_000.0 * 2e-6 + 100_000.0 * 2e-7 + 1_000.0 * 1.2e-5)).abs() < 1e-12);
         let long = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_001, 100_000, 0, 1_000, None);
         assert!((long - (100_001.0 * 4e-6 + 100_000.0 * 4e-7 + 1_000.0 * 1.8e-5)).abs() < 1e-12);
+
+        // Null, zero-k, or incomplete tier keys must not create phantom tiers that shadow lower valid tiers.
+        let r2 = ModelRates::from_document(
+            &json!({
+                "gemini/gemini-3.1-pro-preview": {
+                    "input_cost_per_token": 2e-6,
+                    "output_cost_per_token": 1.2e-5,
+                    "cache_read_input_token_cost": 2e-7,
+                    "input_cost_per_token_above_0k_tokens": 9e-6,
+                    "input_cost_per_token_above_200k_tokens": 4e-6,
+                    "output_cost_per_token_above_200k_tokens": 1.8e-5,
+                    "cache_read_input_token_cost_above_200k_tokens": 4e-7,
+                    "input_cost_per_token_above_1000k_tokens": null,
+                    "input_cost_per_token_above_500k_tokens_priority": 8e-6
+                }
+            }),
+            &p,
+        );
+        let tiers: Vec<i64> =
+            r2.resolve("gemini-3.1-pro-preview").unwrap().context_tiers.iter().map(|t| t.threshold_tokens).collect();
+        assert_eq!(tiers, vec![200_000]);
+        let very_long = r2.cost("gemini-3.1-pro-preview", None, Speed::Standard, 1_100_000, 0, 0, 1_000, None);
+        assert!((very_long - (1_100_000.0 * 4e-6 + 1_000.0 * 1.8e-5)).abs() < 1e-12);
     }
 }

@@ -76,13 +76,20 @@ struct ModelRates: Sendable {
         if let override { base = ModelRate(standard: override, fast: nil, ultrafast: nil) }
         else { base = rateModel.flatMap(resolve) ?? resolve(model) }
         guard let base else { return reported ?? 0 }
-        let promptTokens = uncached + cached + cacheCreation
+        let promptTokens = Self.saturatingAdd(Self.saturatingAdd(uncached, cached), cacheCreation)
         let r = base.rates(at: speed, promptTokens: promptTokens)
         // Same summation order as T3: input + cacheRead + cacheWrite + output.
         let list = Double(uncached) * r.input + Double(cached) * r.cacheRead
             + Double(cacheCreation) * r.cacheCreation + Double(output) * r.output
-        if let reported, list <= 0 { return reported }
-        return reported ?? list
+        let safeList = list.isFinite ? list : 0
+        if let reported, safeList <= 0 { return reported }
+        return reported ?? safeList
+    }
+
+    private static func saturatingAdd(_ a: Int64, _ b: Int64) -> Int64 {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        if !overflow { return sum }
+        return b >= 0 ? Int64.max : Int64.min
     }
 
     private static let unpriceable: Set<String> = ["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"]
@@ -163,18 +170,23 @@ struct ModelRates: Sendable {
     private static func readContextTiers(_ e: [String: Any], standard: TokenRates) -> [ContextTier] {
         var thresholds = Set<Int64>()
         let head = "input_cost_per_token_above_"
-        for key in e.keys where key.hasPrefix(head) {
+        for (key, value) in e where key.hasPrefix(head) {
+            guard finite(value) != nil else { continue }
             let rest = key.dropFirst(head.count)
             let digits = rest.prefix { $0.isASCII && $0.isNumber }
             guard !digits.isEmpty, digits.count <= 7 else { continue }
             let tail = rest.dropFirst(digits.count)
             guard tail == "k_tokens" || tail == "k_tokens_priority" || tail == "k_tokens_ultrafast",
-                  let k = Int64(digits) else { continue }
+                  let k = Int64(digits), k > 0 else { continue }
             thresholds.insert(k)
         }
-        return thresholds.sorted(by: >).map { k in
+        return thresholds.sorted(by: >).compactMap { k in
             let suffix = "_above_\(k)k_tokens"
-            let base = readTokenRates(e, suffix, standard: standard, fallbackOutput: standard.output) ?? standard
+            let tierBase = readTokenRates(e, suffix, standard: standard, fallbackOutput: standard.output)
+            let hasExplicitSpeed = readTokenRates(e, suffix + "_priority", standard: standard) != nil
+                || readTokenRates(e, suffix + "_ultrafast", standard: standard) != nil
+            guard tierBase != nil || hasExplicitSpeed else { return nil }
+            let base = tierBase ?? standard
             return ContextTier(thresholdTokens: k * 1000, rate: readSpeedRates(e, standard: base, prefix: suffix))
         }
     }

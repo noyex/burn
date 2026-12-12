@@ -140,12 +140,12 @@ actor UsageImporter {
 
     // MARK: - Steps
 
-    /// Migrates the store when parsing or pricing semantics change. Upgrades from v4 re-index only
+    /// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4 re-index only
     /// Antigravity `.db` files and scan caches so retained Claude/Codex history stays intact.
     private func migrate(_ conn: SQLiteConnection) throws {
         try conn.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         let current = try conn.scalarText("SELECT value FROM meta WHERE key='schema_version'")
-        if current == "4" {
+        if current == "3" || current == "4" {
             try conn.exec("BEGIN")
             do {
                 try conn.exec("DELETE FROM usage WHERE provider = 'antigravity'; DELETE FROM files WHERE path LIKE '%.db'; DELETE FROM meta WHERE key = 'cache_sig'")
