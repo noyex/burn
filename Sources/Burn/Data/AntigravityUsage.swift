@@ -494,6 +494,7 @@ enum AntigravityUsage {
                 uncached: max(x.uncached, y.uncached),
                 cached: max(x.cached, y.cached),
                 cacheCreation: max(x.cacheCreation, y.cacheCreation),
+                cacheCreation1h: max(x.cacheCreation1h, y.cacheCreation1h),
                 output: max(x.output, y.output),
                 reasoning: max(x.reasoning, y.reasoning)
             )

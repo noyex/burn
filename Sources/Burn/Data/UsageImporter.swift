@@ -140,18 +140,18 @@ actor UsageImporter {
 
     // MARK: - Steps
 
-    /// Migrates the store when parsing or pricing semantics change. Upgrades from v4/v5 add `cache_write_1h`
+    /// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4/v5 add `cache_write_1h`
     /// and re-index files on disk and T3 scan caches in place so retained history stays intact.
     private func migrate(_ conn: SQLiteConnection) throws {
         try conn.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         let current = try conn.scalarText("SELECT value FROM meta WHERE key='schema_version'")
-        if current == "4" || current == "5" {
+        if current == "3" || current == "4" || current == "5" {
             try conn.exec("BEGIN")
             do {
                 if try conn.scalarInt("SELECT count(*) FROM pragma_table_info('usage') WHERE name='cache_write_1h'") == 0 {
                     try conn.exec("ALTER TABLE usage ADD COLUMN cache_write_1h INTEGER NOT NULL DEFAULT 0")
                 }
-                if current == "4" {
+                if current == "3" || current == "4" {
                     try conn.exec("DELETE FROM usage WHERE provider = 'antigravity'")
                 }
                 try conn.exec("DELETE FROM files; DELETE FROM meta WHERE key IN ('cache_sig', 'rates_hash')")
