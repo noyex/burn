@@ -155,4 +155,50 @@ struct AntigravityTests {
         #expect(AntigravityLimitsFetcher.parseCliToken(#"{"token":{"access_token":"a"}}"#, now: now)
             == .expired(refreshToken: nil, authMethod: nil))
     }
+
+    @Test func cacheCreation1hPricingAndBedrockAlias() {
+        let doc: [String: Any] = [
+            "anthropic.claude-opus-5-5": [
+                "input_cost_per_token": 4e-6,
+                "output_cost_per_token": 2e-5,
+                "cache_read_input_token_cost": 2e-7,
+                "cache_creation_input_token_cost": 5e-6,
+                "cache_creation_input_token_cost_above_1hr": 8e-6,
+                "provider_specific_entry": ["fast": 2],
+            ],
+        ]
+        let rates = ModelRates(table: ModelRates.parseTable(doc), overrides: [:], aliases: [:], hash: "test")
+        let std = rates.cost(model: "claude-opus-5-5", rateModel: nil, speed: .standard,
+                             uncached: 0, cached: 0, cacheCreation: 1_000_000, cacheCreation1h: 600_000,
+                             output: 0, reported: nil)
+        #expect(abs(std - (400_000 * 5e-6 + 600_000 * 8e-6)) < 1e-12)
+        let fast = rates.cost(model: "claude-opus-5-5", rateModel: nil, speed: .fast,
+                              uncached: 0, cached: 0, cacheCreation: 1_000_000, cacheCreation1h: 600_000,
+                              output: 0, reported: nil)
+        #expect(abs(fast - 2 * std) < 1e-12)
+        let clamped = rates.cost(model: "claude-opus-5-5", rateModel: nil, speed: .standard,
+                                 uncached: 0, cached: 0, cacheCreation: 500_000, cacheCreation1h: 900_000,
+                                 output: 0, reported: nil)
+        #expect(abs(clamped - 500_000 * 8e-6) < 1e-12)
+    }
+
+    @Test func claudeMergesStreamingCopies1hCacheAndAdvisorIterations() throws {
+        let content = """
+        {"type":"assistant","timestamp":"2026-01-02T03:04:05.000Z","sessionId":"s","cwd":"/p","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":300},"output_tokens":8,"iterations":[{"type":"advisor_message","model":"claude-sonnet-5-5","input_tokens":5,"cache_read_input_tokens":20,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_1h_input_tokens":40},"output_tokens":12},{"type":"other","model":"claude-sonnet-5-5","input_tokens":1,"output_tokens":1}]}}}
+        {"type":"assistant","timestamp":"2026-01-02T03:04:06.000Z","sessionId":"s","cwd":"/p","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":400},"output_tokens":250}}}
+        """
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("burn-claude-1h-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        let recs = try parseClaudeRecords(path: url.path)
+        #expect(recs.count == 2)
+        #expect(recs[0].dedupeKey == "m1:r1")
+        #expect(recs[0].totals.cacheCreation == 500)
+        #expect(recs[0].totals.cacheCreation1h == 400)
+        #expect(recs[0].totals.output == 250)
+        #expect(recs[1].dedupeKey == "m1:r1:advisor:0")
+        #expect(recs[1].model == "claude-sonnet-5-5")
+        #expect(recs[1].totals.cacheCreation1h == 40)
+        #expect(recs[1].totals.output == 12)
+    }
 }

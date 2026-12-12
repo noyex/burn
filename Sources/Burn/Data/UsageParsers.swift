@@ -10,8 +10,8 @@ enum Speed: String, Sendable {
 }
 
 struct TokenTotals: Sendable, Equatable {
-    var uncached: Int64 = 0, cached: Int64 = 0, cacheCreation: Int64 = 0, output: Int64 = 0, reasoning: Int64 = 0
-    /// Reasoning is already inside output, so it is not part of the total.
+    var uncached: Int64 = 0, cached: Int64 = 0, cacheCreation: Int64 = 0, cacheCreation1h: Int64 = 0, output: Int64 = 0, reasoning: Int64 = 0
+    /// Reasoning is already inside output and cacheCreation1h inside cacheCreation, so neither is added again.
     var total: Int64 { uncached + cached + cacheCreation + output }
 }
 
@@ -53,7 +53,8 @@ struct UsageRow: Sendable {
         rateModel = r.rateModel; tierTurn = r.tierTurn
         self.origin = origin; self.source = source
         cost = rates.cost(model: r.model, rateModel: r.rateModel, speed: r.speed, uncached: r.totals.uncached,
-                          cached: r.totals.cached, cacheCreation: r.totals.cacheCreation, output: r.totals.output,
+                          cached: r.totals.cached, cacheCreation: r.totals.cacheCreation,
+                          cacheCreation1h: r.totals.cacheCreation1h, output: r.totals.output,
                           reported: r.reportedCost)
         // Local time, like the reference importer.
         var t = time_t(tsMs / 1000)
@@ -149,38 +150,90 @@ private func tokenCount(_ v: Any?) -> Int64 {
     return n
 }
 
-private func claudeRecord(_ d: [String: Any]) -> UsageRecord? {
-    guard d["type"] as? String == "assistant", let msg = d["message"] as? [String: Any],
-          let u = msg["usage"] as? [String: Any], let ms = timestamp(d["timestamp"]),
-          let model = str(msg["model"]), !model.isEmpty, model != "<synthetic>" else { return nil }
-    let mid = str(msg["id"]), rid = str(d["requestId"])
-    let key = mid == nil && rid == nil ? nil : "\(mid ?? ""):\(rid ?? "")"
-    return UsageRecord(
-        provider: "claude", tsMs: ms, model: model, rateModel: nil, sessionId: str(d["sessionId"]) ?? "",
-        project: str(d["cwd"]),
-        totals: TokenTotals(uncached: tokenCount(u["input_tokens"]), cached: tokenCount(u["cache_read_input_tokens"]),
-                            cacheCreation: tokenCount(u["cache_creation_input_tokens"]),
-                            output: tokenCount(u["output_tokens"]), reasoning: 0),
-        reportedCost: num(d["costUSD"]), speed: str(u["speed"]) == "fast" ? .fast : .standard,
-        dedupeKey: key, tierTurn: nil)
+private func cacheCreation1h(_ u: [String: Any]) -> Int64 {
+    guard let cc = u["cache_creation"] as? [String: Any] else { return 0 }
+    return tokenCount(cc["ephemeral_1h_input_tokens"])
 }
 
-/// Records of one Claude transcript, in file order, repeats of a `dedupeKey` dropped (first kept).
+private func claudeRecords(_ d: [String: Any]) -> [UsageRecord] {
+    guard d["type"] as? String == "assistant", let msg = d["message"] as? [String: Any],
+          let u = msg["usage"] as? [String: Any], let ms = timestamp(d["timestamp"]),
+          let model = str(msg["model"]), !model.isEmpty, model != "<synthetic>" else { return [] }
+    let mid = str(msg["id"]), rid = str(d["requestId"])
+    let key = mid == nil && rid == nil ? nil : "\(mid ?? ""):\(rid ?? "")"
+    let sessionId = str(d["sessionId"]) ?? ""
+    let project = str(d["cwd"])
+    let speed: Speed = str(u["speed"]) == "fast" ? .fast : .standard
+    var out = [UsageRecord(
+        provider: "claude", tsMs: ms, model: model, rateModel: nil, sessionId: sessionId,
+        project: project,
+        totals: TokenTotals(uncached: tokenCount(u["input_tokens"]), cached: tokenCount(u["cache_read_input_tokens"]),
+                            cacheCreation: tokenCount(u["cache_creation_input_tokens"]),
+                            cacheCreation1h: cacheCreation1h(u),
+                            output: tokenCount(u["output_tokens"]), reasoning: 0),
+        reportedCost: num(d["costUSD"]), speed: speed,
+        dedupeKey: key, tierTurn: nil)]
+    if let iterations = u["iterations"] as? [Any] {
+        for (idx, item) in iterations.enumerated() {
+            guard let iter = item as? [String: Any], str(iter["type"]) == "advisor_message",
+                  let iterModel = str(iter["model"]), !iterModel.isEmpty, iterModel != "<synthetic>" else { continue }
+            out.append(UsageRecord(
+                provider: "claude", tsMs: ms, model: iterModel, rateModel: nil, sessionId: sessionId,
+                project: project,
+                totals: TokenTotals(uncached: tokenCount(iter["input_tokens"]),
+                                    cached: tokenCount(iter["cache_read_input_tokens"]),
+                                    cacheCreation: tokenCount(iter["cache_creation_input_tokens"]),
+                                    cacheCreation1h: cacheCreation1h(iter),
+                                    output: tokenCount(iter["output_tokens"]), reasoning: 0),
+                reportedCost: nil, speed: speed,
+                dedupeKey: key.map { "\($0):advisor:\(idx)" }, tierTurn: nil))
+        }
+    }
+    return out
+}
+
+/// Records of one Claude transcript, in file order, repeats of a `dedupeKey` merged by max token counts (like T3's `mergeUsageCopies`).
 func parseClaudeRecords(path: String) throws -> [UsageRecord] {
     var out: [UsageRecord] = []
     scanLines(try readFile(path), needles: ["\"usage\""]) { d in
-        if let r = claudeRecord(d) { out.append(r) }
+        out.append(contentsOf: claudeRecords(d))
     }
     return dedupeWithinFile(out)
 }
 
-/// `dedupeWithinFile`: one `seen` set over the whole file, first occurrence wins.
+/// Merges duplicate Claude streaming copies sharing a `dedupeKey`, keeping first metadata and max token / cost values.
 func dedupeWithinFile(_ records: [UsageRecord]) -> [UsageRecord] {
-    var seen = Set<String>()
-    return records.filter { r in
-        guard let k = r.dedupeKey else { return true }
-        return seen.insert(k).inserted
+    var indexByKey: [String: Int] = [:]
+    var out: [UsageRecord] = []
+    out.reserveCapacity(records.count)
+    for r in records {
+        guard let k = r.dedupeKey else { out.append(r); continue }
+        if let idx = indexByKey[k] {
+            let cur = out[idx]
+            let a = cur.totals, b = r.totals
+            let mergedTotals = TokenTotals(
+                uncached: max(a.uncached, b.uncached),
+                cached: max(a.cached, b.cached),
+                cacheCreation: max(a.cacheCreation, b.cacheCreation),
+                cacheCreation1h: max(a.cacheCreation1h, b.cacheCreation1h),
+                output: max(a.output, b.output),
+                reasoning: max(a.reasoning, b.reasoning))
+            let mergedCost: Double? = switch (cur.reportedCost, r.reportedCost) {
+            case let (x?, y?): max(x, y)
+            case let (x?, nil): x
+            case let (nil, y?): y
+            case (nil, nil): nil
+            }
+            out[idx] = UsageRecord(
+                provider: cur.provider, tsMs: cur.tsMs, model: cur.model, rateModel: cur.rateModel,
+                sessionId: cur.sessionId, project: cur.project, totals: mergedTotals,
+                reportedCost: mergedCost, speed: cur.speed, dedupeKey: cur.dedupeKey, tierTurn: cur.tierTurn)
+        } else {
+            indexByKey[k] = out.count
+            out.append(r)
+        }
     }
+    return out
 }
 
 // MARK: - Codex
@@ -397,13 +450,18 @@ func parseT3Cache(path: String) throws -> [T3CacheFile] {
                 guard let t = r[12] as? String else { return nil }
                 tier = t
             }
+            var cache1h: Int64 = 0
+            if r.count > 13, !(r[13] is NSNull) {
+                guard let d = num(r[13]), let n = toInt64(d.rounded(.towardZero)) else { return nil }
+                cache1h = max(0, n)
+            }
             let model = models[mi]
             if provider == "claude" && model == "<synthetic>" { continue }
             let sess = num(r[2]).flatMap(toInt).flatMap { $0 >= 0 && $0 < sessions.count ? sessions[$0] : nil } ?? ""
             out.append(UsageRecord(
                 provider: provider, tsMs: ts, model: model, rateModel: rateModel, sessionId: sess,
                 project: provider == "claude" ? URL(fileURLWithPath: src).deletingLastPathComponent().lastPathComponent : nil,
-                totals: TokenTotals(uncached: u, cached: c, cacheCreation: w, output: o, reasoning: re),
+                totals: TokenTotals(uncached: u, cached: c, cacheCreation: w, cacheCreation1h: cache1h, output: o, reasoning: re),
                 reportedCost: num(r[9]), speed: Speed.cacheOrder[si],
                 dedupeKey: r[8] as? String, tierTurn: tier))
         }

@@ -16,6 +16,7 @@ pub struct TokenRates {
     pub output: f64,
     pub cache_read: f64,
     pub cache_creation: f64,
+    pub cache_creation_1h: f64,
 }
 
 impl TokenRates {
@@ -25,6 +26,7 @@ impl TokenRates {
             output: self.output * m,
             cache_read: self.cache_read * m,
             cache_creation: self.cache_creation * m,
+            cache_creation_1h: self.cache_creation_1h * m,
         }
     }
 }
@@ -84,16 +86,17 @@ const CACHE_MAX_AGE_SECS: f64 = 24.0 * 3600.0;
 
 /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
 /// Bump `BUILTIN_VERSION` on every change so stored costs get recomputed.
-pub const BUILTIN_VERSION: &str = "3";
+pub const BUILTIN_VERSION: &str = "4";
 
 static BUILTIN: LazyLock<HashMap<String, ModelRate>> = LazyLock::new(|| {
     let rate = |input: f64, output: f64, cache_read: f64, fast: Option<f64>| {
-        // Cache writes (5 min) cost 1.25x input.
+        // Cache writes cost 1.25x input (5 min) and 2x input (1 h).
         let std = TokenRates {
             input: input / 1e6,
             output: output / 1e6,
             cache_read: cache_read / 1e6,
             cache_creation: input * 1.25 / 1e6,
+            cache_creation_1h: input * 2.0 / 1e6,
         };
         ModelRate { standard: std, fast: fast.map(|m| std.scaled(m)), ultrafast: None, context_tiers: Vec::new() }
     };
@@ -118,6 +121,7 @@ impl ModelRates {
         uncached: i64,
         cached: i64,
         cache_creation: i64,
+        cache_creation_1h: i64,
         output: i64,
         reported: Option<f64>,
     ) -> f64 {
@@ -136,11 +140,10 @@ impl ModelRates {
         let Some(base) = base else { return reported.unwrap_or(0.0) };
         let prompt_tokens = uncached + cached + cache_creation;
         let r = base.rates(speed, prompt_tokens);
+        let w1h = cache_creation_1h.max(0).min(cache_creation);
+        let cache_write = (cache_creation - w1h) as f64 * r.cache_creation + w1h as f64 * r.cache_creation_1h;
         // Same summation order as T3: input + cacheRead + cacheWrite + output.
-        let list = uncached as f64 * r.input
-            + cached as f64 * r.cache_read
-            + cache_creation as f64 * r.cache_creation
-            + output as f64 * r.output;
+        let list = uncached as f64 * r.input + cached as f64 * r.cache_read + cache_write + output as f64 * r.output;
         reported.unwrap_or(list)
     }
 
@@ -219,6 +222,10 @@ pub fn bare_name(key: &str) -> &str {
     }
 }
 
+pub fn bedrock_base_name(key: &str) -> &str {
+    key.strip_prefix("anthropic.").unwrap_or(key)
+}
+
 pub fn strip_variant_suffix(key: &str) -> String {
     match key.find('[') {
         Some(i) => key[..i].to_string(),
@@ -246,20 +253,22 @@ fn read_token_rates(
 ) -> Option<TokenRates> {
     let input = finite(e.get(&format!("input_cost_per_token{suffix}")))?;
     let output = finite(e.get(&format!("output_cost_per_token{suffix}"))).or(fallback_output)?;
-    let cache = |name: &str, std: fn(&TokenRates) -> f64| -> f64 {
+    let cache = |name: &str, std: fn(&TokenRates) -> f64, fallback: f64| -> f64 {
         if let Some(v) = finite(e.get(&format!("{name}{suffix}"))) {
             return v;
         }
         match standard {
             Some(s) if s.input > 0.0 => std(s) / s.input * input,
-            _ => input,
+            _ => fallback,
         }
     };
+    let cache_creation = cache("cache_creation_input_token_cost", |s| s.cache_creation, input);
     Some(TokenRates {
         input,
         output,
-        cache_read: cache("cache_read_input_token_cost", |s| s.cache_read),
-        cache_creation: cache("cache_creation_input_token_cost", |s| s.cache_creation),
+        cache_read: cache("cache_read_input_token_cost", |s| s.cache_read, input),
+        cache_creation,
+        cache_creation_1h: cache("cache_creation_input_token_cost_above_1hr", |s| s.cache_creation_1h, cache_creation),
     })
 }
 
@@ -368,11 +377,12 @@ pub fn parse_table(document: &Map<String, Value>) -> HashMap<String, ModelRate> 
     // (None, _) = ambiguous within the same tier.
     let mut candidates: HashMap<String, (Option<ModelRate>, bool)> = HashMap::new();
     for (key, rate) in &table {
-        let alias = bare_name(key);
+        let slash = key.find('/');
+        let alias = if slash.is_none() { bedrock_base_name(key) } else { bare_name(key) };
         if alias.is_empty() || alias == key || table.contains_key(alias) {
             continue;
         }
-        let first_party = key.find('/').is_some_and(|i| FIRST_PARTY_PROVIDERS.contains(&&key[..i]));
+        let first_party = slash.is_some_and(|i| FIRST_PARTY_PROVIDERS.contains(&&key[..i]));
         match candidates.get_mut(alias) {
             Some((held, held_fp)) => {
                 if first_party && !*held_fp {
@@ -418,13 +428,15 @@ fn read_settings(paths: &Paths) -> Settings {
             else {
                 continue;
             };
+            let cache_write = finite(p.get("cacheWriteCostPerMillionTokens")).unwrap_or(i) / 1e6;
             overrides.insert(
                 model.trim().to_string(),
                 TokenRates {
                     input: i / 1e6,
                     output: o / 1e6,
                     cache_read: finite(p.get("cacheReadCostPerMillionTokens")).unwrap_or(i) / 1e6,
-                    cache_creation: finite(p.get("cacheWriteCostPerMillionTokens")).unwrap_or(i) / 1e6,
+                    cache_creation: cache_write,
+                    cache_creation_1h: cache_write,
                 },
             );
         }
@@ -595,18 +607,18 @@ mod tests {
     fn list_price_and_tiers() {
         let p = tmp_paths("tiers");
         let r = ModelRates::from_document(&doc(), &p);
-        let std = r.cost("gpt-x", None, Speed::Standard, 1000, 1000, 0, 1000, None);
+        let std = r.cost("gpt-x", None, Speed::Standard, 1000, 1000, 0, 0, 1000, None);
         assert!((std - (1000.0 * 1e-6 + 1000.0 * 1e-7 + 1000.0 * 2e-6)).abs() < 1e-12);
         // Priority tier: cache read scales from standard (1e-7 / 1e-6 * 2e-6).
-        let fast = r.cost("gpt-x", None, Speed::Fast, 1000, 1000, 0, 1000, None);
+        let fast = r.cost("gpt-x", None, Speed::Fast, 1000, 1000, 0, 0, 1000, None);
         assert!((fast - (1000.0 * 2e-6 + 1000.0 * 2e-7 + 1000.0 * 4e-6)).abs() < 1e-12);
         // Fast multiple.
-        let c = r.cost("claude-y", None, Speed::Fast, 1000, 0, 0, 0, None);
+        let c = r.cost("claude-y", None, Speed::Fast, 1000, 0, 0, 0, 0, None);
         assert!((c - 1000.0 * 6e-6).abs() < 1e-12);
         // No ultrafast tier: standard.
         assert_eq!(
-            r.cost("gpt-x", None, Speed::Ultrafast, 1, 0, 0, 0, None),
-            r.cost("gpt-x", None, Speed::Standard, 1, 0, 0, 0, None)
+            r.cost("gpt-x", None, Speed::Ultrafast, 1, 0, 0, 0, 0, None),
+            r.cost("gpt-x", None, Speed::Standard, 1, 0, 0, 0, 0, None)
         );
         assert!(!r.table.contains_key("broken"));
     }
@@ -615,22 +627,22 @@ mod tests {
     fn suffix_case_and_unpriceable() {
         let p = tmp_paths("suffix");
         let r = ModelRates::from_document(&doc(), &p);
-        let a = r.cost("GPT-X[1m]", None, Speed::Standard, 1000, 0, 0, 0, None);
+        let a = r.cost("GPT-X[1m]", None, Speed::Standard, 1000, 0, 0, 0, 0, None);
         assert!(a > 0.0);
         assert!(r.resolve("opus").is_none());
         assert!(r.resolve("anthropic/Sonnet").is_none());
         assert!(r.resolve("unknown-model").is_none());
-        assert_eq!(r.cost("unknown-model", None, Speed::Standard, 1000, 0, 0, 0, Some(0.5)), 0.5);
-        assert_eq!(r.cost("unknown-model", None, Speed::Standard, 1000, 0, 0, 0, None), 0.0);
+        assert_eq!(r.cost("unknown-model", None, Speed::Standard, 1000, 0, 0, 0, 0, Some(0.5)), 0.5);
+        assert_eq!(r.cost("unknown-model", None, Speed::Standard, 1000, 0, 0, 0, 0, None), 0.0);
     }
 
     #[test]
     fn reported_cost_wins_and_rate_model() {
         let p = tmp_paths("reported");
         let r = ModelRates::from_document(&doc(), &p);
-        assert_eq!(r.cost("gpt-x", None, Speed::Standard, 1000, 0, 0, 0, Some(0.25)), 0.25);
-        assert_eq!(r.cost("gpt-x", None, Speed::Standard, 0, 0, 0, 0, Some(0.25)), 0.25);
-        let via = r.cost("whatever", Some("gpt-x"), Speed::Standard, 1000, 0, 0, 0, None);
+        assert_eq!(r.cost("gpt-x", None, Speed::Standard, 1000, 0, 0, 0, 0, Some(0.25)), 0.25);
+        assert_eq!(r.cost("gpt-x", None, Speed::Standard, 0, 0, 0, 0, 0, Some(0.25)), 0.25);
+        let via = r.cost("whatever", Some("gpt-x"), Speed::Standard, 1000, 0, 0, 0, 0, None);
         assert!((via - 1e-3).abs() < 1e-12);
     }
 
@@ -646,15 +658,15 @@ mod tests {
     fn builtin_fallback_and_table_wins() {
         let p = tmp_paths("builtin");
         let r = ModelRates::from_document(&json!({}), &p);
-        let c = r.cost("claude-fable-5-2", None, Speed::Standard, 1_000_000, 0, 0, 0, None);
+        let c = r.cost("claude-fable-5-2", None, Speed::Standard, 1_000_000, 0, 0, 0, 0, None);
         assert!((c - 8.0).abs() < 1e-9);
-        let f = r.cost("anthropic/claude-fable-5-2[1m]", None, Speed::Fast, 1_000_000, 0, 0, 0, None);
+        let f = r.cost("anthropic/claude-fable-5-2[1m]", None, Speed::Fast, 1_000_000, 0, 0, 0, 0, None);
         assert!((f - 16.0).abs() < 1e-9);
         let t = ModelRates::from_document(
             &json!({"claude-fable-5-2": {"input_cost_per_token": 1e-6, "output_cost_per_token": 1e-6}}),
             &p,
         );
-        assert!((t.cost("claude-fable-5-2", None, Speed::Standard, 1_000_000, 0, 0, 0, None) - 1.0).abs() < 1e-9);
+        assert!((t.cost("claude-fable-5-2", None, Speed::Standard, 1_000_000, 0, 0, 0, 0, None) - 1.0).abs() < 1e-9);
     }
 
     #[test]
@@ -672,13 +684,13 @@ mod tests {
         assert_eq!(r.aliases.get("b").map(String::as_str), Some("gpt-x"));
         assert!(!r.aliases.contains_key("c") && !r.aliases.contains_key("d"));
         // Override ignores the reported cost and uses per-million prices (cache defaults to input).
-        let c = r.cost("my-model", None, Speed::Standard, 1_000_000, 1_000_000, 0, 1_000_000, Some(99.0));
+        let c = r.cost("my-model", None, Speed::Standard, 1_000_000, 1_000_000, 0, 0, 1_000_000, Some(99.0));
         assert!((c - 40.0).abs() < 1e-9);
         // Alias to an overridden model.
-        let e = r.cost("e", None, Speed::Standard, 1_000_000, 0, 0, 0, None);
+        let e = r.cost("e", None, Speed::Standard, 1_000_000, 0, 0, 0, 0, None);
         assert!((e - 10.0).abs() < 1e-9);
         // Alias drops the rate model.
-        let a = r.cost("a", Some("claude-y"), Speed::Standard, 1000, 0, 0, 0, None);
+        let a = r.cost("a", Some("claude-y"), Speed::Standard, 1000, 0, 0, 0, 0, None);
         assert!((a - 1e-3).abs() < 1e-12);
     }
 
@@ -719,9 +731,36 @@ mod tests {
             }),
             &p,
         );
-        let short = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_000, 100_000, 0, 1_000, None);
+        let short = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_000, 100_000, 0, 0, 1_000, None);
         assert!((short - (100_000.0 * 2e-6 + 100_000.0 * 2e-7 + 1_000.0 * 1.2e-5)).abs() < 1e-12);
-        let long = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_001, 100_000, 0, 1_000, None);
+        let long = r.cost("gemini-3.1-pro-preview", None, Speed::Standard, 100_001, 100_000, 0, 0, 1_000, None);
         assert!((long - (100_001.0 * 4e-6 + 100_000.0 * 4e-7 + 1_000.0 * 1.8e-5)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cache_creation_1h_and_bedrock_alias() {
+        let p = tmp_paths("cw1h");
+        let r = ModelRates::from_document(
+            &json!({
+                "anthropic.claude-opus-5-5": {
+                    "input_cost_per_token": 4e-6,
+                    "output_cost_per_token": 2e-5,
+                    "cache_read_input_token_cost": 2e-7,
+                    "cache_creation_input_token_cost": 5e-6,
+                    "cache_creation_input_token_cost_above_1hr": 8e-6,
+                    "provider_specific_entry": {"fast": 2}
+                }
+            }),
+            &p,
+        );
+        // Mixed 5m (400k) and 1h (600k) cache writes priced separately; resolved via bedrock bare alias.
+        let std = r.cost("claude-opus-5-5", None, Speed::Standard, 0, 0, 1_000_000, 600_000, 0, None);
+        assert!((std - (400_000.0 * 5e-6 + 600_000.0 * 8e-6)).abs() < 1e-12);
+        // Fast tier scales both 5m and 1h cache write rates.
+        let fast = r.cost("claude-opus-5-5", None, Speed::Fast, 0, 0, 1_000_000, 600_000, 0, None);
+        assert!((fast - 2.0 * std).abs() < 1e-12);
+        // 1h count clamped to total cache creation.
+        let clamped = r.cost("claude-opus-5-5", None, Speed::Standard, 0, 0, 500_000, 900_000, 0, None);
+        assert!((clamped - (500_000.0 * 8e-6)).abs() < 1e-12);
     }
 }

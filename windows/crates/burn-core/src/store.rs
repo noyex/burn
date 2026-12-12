@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Bump whenever parsing, ids or pricing semantics change: the importer drops and rebuilds `usage` and `files`.
-pub const SCHEMA_VERSION: &str = "5";
+pub const SCHEMA_VERSION: &str = "6";
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage (
@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS usage (
   tier_turn   TEXT,               -- codex turn whose service tier is still unresolved
   cost_usd    REAL NOT NULL DEFAULT 0,
   origin      TEXT NOT NULL,      -- log | t3-cache (sorts by precedence)
-  source      TEXT
+  source      TEXT,
+  cache_write_1h INTEGER NOT NULL DEFAULT 0  -- subset of cache_write billed at the 1h TTL rate
 );
 CREATE INDEX IF NOT EXISTS usage_day ON usage(day);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts_ms);
@@ -44,7 +45,7 @@ CREATE VIEW IF NOT EXISTS daily AS
   FROM usage GROUP BY day, provider, model;
 ";
 
-pub const COLUMNS: [&str; 20] = [
+pub const COLUMNS: [&str; 21] = [
     "id",
     "provider",
     "model",
@@ -65,6 +66,7 @@ pub const COLUMNS: [&str; 20] = [
     "cost_usd",
     "origin",
     "source",
+    "cache_write_1h",
 ];
 
 pub fn open_rw(path: &Path) -> rusqlite::Result<Connection> {

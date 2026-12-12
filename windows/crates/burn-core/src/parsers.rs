@@ -4,7 +4,7 @@
 use crate::rates::ModelRates;
 use chrono::{DateTime, Local};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::Path;
 
@@ -37,12 +37,13 @@ pub struct TokenTotals {
     pub uncached: i64,
     pub cached: i64,
     pub cache_creation: i64,
+    pub cache_creation_1h: i64,
     pub output: i64,
     pub reasoning: i64,
 }
 
 impl TokenTotals {
-    /// Reasoning is already inside output, so it is not part of the total.
+    /// Reasoning is already inside output and cache_creation_1h inside cache_creation, so neither is added again.
     pub fn total(&self) -> i64 {
         self.uncached + self.cached + self.cache_creation + self.output
     }
@@ -104,6 +105,7 @@ impl UsageRow {
             r.totals.uncached,
             r.totals.cached,
             r.totals.cache_creation,
+            r.totals.cache_creation_1h,
             r.totals.output,
             r.reported_cost,
         );
@@ -263,16 +265,22 @@ fn token_count(v: Option<&Value>) -> i64 {
     }
 }
 
-fn claude_record(d: &Map<String, Value>) -> Option<UsageRecord> {
+fn cache_creation_1h(u: &Map<String, Value>) -> i64 {
+    obj(u.get("cache_creation")).map_or(0, |cc| token_count(cc.get("ephemeral_1h_input_tokens")))
+}
+
+fn claude_records(d: &Map<String, Value>) -> Vec<UsageRecord> {
     if str_of(d.get("type")) != Some("assistant") {
-        return None;
+        return Vec::new();
     }
-    let msg = obj(d.get("message"))?;
-    let u = obj(msg.get("usage"))?;
-    let ms = timestamp(d.get("timestamp"))?;
-    let model = str_of(msg.get("model"))?;
+    let (Some(msg), Some(ms)) = (obj(d.get("message")), timestamp(d.get("timestamp"))) else {
+        return Vec::new();
+    };
+    let (Some(u), Some(model)) = (obj(msg.get("usage")), str_of(msg.get("model"))) else {
+        return Vec::new();
+    };
     if model.is_empty() || model == "<synthetic>" {
-        return None;
+        return Vec::new();
     }
     let mid = str_of(msg.get("id"));
     let rid = str_of(d.get("requestId"));
@@ -281,49 +289,100 @@ fn claude_record(d: &Map<String, Value>) -> Option<UsageRecord> {
     } else {
         Some(format!("{}:{}", mid.unwrap_or(""), rid.unwrap_or("")))
     };
-    Some(UsageRecord {
+    let session_id = str_of(d.get("sessionId")).unwrap_or("").to_string();
+    let project = str_of(d.get("cwd")).map(str::to_string);
+    let speed = if str_of(u.get("speed")) == Some("fast") { Speed::Fast } else { Speed::Standard };
+    let mut out = vec![UsageRecord {
         provider: "claude".into(),
         ts_ms: ms,
         model: model.to_string(),
         rate_model: None,
-        session_id: str_of(d.get("sessionId")).unwrap_or("").to_string(),
-        project: str_of(d.get("cwd")).map(str::to_string),
+        session_id: session_id.clone(),
+        project: project.clone(),
         totals: TokenTotals {
             uncached: token_count(u.get("input_tokens")),
             cached: token_count(u.get("cache_read_input_tokens")),
             cache_creation: token_count(u.get("cache_creation_input_tokens")),
+            cache_creation_1h: cache_creation_1h(u),
             output: token_count(u.get("output_tokens")),
             reasoning: 0,
         },
         reported_cost: num(d.get("costUSD")),
-        speed: if str_of(u.get("speed")) == Some("fast") { Speed::Fast } else { Speed::Standard },
-        dedupe_key: key,
+        speed,
+        dedupe_key: key.clone(),
         tier_turn: None,
-    })
+    }];
+    if let Some(Value::Array(iterations)) = u.get("iterations") {
+        for (idx, item) in iterations.iter().enumerate() {
+            let Some(iter) = obj(Some(item)) else { continue };
+            if str_of(iter.get("type")) != Some("advisor_message") {
+                continue;
+            }
+            let Some(iter_model) = str_of(iter.get("model")).filter(|m| !m.is_empty() && *m != "<synthetic>") else {
+                continue;
+            };
+            out.push(UsageRecord {
+                provider: "claude".into(),
+                ts_ms: ms,
+                model: iter_model.to_string(),
+                rate_model: None,
+                session_id: session_id.clone(),
+                project: project.clone(),
+                totals: TokenTotals {
+                    uncached: token_count(iter.get("input_tokens")),
+                    cached: token_count(iter.get("cache_read_input_tokens")),
+                    cache_creation: token_count(iter.get("cache_creation_input_tokens")),
+                    cache_creation_1h: cache_creation_1h(iter),
+                    output: token_count(iter.get("output_tokens")),
+                    reasoning: 0,
+                },
+                reported_cost: None,
+                speed,
+                dedupe_key: key.as_ref().map(|k| format!("{k}:advisor:{idx}")),
+                tier_turn: None,
+            });
+        }
+    }
+    out
 }
 
-/// Records of one Claude transcript, in file order, repeats of a `dedupe_key` dropped (first kept).
+/// Records of one Claude transcript, in file order, repeats of a `dedupe_key` merged by max token counts (like T3's `mergeUsageCopies`).
 pub fn parse_claude_records(path: &Path) -> io::Result<Vec<UsageRecord>> {
     let data = std::fs::read(path)?;
     let mut out = Vec::new();
     scan_lines(&data, &["\"usage\""], |d| {
-        if let Some(r) = claude_record(d) {
-            out.push(r);
-        }
+        out.extend(claude_records(d));
     });
     Ok(dedupe_within_file(out))
 }
 
-/// One `seen` set over the whole file, first occurrence wins.
+/// Merges duplicate Claude streaming copies sharing a `dedupe_key`, keeping first metadata and max token / cost values.
 pub fn dedupe_within_file(records: Vec<UsageRecord>) -> Vec<UsageRecord> {
-    let mut seen: HashSet<String> = HashSet::new();
-    records
-        .into_iter()
-        .filter(|r| match &r.dedupe_key {
-            None => true,
-            Some(k) => seen.insert(k.clone()),
-        })
-        .collect()
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<UsageRecord> = Vec::with_capacity(records.len());
+    for r in records {
+        let Some(k) = r.dedupe_key.clone() else {
+            out.push(r);
+            continue;
+        };
+        if let Some(&idx) = index_by_key.get(&k) {
+            let cur = &mut out[idx];
+            cur.totals.uncached = cur.totals.uncached.max(r.totals.uncached);
+            cur.totals.cached = cur.totals.cached.max(r.totals.cached);
+            cur.totals.cache_creation = cur.totals.cache_creation.max(r.totals.cache_creation);
+            cur.totals.cache_creation_1h = cur.totals.cache_creation_1h.max(r.totals.cache_creation_1h);
+            cur.totals.output = cur.totals.output.max(r.totals.output);
+            cur.totals.reasoning = cur.totals.reasoning.max(r.totals.reasoning);
+            cur.reported_cost = match (cur.reported_cost, r.reported_cost) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+        } else {
+            index_by_key.insert(k, out.len());
+            out.push(r);
+        }
+    }
+    out
 }
 
 // MARK: Codex
@@ -554,6 +613,7 @@ fn codex_record(rec: &Map<String, Value>, s: &mut CodexScanState) -> Option<Usag
         uncached: last.input - last.cached - last.cache_write,
         cached: last.cached,
         cache_creation: last.cache_write,
+        cache_creation_1h: 0,
         output: last.output,
         reasoning: last.reasoning,
     };
@@ -663,7 +723,7 @@ fn decode_t3_rows(
     let mut out = Vec::new();
     for row in rows {
         let Value::Array(r) = row else { continue };
-        // [ts_ms, model, session, uncached, cached, cacheCreation, output, reasoning, dedupeKey, reportedCost, speed, rateModel, tierTurn?]
+        // [ts_ms, model, session, uncached, cached, cacheCreation, output, reasoning, dedupeKey, reportedCost, speed, rateModel, tierTurn?, cacheCreation1h?]
         if r.len() < 11 {
             return None;
         }
@@ -684,6 +744,11 @@ fn decode_t3_rows(
         if version >= 7.0 && r.len() > 12 && !r[12].is_null() {
             let Value::String(t) = &r[12] else { return None };
             tier = Some(t.clone());
+        }
+        let mut cache_1h = 0i64;
+        if r.len() > 13 && !r[13].is_null() {
+            let d = num(r.get(13))?;
+            cache_1h = to_i64(d.trunc())?.max(0);
         }
         let model = &models[mi];
         if provider == "claude" && model == "<synthetic>" {
@@ -708,7 +773,14 @@ fn decode_t3_rows(
             rate_model,
             session_id: sess,
             project,
-            totals: TokenTotals { uncached: u, cached: c, cache_creation: w, output: o, reasoning: re },
+            totals: TokenTotals {
+                uncached: u,
+                cached: c,
+                cache_creation: w,
+                cache_creation_1h: cache_1h,
+                output: o,
+                reasoning: re,
+            },
             reported_cost: num(r.get(9)),
             speed: Speed::CACHE_ORDER[si],
             dedupe_key: str_of(r.get(8)).map(str::to_string),
@@ -822,12 +894,36 @@ mod tests {
         );
         let recs = parse_claude_records(&tmp_file("claude", &content)).unwrap();
         assert_eq!(recs.len(), 2);
-        assert_eq!(recs[0].totals, TokenTotals { uncached: 10, cached: 0, cache_creation: 0, output: 5, reasoning: 0 });
+        // Streaming copies with the same dedupeKey merge via max token counts (like T3's mergeUsageCopies).
+        assert_eq!(
+            recs[0].totals,
+            TokenTotals { uncached: 10, cached: 0, cache_creation: 0, cache_creation_1h: 0, output: 99, reasoning: 0 }
+        );
         assert_eq!(recs[0].dedupe_key.as_deref(), Some("m1:r1"));
         assert_eq!(recs[0].reported_cost, Some(0.5));
         assert_eq!(recs[0].speed, Speed::Fast);
         assert_eq!(recs[0].project.as_deref(), Some("/p"));
         assert_eq!(recs[1].totals.output, 7);
+    }
+
+    #[test]
+    fn claude_1h_cache_and_advisor_iterations() {
+        let content = concat!(
+            r#"{"type":"assistant","timestamp":"2026-01-02T03:04:05.000Z","sessionId":"s","cwd":"/p","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":300},"output_tokens":8,"iterations":[{"type":"advisor_message","model":"claude-sonnet-5-5","input_tokens":5,"cache_read_input_tokens":20,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_1h_input_tokens":40},"output_tokens":12},{"type":"other","model":"claude-sonnet-5-5","input_tokens":1,"output_tokens":1}]}}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-01-02T03:04:06.000Z","sessionId":"s","cwd":"/p","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":400},"output_tokens":250}}}"#,
+            "\n"
+        );
+        let recs = parse_claude_records(&tmp_file("claude-1h", content)).unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].dedupe_key.as_deref(), Some("m1:r1"));
+        assert_eq!(recs[0].totals.cache_creation, 500);
+        assert_eq!(recs[0].totals.cache_creation_1h, 400);
+        assert_eq!(recs[0].totals.output, 250);
+        assert_eq!(recs[1].dedupe_key.as_deref(), Some("m1:r1:advisor:0"));
+        assert_eq!(recs[1].model, "claude-sonnet-5-5");
+        assert_eq!(recs[1].totals.cache_creation_1h, 40);
+        assert_eq!(recs[1].totals.output, 12);
     }
 
     fn tc(ts: &str, last: &str, cum: Option<&str>, window: Option<u64>) -> String {
@@ -863,7 +959,7 @@ mod tests {
         assert_eq!(recs.len(), 2);
         assert_eq!(
             recs[0].totals,
-            TokenTotals { uncached: 60, cached: 40, cache_creation: 0, output: 10, reasoning: 0 }
+            TokenTotals { uncached: 60, cached: 40, cache_creation: 0, cache_creation_1h: 0, output: 10, reasoning: 0 }
         );
         assert_eq!(recs[1].totals.uncached, 50);
         assert_eq!(recs[0].session_id, "sess");
@@ -944,7 +1040,14 @@ mod tests {
             rate_model: None,
             session_id: session.into(),
             project: None,
-            totals: TokenTotals { uncached: 1, cached: 2, cache_creation: 3, output: 4, reasoning: 5 },
+            totals: TokenTotals {
+                uncached: 1,
+                cached: 2,
+                cache_creation: 3,
+                cache_creation_1h: 0,
+                output: 4,
+                reasoning: 5,
+            },
             reported_cost: None,
             speed: Speed::Standard,
             dedupe_key: key.map(str::to_string),
@@ -997,21 +1100,29 @@ mod tests {
         assert_eq!(files[1].path, "/b/proj-dir/x.jsonl");
         let cl = &files[1];
         assert_eq!(cl.size, 10);
-        // Synthetic skipped; k1 in the tail deduped against the first.
+        // Synthetic skipped; k1 in the tail merges max token counts into the first.
         assert_eq!(cl.records.len(), 1);
         assert_eq!(cl.records[0].project.as_deref(), Some("proj-dir"));
         assert_eq!(cl.records[0].speed, Speed::Fast);
         assert_eq!(cl.records[0].reported_cost, Some(0.5));
         assert_eq!(cl.records[0].tier_turn.as_deref(), Some("turn"));
         assert_eq!(cl.records[0].session_id, "s0");
+        assert_eq!(cl.records[0].totals.output, 9);
         let cx = &files[0].records[0];
         assert_eq!(cx.rate_model.as_deref(), Some("claude-a"));
         assert_eq!(cx.speed, Speed::Ultrafast);
         assert_eq!(cx.project, None);
 
-        // Versions outside 4...18 decode to nothing; version 6 ignores the tier column.
-        let v18 = json.replace("\"version\": 7", "\"version\": 18");
-        assert_eq!(parse_t3_cache(&tmp_file("t3cache18", &v18)).unwrap().len(), 2);
+        // Versions outside 4...18 decode to nothing; version 6 ignores the tier column; v18 decodes cacheCreation1h.
+        let v18 = r#"{
+          "version": 18, "models": ["claude-a"], "sessions": ["s0"],
+          "files": {
+            "/b/proj-dir/x.jsonl": {"p":"claude","s":10,"m":5,
+              "r":[[1000,0,0,1,2,300,4,0,"k1",null,0,null,null,200]],"t":[]}
+          }}"#;
+        let f18 = parse_t3_cache(&tmp_file("t3cache18", v18)).unwrap();
+        assert_eq!(f18.len(), 1);
+        assert_eq!(f18[0].records[0].totals.cache_creation_1h, 200);
         let v19 = json.replace("\"version\": 7", "\"version\": 19");
         assert!(parse_t3_cache(&tmp_file("t3cache19", &v19)).unwrap().is_empty());
         let v6 = json.replace("\"version\": 7", "\"version\": 6");

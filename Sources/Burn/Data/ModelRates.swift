@@ -3,10 +3,19 @@ import Foundation
 
 /// Per-token prices of one speed tier.
 struct TokenRates: Sendable, Equatable {
-    let input, output, cacheRead, cacheCreation: Double
+    let input, output, cacheRead, cacheCreation, cacheCreation1h: Double
+
+    init(input: Double, output: Double, cacheRead: Double, cacheCreation: Double, cacheCreation1h: Double? = nil) {
+        self.input = input
+        self.output = output
+        self.cacheRead = cacheRead
+        self.cacheCreation = cacheCreation
+        self.cacheCreation1h = cacheCreation1h ?? cacheCreation
+    }
 
     func scaled(by m: Double) -> TokenRates {
-        TokenRates(input: input * m, output: output * m, cacheRead: cacheRead * m, cacheCreation: cacheCreation * m)
+        TokenRates(input: input * m, output: output * m, cacheRead: cacheRead * m,
+                   cacheCreation: cacheCreation * m, cacheCreation1h: cacheCreation1h * m)
     }
 }
 
@@ -66,7 +75,7 @@ struct ModelRates: Sendable {
 
     /// `priceUsage(...).costUsd`: a provider-reported cost wins; otherwise list price at the record's speed.
     func cost(model: String, rateModel: String?, speed: Speed, uncached: Int64, cached: Int64,
-              cacheCreation: Int64, output: Int64, reported: Double?) -> Double {
+              cacheCreation: Int64, cacheCreation1h: Int64 = 0, output: Int64, reported: Double?) -> Double {
         var model = model
         var rateModel = rateModel
         if let target = aliases[model] { model = target; rateModel = nil }
@@ -78,9 +87,10 @@ struct ModelRates: Sendable {
         guard let base else { return reported ?? 0 }
         let promptTokens = uncached + cached + cacheCreation
         let r = base.rates(at: speed, promptTokens: promptTokens)
+        let w1h = min(max(cacheCreation1h, 0), cacheCreation)
+        let cacheWrite = Double(cacheCreation - w1h) * r.cacheCreation + Double(w1h) * r.cacheCreation1h
         // Same summation order as T3: input + cacheRead + cacheWrite + output.
-        let list = Double(uncached) * r.input + Double(cached) * r.cacheRead
-            + Double(cacheCreation) * r.cacheCreation + Double(output) * r.output
+        let list = Double(uncached) * r.input + Double(cached) * r.cacheRead + cacheWrite + Double(output) * r.output
         if let reported, list <= 0 { return reported }
         return reported ?? list
     }
@@ -97,12 +107,13 @@ struct ModelRates: Sendable {
 
     /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
     /// Bump `builtinVersion` on every change so stored costs get recomputed.
-    static let builtinVersion = "3"
+    static let builtinVersion = "4"
     static let builtin: [String: ModelRate] = {
         func rate(_ input: Double, _ output: Double, cacheRead: Double, fast: Double?) -> ModelRate {
-            // Cache writes (5 min) cost 1.25x input.
+            // Cache writes cost 1.25x input (5 min) and 2x input (1 h).
             let std = TokenRates(input: input / 1e6, output: output / 1e6,
-                                 cacheRead: cacheRead / 1e6, cacheCreation: input * 1.25 / 1e6)
+                                 cacheRead: cacheRead / 1e6, cacheCreation: input * 1.25 / 1e6,
+                                 cacheCreation1h: input * 2.0 / 1e6)
             return ModelRate(standard: std, fast: fast.map { std.scaled(by: $0) }, ultrafast: nil)
         }
         let fable52 = rate(8, 40, cacheRead: 0.2, fast: 2)
@@ -116,6 +127,10 @@ struct ModelRates: Sendable {
     static func bareName(_ key: String) -> String {
         guard let slash = key.lastIndex(of: "/") else { return key }
         return String(key[key.index(after: slash)...])
+    }
+
+    static func bedrockBaseName(_ key: String) -> String {
+        key.hasPrefix("anthropic.") ? String(key.dropFirst("anthropic.".count)) : key
     }
 
     static func stripVariantSuffix(_ key: String) -> String {
@@ -138,14 +153,16 @@ struct ModelRates: Sendable {
     ) -> TokenRates? {
         guard let input = finite(e["input_cost_per_token" + suffix]),
               let output = finite(e["output_cost_per_token" + suffix]) ?? fallbackOutput else { return nil }
-        func cache(_ name: String, _ std: KeyPath<TokenRates, Double>) -> Double {
+        func cache(_ name: String, _ std: KeyPath<TokenRates, Double>, fallback: Double) -> Double {
             if let v = finite(e[name + suffix]) { return v }
             if let standard, standard.input > 0 { return standard[keyPath: std] / standard.input * input }
-            return input
+            return fallback
         }
+        let cacheCreation = cache("cache_creation_input_token_cost", \.cacheCreation, fallback: input)
         return TokenRates(input: input, output: output,
-                          cacheRead: cache("cache_read_input_token_cost", \.cacheRead),
-                          cacheCreation: cache("cache_creation_input_token_cost", \.cacheCreation))
+                          cacheRead: cache("cache_read_input_token_cost", \.cacheRead, fallback: input),
+                          cacheCreation: cacheCreation,
+                          cacheCreation1h: cache("cache_creation_input_token_cost_above_1hr", \.cacheCreation1h, fallback: cacheCreation))
     }
 
     private static func readSpeedRates(_ e: [String: Any], standard: TokenRates, prefix: String = "") -> SpeedRates {
@@ -235,9 +252,10 @@ struct ModelRates: Sendable {
         }
         var candidates: [String: (rate: ModelRate?, firstParty: Bool)] = [:]
         for (key, rate) in table {
-            let alias = bareName(key)
+            let slash = key.firstIndex(of: "/")
+            let alias = slash == nil ? bedrockBaseName(key) : bareName(key)
             if alias.isEmpty || alias == key || table[alias] != nil { continue }
-            let firstParty = key.firstIndex(of: "/").map { firstPartyProviders.contains(String(key[..<$0])) } ?? false
+            let firstParty = slash.map { firstPartyProviders.contains(String(key[..<$0])) } ?? false
             if let held = candidates[alias] {
                 if firstParty && !held.firstParty {
                     candidates[alias] = (rate, true)
@@ -261,10 +279,12 @@ struct ModelRates: Sendable {
         for (model, v) in root["usagePriceOverrides"] as? [String: Any] ?? [:] {
             guard let p = v as? [String: Any], let i = finite(p["inputCostPerMillionTokens"]),
                   let o = finite(p["outputCostPerMillionTokens"]) else { continue }
+            let cacheWrite = (finite(p["cacheWriteCostPerMillionTokens"]) ?? i) / 1e6
             overrides[model.trimmingCharacters(in: .whitespacesAndNewlines)] = TokenRates(
                 input: i / 1e6, output: o / 1e6,
                 cacheRead: (finite(p["cacheReadCostPerMillionTokens"]) ?? i) / 1e6,
-                cacheCreation: (finite(p["cacheWriteCostPerMillionTokens"]) ?? i) / 1e6)
+                cacheCreation: cacheWrite,
+                cacheCreation1h: cacheWrite)
         }
         // `resolveModelAliases`: follow chains, drop cycles.
         let raw = (root["usageModelAliases"] as? [String: String]) ?? [:]
