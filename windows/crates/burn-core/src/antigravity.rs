@@ -44,7 +44,8 @@ fn model_id_name(id: i64) -> Option<&'static str> {
         1417..=1419 => "gemini-4-argon",
         1427 | 1437 => "gemini-4-carbon",
         1525..=1527 => "gemini-4-hydrogen",
-        1532 | 1533 => "gemini-4-neon",
+        1530 => "gemini-4-hydrogen-tiered-high",
+        1532 | 1533 | 1535 => "gemini-4-neon",
         1537 => "gemini-pro-orchestrator-neon",
         1667 => "gemini-pro-orchestrator",
         1669 => "gemini-4-hydrogen-orchestrator",
@@ -327,6 +328,7 @@ fn decode_usage(u: &Fields<'_>) -> RawUsage {
         uncached: num_at(u, 2),
         cached: num_at(u, 5),
         cache_creation: num_at(u, 4),
+        cache_creation_1h: 0,
         output: out,
         reasoning: out.min(num_at(u, 9)),
     };
@@ -659,6 +661,7 @@ pub fn parse_database(path: &Path) -> Option<Vec<UsageRecord>> {
             uncached: x.uncached.max(y.uncached),
             cached: x.cached.max(y.cached),
             cache_creation: x.cache_creation.max(y.cache_creation),
+            cache_creation_1h: x.cache_creation_1h.max(y.cache_creation_1h),
             output: x.output.max(y.output),
             reasoning: x.reasoning.max(y.reasoning),
         };

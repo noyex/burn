@@ -194,6 +194,7 @@ fn verify_t3(paths: &Paths) {
             t.uncached,
             t.cached,
             t.cache_creation,
+            t.cache_creation_1h,
             t.output,
             r.reported_cost,
         )

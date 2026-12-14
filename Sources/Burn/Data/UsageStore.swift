@@ -10,7 +10,7 @@ enum UsageStore {
     }
 
     /// Bump whenever parsing, ids or pricing semantics change: the importer drops and rebuilds `usage` and `files`.
-    static let schemaVersion = "5"
+    static let schemaVersion = "6"
 
     static let schema = """
     CREATE TABLE IF NOT EXISTS usage (
@@ -33,7 +33,8 @@ enum UsageStore {
       tier_turn   TEXT,               -- codex turn whose service tier is still unresolved
       cost_usd    REAL NOT NULL DEFAULT 0,
       origin      TEXT NOT NULL,      -- log | t3-cache (sorts by precedence)
-      source      TEXT
+      source      TEXT,
+      cache_write_1h INTEGER NOT NULL DEFAULT 0  -- subset of cache_write billed at the 1h TTL rate
     );
     CREATE INDEX IF NOT EXISTS usage_day ON usage(day);
     CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts_ms);
@@ -50,7 +51,7 @@ enum UsageStore {
 
     static let columns = ["id", "provider", "model", "ts_ms", "ts", "day", "session_id", "project", "input",
                           "cache_read", "cache_write", "output", "reasoning", "speed", "reported_cost", "rate_model",
-                          "tier_turn", "cost_usd", "origin", "source"]
+                          "tier_turn", "cost_usd", "origin", "source", "cache_write_1h"]
 }
 
 /// Thin read/write SQLite connection. Not thread safe; own it from a single isolation domain.

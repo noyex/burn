@@ -440,6 +440,7 @@ pub fn parse_scope_pages(
                 uncached: positive_trunc_i64(tu.and_then(|m| m.get("inputTokens"))),
                 cached: positive_trunc_i64(tu.and_then(|m| m.get("cacheReadTokens"))),
                 cache_creation: positive_trunc_i64(tu.and_then(|m| m.get("cacheWriteTokens"))),
+                cache_creation_1h: 0,
                 output: positive_trunc_i64(tu.and_then(|m| m.get("outputTokens"))),
                 reasoning: 0,
             };
@@ -605,7 +606,7 @@ pub fn parse_t3_account_cache_bytes(bytes: &[u8]) -> Vec<AccountBatch> {
                 rate_model: Some(rate_model(model)),
                 session_id: session_id.to_string(),
                 project: None,
-                totals: TokenTotals { uncached, cached, cache_creation, output, reasoning: 0 },
+                totals: TokenTotals { uncached, cached, cache_creation, cache_creation_1h: 0, output, reasoning: 0 },
                 reported_cost,
                 speed: Speed::Standard,
                 dedupe_key,
@@ -713,7 +714,14 @@ mod tests {
 
     #[test]
     fn billed_event_identity_matches_v8() {
-        let totals = TokenTotals { uncached: 42211, cached: 32064, cache_creation: 0, output: 10314, reasoning: 0 };
+        let totals = TokenTotals {
+            uncached: 42211,
+            cached: 32064,
+            cache_creation: 0,
+            cache_creation_1h: 0,
+            output: 10314,
+            reasoning: 0,
+        };
         let ident = billed_event_identity(
             None,
             1_794_271_680_917,

@@ -58,19 +58,26 @@ final class AppModel {
     @ObservationIgnored private var refreshingLimits = false
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var checkingUpdates = false
+    @ObservationIgnored private var importingUsage = true
 
     init() {
         shelf = ShelfStore(settings: settings)
     }
 
-    func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true) {
+    func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
         shelf.start(capturing: capturingClipboard)
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
         system.watchAlerts(settings.resourceAlerts)
+        self.importingUsage = importingUsage
         Task { await refreshLimits() }
-        Task { await loadUsage(); await sync() }
+        Task {
+            await loadUsage()
+            if importingUsage { await sync() }
+        }
         schedule(every: 120) { [weak self] in await self?.refreshLimits() }
-        schedule(every: 300) { [weak self] in await self?.sync() }
+        if importingUsage {
+            schedule(every: 300) { [weak self] in await self?.sync() }
+        }
         self.checkingUpdates = checkingUpdates
         if checkingUpdates {
             // Same schedule as the Windows app: a minute in, so the first check doesn't compete
@@ -97,7 +104,7 @@ final class AppModel {
         if (limitsFetchedAt.map { Date.now.timeIntervalSince($0) > 30 }) ?? true {
             Task { await refreshLimits() }
         }
-        if (lastSync.map { Date.now.timeIntervalSince($0) > 60 }) ?? true {
+        if importingUsage, (lastSync.map { Date.now.timeIntervalSince($0) > 60 }) ?? true {
             Task { await sync() }
         }
         // A release shows up the next time the user looks, not hours later.

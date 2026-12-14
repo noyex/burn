@@ -42,7 +42,10 @@ actor UsageImporter {
         let conn = try SQLiteConnection(path: UsageStore.dbPath)
         _ = try conn.scalarText("PRAGMA journal_mode=WAL")
         try conn.exec("PRAGMA synchronous=NORMAL")
-        try migrate(conn)
+        guard try Self.migrate(conn) else {
+            let existing = try conn.scalarInt("SELECT count(*) FROM usage")
+            return (0, 0, existing)
+        }
         let before = try conn.scalarInt("SELECT count(*) FROM usage")
 
         let rates = await ModelRates.load()
@@ -103,7 +106,12 @@ actor UsageImporter {
         // for retained history), and never override log rows. Their rows depend only on the cache files and on which
         // log paths exist, so nothing is re-read when neither changed and no log was (re)parsed.
         var covered = Set(all.map(\.path))
-        let cacheSig = Self.digest(caches.map { "\($0.path)|\($0.size)|\($0.mtime)" } + ["--"] + covered.sorted())
+        let cacheSig = Self.digest(
+            ["t3-cache-v\(maxT3CacheVersion)"]
+            + caches.map { "\($0.path)|\($0.size)|\($0.mtime)" }
+            + ["--"]
+            + covered.sorted()
+        )
         if jobs.isEmpty, try conn.scalarText("SELECT value FROM meta WHERE key='cache_sig'") == cacheSig {
             done += caches.count
             progress(ImportProgress(done: done, total: total))
@@ -164,15 +172,26 @@ actor UsageImporter {
 
     // MARK: - Steps
 
-    /// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4 re-index only
-    /// Antigravity `.db` files and scan caches so retained Claude/Codex history stays intact.
-    private func migrate(_ conn: SQLiteConnection) throws {
+    /// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4/v5 add `cache_write_1h`
+    /// and re-index files on disk and T3 scan caches in place so retained history stays intact.
+    /// Returns `false` if the database has a newer schema version than this build and must be left untouched.
+    static func migrate(_ conn: SQLiteConnection) throws -> Bool {
         try conn.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         let current = try conn.scalarText("SELECT value FROM meta WHERE key='schema_version'")
-        if current == "3" || current == "4" {
+        if let cur = current.flatMap(Int.init), let target = Int(UsageStore.schemaVersion), cur > target {
+            NSLog("Burn: skipping import (usage.sqlite schema v\(cur) is newer than v\(target))")
+            return false
+        }
+        if current == "3" || current == "4" || current == "5" {
             try conn.exec("BEGIN")
             do {
-                try conn.exec("DELETE FROM usage WHERE provider = 'antigravity'; DELETE FROM files WHERE path LIKE '%.db'; DELETE FROM meta WHERE key = 'cache_sig'")
+                if try conn.scalarInt("SELECT count(*) FROM pragma_table_info('usage') WHERE name='cache_write_1h'") == 0 {
+                    try conn.exec("ALTER TABLE usage ADD COLUMN cache_write_1h INTEGER NOT NULL DEFAULT 0")
+                }
+                if current == "3" || current == "4" {
+                    try conn.exec("DELETE FROM usage WHERE provider = 'antigravity'")
+                }
+                try conn.exec("DELETE FROM files; DELETE FROM meta WHERE key IN ('cache_sig', 'rates_hash')")
                 try conn.exec("INSERT OR REPLACE INTO meta VALUES ('schema_version', '\(UsageStore.schemaVersion)')")
                 try conn.exec("COMMIT")
             } catch {
@@ -192,6 +211,7 @@ actor UsageImporter {
             }
         }
         try conn.exec(UsageStore.schema)
+        return true
     }
 
     /// Incrementally syncs Cursor billed usage events from Cursor's DashboardService API.
@@ -257,14 +277,14 @@ actor UsageImporter {
 
     /// Fills in the speed of Codex turns that carry no `thread_settings_applied`, from T3's database.
     private func resolveTiers(_ conn: SQLiteConnection, _ rates: ModelRates) throws {
-        let find = try conn.prepare("SELECT id, session_id, tier_turn, model, rate_model, input, cache_read, cache_write, output, reported_cost FROM usage WHERE tier_turn IS NOT NULL AND session_id IS NOT NULL")
+        let find = try conn.prepare("SELECT id, session_id, tier_turn, model, rate_model, input, cache_read, cache_write, cache_write_1h, output, reported_cost FROM usage WHERE tier_turn IS NOT NULL AND session_id IS NOT NULL")
         struct Pending { let id, session, turn, model: String; let rateModel: String?; let t: [Int64]; let reported: Double? }
         var pending: [Pending] = []
         while sqlite3_step(find) == SQLITE_ROW {
             func t(_ i: Int32) -> String? { sqlite3_column_text(find, i).map { String(cString: $0) } }
             pending.append(Pending(id: t(0)!, session: t(1)!, turn: t(2)!, model: t(3) ?? "", rateModel: t(4),
-                                   t: (5...8).map { sqlite3_column_int64(find, Int32($0)) },
-                                   reported: sqlite3_column_type(find, 9) == SQLITE_NULL ? nil : sqlite3_column_double(find, 9)))
+                                   t: (5...9).map { sqlite3_column_int64(find, Int32($0)) },
+                                   reported: sqlite3_column_type(find, 10) == SQLITE_NULL ? nil : sqlite3_column_double(find, 10)))
         }
         sqlite3_finalize(find)
         guard !pending.isEmpty else { return }
@@ -287,7 +307,7 @@ actor UsageImporter {
             for p in pending {
                 guard let speed = resolved[CodexTierResolver.Request(session: p.session, turn: p.turn, model: p.model)] else { continue }
                 let cost = rates.cost(model: p.model, rateModel: p.rateModel, speed: speed, uncached: p.t[0], cached: p.t[1],
-                                      cacheCreation: p.t[2], output: p.t[3], reported: p.reported)
+                                      cacheCreation: p.t[2], cacheCreation1h: p.t[3], output: p.t[4], reported: p.reported)
                 bindText(update, 1, speed.rawValue); sqlite3_bind_double(update, 2, cost); bindText(update, 3, p.id)
                 try conn.run(update)
             }
@@ -308,7 +328,7 @@ actor UsageImporter {
             try conn.exec("DELETE FROM meta WHERE key='rates_hash'")
             return
         }
-        let find = try conn.prepare("SELECT id, model, rate_model, speed, input, cache_read, cache_write, output, reported_cost, cost_usd FROM usage")
+        let find = try conn.prepare("SELECT id, model, rate_model, speed, input, cache_read, cache_write, cache_write_1h, output, reported_cost, cost_usd FROM usage")
         let update = try conn.prepare("UPDATE usage SET cost_usd=? WHERE id=?")
         defer { sqlite3_finalize(update) }
         var changes: [(String, Double)] = []
@@ -317,9 +337,10 @@ actor UsageImporter {
             let cost = rates.cost(
                 model: t(1) ?? "", rateModel: t(2), speed: Speed(rawValue: t(3) ?? "") ?? .standard,
                 uncached: sqlite3_column_int64(find, 4), cached: sqlite3_column_int64(find, 5),
-                cacheCreation: sqlite3_column_int64(find, 6), output: sqlite3_column_int64(find, 7),
-                reported: sqlite3_column_type(find, 8) == SQLITE_NULL ? nil : sqlite3_column_double(find, 8))
-            if cost != sqlite3_column_double(find, 9) { changes.append((t(0)!, cost)) }
+                cacheCreation: sqlite3_column_int64(find, 6), cacheCreation1h: sqlite3_column_int64(find, 7),
+                output: sqlite3_column_int64(find, 8),
+                reported: sqlite3_column_type(find, 9) == SQLITE_NULL ? nil : sqlite3_column_double(find, 9))
+            if cost != sqlite3_column_double(find, 10) { changes.append((t(0)!, cost)) }
         }
         sqlite3_finalize(find)
         try conn.exec("BEGIN")
@@ -423,6 +444,7 @@ actor UsageImporter {
         if let c = r.reportedCost { sqlite3_bind_double(s, 15, c) } else { sqlite3_bind_null(s, 15) }
         bindText(s, 16, r.rateModel); bindText(s, 17, r.tierTurn)
         sqlite3_bind_double(s, 18, r.cost); bindText(s, 19, r.origin); bindText(s, 20, r.source)
+        sqlite3_bind_int64(s, 21, r.totals.cacheCreation1h)
     }
 }
 
