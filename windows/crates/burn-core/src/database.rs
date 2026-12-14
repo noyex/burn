@@ -92,9 +92,6 @@ impl UsageDatabase {
             while let Some(r) = rows.next()? {
                 let provider: Option<String> = r.get(1)?;
                 let Some(p) = provider.as_deref().and_then(ProviderId::parse) else { continue };
-                if p == ProviderId::Cursor {
-                    continue;
-                }
                 let ts: i64 = r.get(0)?;
                 let cost: f64 = r.get(2)?;
                 // Last bucket whose start <= ts.

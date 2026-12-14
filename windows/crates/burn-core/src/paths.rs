@@ -15,6 +15,7 @@ pub struct Paths {
     /// Roaming app data (`%APPDATA%`), where Cursor keeps its state. macOS: `~/Library/Application Support`.
     pub app_data: PathBuf,
     db: Option<PathBuf>,
+    sandboxed: bool,
 }
 
 impl Paths {
@@ -29,13 +30,19 @@ impl Paths {
             (None, Some(_)) => home.join(".burn-dev"),
             (None, None) => default_data_dir(&home),
         };
-        Paths { home, data_dir, app_data, db: env::var_os("BURN_DB").map(PathBuf::from) }
+        let sandboxed = env::var_os("BURN_HOME").is_some();
+        Paths { home, data_dir, app_data, db: env::var_os("BURN_DB").map(PathBuf::from), sandboxed }
     }
 
     /// Everything below one fixture home; Burn's files in `data_dir`.
     pub fn with_home(home: impl Into<PathBuf>, data_dir: impl Into<PathBuf>) -> Paths {
         let home = home.into();
-        Paths { app_data: default_app_data_in(&home), home, data_dir: data_dir.into(), db: None }
+        Paths { app_data: default_app_data_in(&home), home, data_dir: data_dir.into(), db: None, sandboxed: true }
+    }
+
+    /// True when reading host-level credentials (Keychain, process env) is appropriate.
+    pub fn use_system_credentials(&self) -> bool {
+        !self.sandboxed
     }
 
     pub fn db_path(&self) -> PathBuf {

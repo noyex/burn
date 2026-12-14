@@ -1,41 +1,23 @@
-//! Cursor usage (`GetCurrentPeriodUsage`). The token comes from the Keychain (macOS) or from
-//! Cursor's state database.
+//! Cursor usage (`GetCurrentPeriodUsage`). The token comes from the Keychain (macOS),
+//! Cursor's state database, or `CURSOR_AUTH_TOKEN` / `CURSOR_API_KEY`.
 
 use super::http::{self, json_f64, now_ms};
+use crate::cursor::{self, BASE_URL, item_value};
 use crate::model::{LimitWindow, LimitsError, ProviderId, ProviderLimits};
 use crate::paths::Paths;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::path::Path;
-use std::time::Duration;
-
-fn keychain_token() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        http::keychain_password("cursor-access-token", Some("cursor-user"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
-}
 
 pub fn is_connected(paths: &Paths) -> bool {
-    #[cfg(target_os = "macos")]
-    if http::keychain_item_exists("cursor-access-token", Some("cursor-user")) {
-        return true;
-    }
-    item_value(&paths.cursor_state_db(), "cursorAuth/accessToken").is_some()
+    cursor::has_local_credentials(paths)
 }
 
 pub fn fetch(paths: &Paths) -> Result<ProviderLimits, LimitsError> {
     let db = paths.cursor_state_db();
-    let token =
-        keychain_token().or_else(|| item_value(&db, "cursorAuth/accessToken")).ok_or(LimitsError::NotConnected)?;
+    let token = cursor::resolve_access_token(paths).ok_or(LimitsError::NotConnected)?;
     let bearer = format!("Bearer {token}");
     let (status, body) = http::post_json(
-        "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
-        &[("Authorization", &bearer), ("Connect-Protocol-Version", "1")],
+        &format!("{BASE_URL}/aiserver.v1.DashboardService/GetCurrentPeriodUsage"),
+        &[("Authorization", &bearer), ("Connect-Protocol-Version", "1"), ("x-cursor-client-type", "cli")],
         "{}",
     )?;
     if status == 401 || status == 403 {
@@ -53,7 +35,7 @@ pub(crate) fn parse_cursor(json: &Value, membership: Option<&str>, now: i64) -> 
     if json.get("code").and_then(Value::as_str) == Some("unauthenticated") {
         return Err(LimitsError::TokenExpired);
     }
-    let reset = json_f64(json.get("billingCycleEnd")).map(|ms| ms as i64);
+    let reset = json_f64(json.get("billingCycleEnd")).filter(|&ms| ms > 0.0).map(|ms| ms as i64);
     let usage = json.get("planUsage");
     let field = |k: &str| json_f64(usage.and_then(|u| u.get(k)));
     let mut windows = Vec::new();
@@ -69,6 +51,15 @@ pub(crate) fn parse_cursor(json: &Value, membership: Option<&str>, now: i64) -> 
             id: "total".into(),
             label: "Month".into(),
             percent: t,
+            resets_at: reset,
+            minor: false,
+        });
+    }
+    if let Some(auto) = field("autoPercentUsed") {
+        windows.push(LimitWindow {
+            id: "auto".into(),
+            label: "Auto".into(),
+            percent: auto,
             resets_at: reset,
             minor: false,
         });
@@ -101,44 +92,25 @@ pub(crate) fn plan(raw: Option<&str>) -> Option<String> {
     })
 }
 
-/// One ItemTable value from Cursor's state DB, opened read-only (Cursor may have it open).
-fn item_value(db_path: &Path, key: &str) -> Option<String> {
-    if !db_path.is_file() {
-        return None;
-    }
-    // Plain read-only open (no URI), so Windows drive letters and spaces need no escaping.
-    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .ok()?;
-    conn.busy_timeout(Duration::from_secs(1)).ok()?;
-    let raw: Vec<u8> = conn
-        .query_row("SELECT value FROM ItemTable WHERE key = ?1", [key], |r| {
-            // Cursor stores values as TEXT, sometimes BLOB.
-            match r.get_ref(0)? {
-                rusqlite::types::ValueRef::Text(t) | rusqlite::types::ValueRef::Blob(t) => Ok(t.to_vec()),
-                _ => Ok(Vec::new()),
-            }
-        })
-        .ok()?;
-    let s = String::from_utf8_lossy(&raw);
-    let v = s.trim_matches(|c: char| c.is_whitespace() || c == '"');
-    (!v.is_empty()).then(|| v.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
     use serde_json::json;
 
     #[test]
     fn total_percent_and_api() {
-        let j =
-            json!({"billingCycleEnd": "1800000000000", "planUsage": {"totalPercentUsed": 42.5, "apiPercentUsed": 10}});
+        let j = json!({
+            "billingCycleEnd": "1800000000000",
+            "planUsage": {"totalPercentUsed": 42.5, "autoPercentUsed": 1.25, "apiPercentUsed": 10}
+        });
         let l = parse_cursor(&j, Some("pro_plus"), 1).unwrap();
         assert_eq!(l.plan.as_deref(), Some("Pro+"));
-        assert_eq!(l.windows.len(), 2);
+        assert_eq!(l.windows.len(), 3);
         assert_eq!((l.windows[0].id.as_str(), l.windows[0].percent), ("total", 42.5));
         assert_eq!(l.windows[0].resets_at, Some(1_800_000_000_000));
-        assert_eq!((l.windows[1].id.as_str(), l.windows[1].label.as_str()), ("api", "API"));
+        assert_eq!((l.windows[1].id.as_str(), l.windows[1].label.as_str(), l.windows[1].percent), ("auto", "Auto", 1.25));
+        assert_eq!((l.windows[2].id.as_str(), l.windows[2].label.as_str()), ("api", "API"));
     }
 
     #[test]
