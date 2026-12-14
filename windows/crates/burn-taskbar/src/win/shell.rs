@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 use super::clipboard::{self, ClipboardImage, ImageFile};
-use super::render::Painter;
+use super::render::{self, Painter};
 use super::taskbar::{Taskbar, dump_tree};
 use super::util::{hwnd_id, light_taskbar, log, to_rect, wide};
 use crate::layout::{Edge, Rect, widget_rect, work_clear_of_taskbar};
@@ -231,9 +231,15 @@ pub fn copy_images(images: &[ImageFile]) -> bool {
     with_shell(|s| s.host).is_some_and(|hwnd| clipboard::write_images(hwnd, images))
 }
 
-/// Removes the widget and the tray icon. Call before the process exits.
+/// Removes the widget and the tray icon and releases the Direct2D/DirectWrite objects. Call
+/// before the process exits. Safe to call more than once.
+///
+/// The shell lives in a thread-local, so without this its painter would be dropped by the
+/// thread-local destructors inside `ExitProcess`. On a Windows shutdown or sign-out that is
+/// too late for Direct2D: it throws 0x0000087a from d2d1.dll and Windows shows a crash dialog.
 pub fn shutdown() {
-    with_shell(|s| {
+    let shell = SHELL.with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()));
+    if let Some(mut s) = shell {
         s.hide_tray();
         if let Some(widget) = s.widget.take() {
             unsafe {
@@ -243,7 +249,10 @@ pub fn shutdown() {
         unsafe {
             let _ = KillTimer(Some(s.host), TIMER_ID);
         }
-    });
+        drop(s);
+    }
+    HOST.with(|h| h.borrow_mut().take());
+    render::clear_logo_cache();
 }
 
 impl Shell {
@@ -674,6 +683,9 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 h.clipboard_image(image);
             }
         }
+        // Windows is shutting down or the user signs out. The process may be killed right
+        // after this returns, so let go of the graphics objects now (see `shutdown`).
+        WM_ENDSESSION if wparam.0 != 0 => shutdown(),
         WM_APP_TRAY => match loword(lparam.0 as usize) {
             WM_LBUTTONUP => activate(),
             WM_RBUTTONUP | WM_CONTEXTMENU => menu(),

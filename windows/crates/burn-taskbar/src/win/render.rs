@@ -114,6 +114,11 @@ thread_local! {
     static LOGOS: RefCell<HashMap<LogoKey, Option<Rc<Vec<u8>>>>> = RefCell::new(HashMap::new());
 }
 
+/// Drops the rasterized logos. Called on shutdown, together with the painter.
+pub(super) fn clear_logo_cache() {
+    LOGOS.with(|cache| cache.borrow_mut().clear());
+}
+
 fn cached_logo(provider: Provider, color: Rgba, px: u32) -> Option<Rc<Vec<u8>>> {
     let c = |v: f32| (v * 255.0).round() as u8;
     let key = (provider, [c(color.0), c(color.1), c(color.2), c(color.3)], px);
