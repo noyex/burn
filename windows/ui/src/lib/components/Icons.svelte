@@ -1,15 +1,12 @@
 <!-- Small filled glyphs standing in for the SF Symbols the Mac app uses. -->
 <script lang="ts">
-  let { name, size = 10 }: { name: "alert-circle" | "alert-triangle" | "gear" | "share" | "check" | "plus" | "close" | "chevron-left" | "chevron-right" | "copy" | "usage" | "shelf" | "expand" | "collapse"; size?: number } = $props();
+  let { name, size = 10 }: { name: "alert-circle" | "gear" | "share" | "check" | "plus" | "close" | "chevron-left" | "chevron-right" | "copy" | "usage" | "shelf" | "expand" | "collapse"; size?: number } = $props();
 </script>
 
 <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
   {#if name === "alert-circle"}
     <mask id="ac"><rect width="16" height="16" fill="white" /><rect x="7" y="3.6" width="2" height="5.6" rx="1" fill="black" /><circle cx="8" cy="11.6" r="1.15" fill="black" /></mask>
     <circle cx="8" cy="8" r="8" fill="currentColor" mask="url(#ac)" />
-  {:else if name === "alert-triangle"}
-    <mask id="at"><rect width="16" height="16" fill="white" /><rect x="7" y="5" width="2" height="5" rx="1" fill="black" /><circle cx="8" cy="12.3" r="1.1" fill="black" /></mask>
-    <path d="M6.6 1.6a1.6 1.6 0 0 1 2.8 0l6.3 11.2A1.6 1.6 0 0 1 14.3 15H1.7a1.6 1.6 0 0 1-1.4-2.2Z" fill="currentColor" mask="url(#at)" />
   {:else if name === "gear"}
     <path
       fill="none"

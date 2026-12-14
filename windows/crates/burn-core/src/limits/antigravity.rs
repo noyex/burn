@@ -45,6 +45,15 @@ struct RefreshedToken {
 
 static TOKEN_CACHE: LazyLock<Mutex<Option<RefreshedToken>>> = LazyLock::new(|| Mutex::new(None));
 
+#[derive(Clone)]
+struct CachedPlan {
+    key: String,
+    plan: String,
+    expires_at_ms: i64,
+}
+
+static PLAN_CACHE: LazyLock<Mutex<Option<CachedPlan>>> = LazyLock::new(|| Mutex::new(None));
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AuthMethod {
     Personal,
@@ -282,6 +291,7 @@ struct ResolvedAuth {
     access_token: String,
     project_id: Option<String>,
     auth_method: AuthMethod,
+    cache_key: String,
 }
 
 fn resolve_auth(paths: &Paths) -> Result<ResolvedAuth, LimitsError> {
@@ -299,26 +309,24 @@ fn resolve_auth(paths: &Paths) -> Result<ResolvedAuth, LimitsError> {
         {
             let project_id = v.get("project_id").and_then(Value::as_str).map(str::to_string);
             let access_token = refresh_oauth_token(cid, csec, rtok, project_id.as_deref())?;
-            return Ok(ResolvedAuth { access_token, project_id, auth_method: source.auth_method });
+            let cache_key =
+                format!("{}\0{:?}\0{}", acp.display(), source.auth_method, project_id.as_deref().unwrap_or(""));
+            return Ok(ResolvedAuth { access_token, project_id, auth_method: source.auth_method, cache_key });
         }
         if let Some(cli) = &source.cli_token
             && let Ok(raw) = std::fs::read_to_string(cli)
         {
             match parse_cli_token(&raw, now) {
                 ParsedCliToken::Valid(access_token, method) => {
-                    return Ok(ResolvedAuth {
-                        access_token,
-                        project_id: None,
-                        auth_method: method.unwrap_or(source.auth_method),
-                    });
+                    let auth_method = method.unwrap_or(source.auth_method);
+                    let cache_key = format!("{}\0{auth_method:?}", cli.display());
+                    return Ok(ResolvedAuth { access_token, project_id: None, auth_method, cache_key });
                 }
                 ParsedCliToken::Expired(refresh, method) => {
                     if let Some(access_token) = refresh_cli_token(refresh.as_deref()) {
-                        return Ok(ResolvedAuth {
-                            access_token,
-                            project_id: None,
-                            auth_method: method.unwrap_or(source.auth_method),
-                        });
+                        let auth_method = method.unwrap_or(source.auth_method);
+                        let cache_key = format!("{}\0{auth_method:?}", cli.display());
+                        return Ok(ResolvedAuth { access_token, project_id: None, auth_method, cache_key });
                     }
                     saw_expired = true;
                 }
@@ -332,19 +340,15 @@ fn resolve_auth(paths: &Paths) -> Result<ResolvedAuth, LimitsError> {
         let decoded = decode_go_keyring_secret(&secret);
         match parse_cli_token(&decoded, now) {
             ParsedCliToken::Valid(access_token, method) => {
-                return Ok(ResolvedAuth {
-                    access_token,
-                    project_id: None,
-                    auth_method: method.unwrap_or(AuthMethod::Personal),
-                });
+                let auth_method = method.unwrap_or(AuthMethod::Personal);
+                let cache_key = format!("keychain\0{auth_method:?}");
+                return Ok(ResolvedAuth { access_token, project_id: None, auth_method, cache_key });
             }
             ParsedCliToken::Expired(refresh, method) => {
                 if let Some(access_token) = refresh_cli_token(refresh.as_deref()) {
-                    return Ok(ResolvedAuth {
-                        access_token,
-                        project_id: None,
-                        auth_method: method.unwrap_or(AuthMethod::Personal),
-                    });
+                    let auth_method = method.unwrap_or(AuthMethod::Personal);
+                    let cache_key = format!("keychain\0{auth_method:?}");
+                    return Ok(ResolvedAuth { access_token, project_id: None, auth_method, cache_key });
                 }
                 saw_expired = true;
             }
@@ -366,7 +370,7 @@ pub fn fetch(paths: &Paths) -> Result<ProviderLimits, LimitsError> {
     if !summary.is_empty() {
         return Ok(ProviderLimits {
             provider: ProviderId::Antigravity,
-            plan: None,
+            plan: fetch_plan(&auth),
             windows: summary,
             fetched_at: now_ms(),
         });
@@ -375,7 +379,7 @@ pub fn fetch(paths: &Paths) -> Result<ProviderLimits, LimitsError> {
     if !models.is_empty() {
         return Ok(ProviderLimits {
             provider: ProviderId::Antigravity,
-            plan: None,
+            plan: fetch_plan(&auth),
             windows: models,
             fetched_at: now_ms(),
         });
@@ -387,6 +391,120 @@ pub fn fetch(paths: &Paths) -> Result<ProviderLimits, LimitsError> {
         return Err(e);
     }
     Err(LimitsError::BadResponse)
+}
+
+/// Best-effort subscription tier lookup via `v1internal:loadCodeAssist`. Never fails the limits fetch.
+fn fetch_plan(auth: &ResolvedAuth) -> Option<String> {
+    let now = now_ms();
+    if let Ok(guard) = PLAN_CACHE.lock()
+        && let Some(c) = guard.as_ref()
+        && c.key == auth.cache_key
+        && c.expires_at_ms > now
+    {
+        return Some(c.plan.clone());
+    }
+    let body = match auth.project_id.as_deref().filter(|p| !p.is_empty()) {
+        Some(p) => serde_json::json!({
+            "cloudaicompanionProject": p,
+            "metadata": {
+                "ideType": "IDE_UNSPECIFIED",
+                "platform": "PLATFORM_UNSPECIFIED",
+                "pluginType": "GEMINI",
+                "duetProject": p,
+            }
+        })
+        .to_string(),
+        None => serde_json::json!({
+            "metadata": {
+                "ideType": "IDE_UNSPECIFIED",
+                "platform": "PLATFORM_UNSPECIFIED",
+                "pluginType": "GEMINI",
+            }
+        })
+        .to_string(),
+    };
+    let bearer = format!("Bearer {}", auth.access_token);
+    let ua = user_agent();
+    for ep in auth.auth_method.endpoints() {
+        let url = format!("{ep}/v1internal:loadCodeAssist");
+        if let Ok((200, data)) = http::post_json(&url, &[("Authorization", &bearer), ("User-Agent", ua)], &body)
+            && let Ok(json) = http::parse_json_object(&data)
+            && let Some(plan) = parse_plan(&json)
+        {
+            if let Ok(mut guard) = PLAN_CACHE.lock() {
+                *guard =
+                    Some(CachedPlan { key: auth.cache_key.clone(), plan: plan.clone(), expires_at_ms: now + 900_000 });
+            }
+            return Some(plan);
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_plan(json: &Value) -> Option<String> {
+    // Paid consumer subscriptions (Google AI Pro/Ultra) populate `paidTier` even when `currentTier` stays `free-tier`.
+    for key in ["paidTier", "currentTier"] {
+        let Some(tier) = json.get(key).filter(|v| v.is_object()) else { continue };
+        let id = tier.get("id").and_then(Value::as_str);
+        let name = tier.get("name").and_then(Value::as_str);
+        if let Some(plan) = format_tier(id, name) {
+            return Some(plan);
+        }
+    }
+    None
+}
+
+pub(crate) fn format_tier(id: Option<&str>, name: Option<&str>) -> Option<String> {
+    let clean_id = id.map(str::trim).unwrap_or("").to_lowercase();
+    if !clean_id.is_empty() {
+        if clean_id.contains("ultra") {
+            return Some("Ultra".into());
+        }
+        if clean_id.contains("pro") {
+            return Some("Pro".into());
+        }
+        if clean_id.contains("plus") {
+            return Some("Plus".into());
+        }
+        if clean_id.contains("enterprise") {
+            return Some("Enterprise".into());
+        }
+        if clean_id.contains("standard") {
+            return Some("Standard".into());
+        }
+        if clean_id.contains("free") || clean_id.contains("legacy") {
+            return Some("Free".into());
+        }
+    }
+    if let Some(mut clean_name) = name.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string) {
+        const PREFIXES: &[&str] = &[
+            "Gemini Code Assist in Google One AI ",
+            "Gemini Code Assist in Google AI ",
+            "Gemini Code Assist for ",
+            "Gemini Code Assist ",
+            "Google One AI ",
+            "Google AI ",
+            "Google ",
+        ];
+        for prefix in PREFIXES {
+            if clean_name.len() >= prefix.len()
+                && clean_name.is_char_boundary(prefix.len())
+                && clean_name[..prefix.len()].eq_ignore_ascii_case(prefix)
+            {
+                clean_name = clean_name[prefix.len()..].trim().to_string();
+            }
+        }
+        if !clean_name.is_empty() {
+            return Some(clean_name);
+        }
+    }
+    if clean_id.is_empty() {
+        return None;
+    }
+    let stripped = clean_id.strip_suffix("-tier").unwrap_or(&clean_id);
+    let pretty = stripped.replace(['-', '_'], " ");
+    let pretty = pretty.trim();
+    (!pretty.is_empty()).then(|| http::capitalized(pretty))
 }
 
 fn fetch_op(
@@ -655,5 +773,45 @@ mod tests {
             ParsedCliToken::Expired(Some("r".into()), Some(AuthMethod::Personal))
         );
         assert_eq!(parse_cli_token(r#"{"token":{"access_token":"a"}}"#, now), ParsedCliToken::Expired(None, None));
+    }
+
+    #[test]
+    fn parses_load_code_assist_plan() {
+        assert_eq!(
+            parse_plan(&json!({
+                "currentTier": {"id": "free-tier", "name": "Gemini Code Assist Free"},
+                "paidTier": {"id": "g1-ultra-tier", "name": "Google AI Ultra"}
+            }))
+            .as_deref(),
+            Some("Ultra")
+        );
+        assert_eq!(
+            parse_plan(&json!({
+                "currentTier": {"id": "free-tier"},
+                "paidTier": {"id": "g1-pro-tier", "name": "Google AI Pro"}
+            }))
+            .as_deref(),
+            Some("Pro")
+        );
+        assert_eq!(
+            parse_plan(&json!({
+                "paidTier": {"id": "g1-plus-tier", "name": "Google AI Plus"}
+            }))
+            .as_deref(),
+            Some("Plus")
+        );
+        assert_eq!(
+            parse_plan(&json!({
+                "currentTier": {"id": "standard-tier", "name": "Gemini Code Assist Standard"}
+            }))
+            .as_deref(),
+            Some("Standard")
+        );
+        assert_eq!(parse_plan(&json!({"currentTier": {"id": "free-tier"}})).as_deref(), Some("Free"));
+        assert_eq!(
+            parse_plan(&json!({"currentTier": {"id": "custom-tier", "name": "Google AI Max"}})).as_deref(),
+            Some("Max")
+        );
+        assert_eq!(parse_plan(&json!({})), None);
     }
 }

@@ -72,7 +72,7 @@ struct CodexLimitsFetcher: LimitsFetcher {
         case "free": return "Free"
         case "plus": return "Plus"
         case "pro": return "Pro"
-        case "prolite": return "Pro Lite"
+        case "prolite", "pro_lite": return "Pro Lite"
         case "team": return "Team"
         default: return raw.capitalized
         }
