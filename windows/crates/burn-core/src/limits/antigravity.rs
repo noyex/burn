@@ -309,12 +309,8 @@ fn resolve_auth(paths: &Paths) -> Result<ResolvedAuth, LimitsError> {
         {
             let project_id = v.get("project_id").and_then(Value::as_str).map(str::to_string);
             let access_token = refresh_oauth_token(cid, csec, rtok, project_id.as_deref())?;
-            let cache_key = format!(
-                "{}\0{:?}\0{}",
-                acp.display(),
-                source.auth_method,
-                project_id.as_deref().unwrap_or("")
-            );
+            let cache_key =
+                format!("{}\0{:?}\0{}", acp.display(), source.auth_method, project_id.as_deref().unwrap_or(""));
             return Ok(ResolvedAuth { access_token, project_id, auth_method: source.auth_method, cache_key });
         }
         if let Some(cli) = &source.cli_token
@@ -436,11 +432,8 @@ fn fetch_plan(auth: &ResolvedAuth) -> Option<String> {
             && let Some(plan) = parse_plan(&json)
         {
             if let Ok(mut guard) = PLAN_CACHE.lock() {
-                *guard = Some(CachedPlan {
-                    key: auth.cache_key.clone(),
-                    plan: plan.clone(),
-                    expires_at_ms: now + 900_000,
-                });
+                *guard =
+                    Some(CachedPlan { key: auth.cache_key.clone(), plan: plan.clone(), expires_at_ms: now + 900_000 });
             }
             return Some(plan);
         }
