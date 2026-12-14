@@ -14,8 +14,8 @@ enum UsageStore {
 
     static let schema = """
     CREATE TABLE IF NOT EXISTS usage (
-      id          TEXT PRIMARY KEY,   -- claude: msg_id:req_id; codex: session:ts:model:tokens#occurrence; antigravity: antigravity:field:id
-      provider    TEXT NOT NULL,      -- claude | codex | antigravity
+      id          TEXT PRIMARY KEY,   -- claude: msg_id:req_id; codex: session:ts:model:tokens#occurrence; antigravity: antigravity:field:id; cursor: cursor-account:acct:hash:occ
+      provider    TEXT NOT NULL,      -- claude | codex | antigravity | cursor
       model       TEXT,
       ts_ms       INTEGER NOT NULL,
       ts          TEXT NOT NULL,      -- local time, ISO
