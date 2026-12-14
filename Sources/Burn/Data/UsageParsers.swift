@@ -425,10 +425,13 @@ func t3CacheVersion(_ name: String) -> Int {
     return Int(name[r.upperBound..<end.lowerBound]) ?? 0
 }
 
+/// Highest T3 Code scan-cache schema version supported by `parseT3Cache`.
+let maxT3CacheVersion = 19
+
 /// Decodes T3's usage-scan-cache*.json (`decodeScanCache`). Entries that fail validation are skipped, like T3 does.
 func parseT3Cache(path: String) throws -> [T3CacheFile] {
     guard let d = try JSONSerialization.jsonObject(with: readFile(path)) as? [String: Any],
-          let version = num(d["version"]), version >= 4, version <= 18,
+          let version = num(d["version"]), version >= 4, version <= Double(maxT3CacheVersion),
           let models = d["models"] as? [String], let sessions = d["sessions"] as? [String],
           let files = d["files"] as? [String: Any] else { return [] }
 

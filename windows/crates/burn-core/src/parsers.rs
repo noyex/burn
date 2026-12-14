@@ -799,6 +799,9 @@ fn string_array(v: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
+/// Highest T3 Code scan-cache schema version supported by `parse_t3_cache`.
+pub const MAX_T3_CACHE_VERSION: u32 = 19;
+
 /// Decodes T3's usage-scan-cache*.json (`decodeScanCache`). Entries that fail validation are skipped, like T3 does.
 pub fn parse_t3_cache(path: &Path) -> io::Result<Vec<T3CacheFile>> {
     let data = std::fs::read(path)?;
@@ -806,7 +809,9 @@ pub fn parse_t3_cache(path: &Path) -> io::Result<Vec<T3CacheFile>> {
     let Value::Object(d) = &root else {
         return Ok(vec![]);
     };
-    let Some(version) = num(d.get("version")).filter(|v| (4.0..=18.0).contains(v)) else { return Ok(vec![]) };
+    let Some(version) = num(d.get("version")).filter(|v| (4.0..=f64::from(MAX_T3_CACHE_VERSION)).contains(v)) else {
+        return Ok(vec![]);
+    };
     let (Some(models), Some(sessions), Some(files)) =
         (string_array(d.get("models")), string_array(d.get("sessions")), obj(d.get("files")))
     else {
@@ -1113,7 +1118,7 @@ mod tests {
         assert_eq!(cx.speed, Speed::Ultrafast);
         assert_eq!(cx.project, None);
 
-        // Versions outside 4...18 decode to nothing; version 6 ignores the tier column; v18 decodes cacheCreation1h.
+        // Versions outside 4...19 decode to nothing; version 6 ignores the tier column; v18/v19 decode cacheCreation1h.
         let v18 = r#"{
           "version": 18, "models": ["claude-a"], "sessions": ["s0"],
           "files": {
@@ -1123,8 +1128,21 @@ mod tests {
         let f18 = parse_t3_cache(&tmp_file("t3cache18", v18)).unwrap();
         assert_eq!(f18.len(), 1);
         assert_eq!(f18[0].records[0].totals.cache_creation_1h, 200);
-        let v19 = json.replace("\"version\": 7", "\"version\": 19");
-        assert!(parse_t3_cache(&tmp_file("t3cache19", &v19)).unwrap().is_empty());
+        let v19 = r#"{
+          "version": 19, "models": ["claude-a", "gpt-6"], "sessions": ["s0"],
+          "files": {
+            "/b/proj-dir/x.jsonl": {"p":"claude","s":10,"m":5,"fi":"1:2","o":10,"gl":64,"gh":123,"cs":null,
+              "r":[[1000,0,0,1,2,300,4,0,"k1",null,0,null,null,200]],"t":[]},
+            "/a/codex.jsonl.zst": {"p":"codex","s":20,"m":6,"fi":"1:3","o":20,"gl":64,"gh":456,"cs":null,
+              "r":[[2000,1,0,50,10,0,5,0,"[\"codex\",\"s0\",\"resp_1\"]",null,0,null,"turn1"]],"t":[]}
+          }}"#;
+        let f19 = parse_t3_cache(&tmp_file("t3cache19", v19)).unwrap();
+        assert_eq!(f19.len(), 2);
+        assert_eq!(f19[0].records[0].provider, "codex");
+        assert_eq!(f19[0].records[0].tier_turn.as_deref(), Some("turn1"));
+        assert_eq!(f19[1].records[0].totals.cache_creation_1h, 200);
+        let v20 = json.replace("\"version\": 7", "\"version\": 20");
+        assert!(parse_t3_cache(&tmp_file("t3cache20", &v20)).unwrap().is_empty());
         let v6 = json.replace("\"version\": 7", "\"version\": 6");
         let f6 = parse_t3_cache(&tmp_file("t3cache6", &v6)).unwrap();
         assert_eq!(f6[1].records[0].tier_turn, None);
