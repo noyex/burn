@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// Prints live limits and usage summaries for verification (`Burn --dump`). Never prints tokens.
 func runDebugDump() async {
@@ -135,4 +136,50 @@ func runVerifyT3() {
         print(String(format: "   cost (T3 rates): T3 records $%.6f, Burn records $%.6f, diff $%.6f", t.costT3, t.costBurn, t.costBurn - t.costT3))
         for e in t.examples { print("   ! \(e)") }
     }
+
+    verifyCursorAgainstT3(dir: dir, rates: rates)
+}
+
+private func verifyCursorAgainstT3(dir: String, rates: ModelRates) {
+    let cachePath = dir + "/usage-cursor-account-cache-v2.json"
+    guard let batches = try? CursorUsage.parseT3AccountCache(path: cachePath), !batches.isEmpty else { return }
+    let t3Records = batches.flatMap(\.records)
+    var t3Cost = 0.0
+    var t3Tokens: Int64 = 0
+    var t3ByKey: [String: (tokens: Int64, cost: Double)] = [:]
+    for r in t3Records {
+        let c = rates.cost(model: r.model, rateModel: r.rateModel, speed: r.speed,
+                           uncached: r.totals.uncached, cached: r.totals.cached,
+                           cacheCreation: r.totals.cacheCreation, output: r.totals.output, reported: r.reportedCost)
+        t3Cost += c
+        t3Tokens += r.totals.total
+        if let k = r.dedupeKey { t3ByKey[k] = (r.totals.total, c) }
+    }
+
+    guard FileManager.default.fileExists(atPath: UsageStore.dbPath),
+          let conn = try? SQLiteConnection(path: UsageStore.dbPath, flags: SQLITE_OPEN_READONLY)
+    else {
+        print(String(format: "== cursor: %d records in T3 cache ($%.6f, %lld tokens); no Burn DB to compare", t3Records.count, t3Cost, t3Tokens))
+        return
+    }
+    var matched = 0
+    var burnCost = 0.0
+    var burnTokens: Int64 = 0
+    var burnTotalRows = 0
+    if let stmt = try? conn.prepare("SELECT id, input + cache_read + cache_write + output, cost_usd FROM usage WHERE provider = 'cursor'") {
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            burnTotalRows += 1
+            guard let c = sqlite3_column_text(stmt, 0) else { continue }
+            let id = String(cString: c)
+            if t3ByKey[id] != nil {
+                matched += 1
+                burnTokens += sqlite3_column_int64(stmt, 1)
+                burnCost += sqlite3_column_double(stmt, 2)
+            }
+        }
+    }
+    print("== cursor: \(t3Records.count) records in T3 cache, \(burnTotalRows) in Burn DB, \(matched)/\(t3ByKey.count) keys matched")
+    print("   tokens (matched): T3 \(t3Tokens) Burn \(burnTokens)")
+    print(String(format: "   cost (matched): T3 $%.6f, Burn $%.6f, diff $%.6f", t3Cost, burnCost, burnCost - t3Cost))
 }
