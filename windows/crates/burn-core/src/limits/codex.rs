@@ -104,7 +104,7 @@ pub(crate) fn plan(raw: Option<&str>) -> Option<String> {
         "free" => "Free".into(),
         "plus" => "Plus".into(),
         "pro" => "Pro".into(),
-        "prolite" => "Pro Lite".into(),
+        "prolite" | "pro_lite" => "Pro Lite".into(),
         "team" => "Team".into(),
         _ => http::capitalized(raw),
     })
@@ -195,6 +195,7 @@ mod tests {
     #[test]
     fn plans() {
         assert_eq!(plan(Some("prolite")).as_deref(), Some("Pro Lite"));
+        assert_eq!(plan(Some("pro_lite")).as_deref(), Some("Pro Lite"));
         assert_eq!(plan(Some("PLUS")).as_deref(), Some("Plus"));
         assert_eq!(plan(Some("team")).as_deref(), Some("Team"));
         assert_eq!(plan(Some("enterprise")).as_deref(), Some("Enterprise"));
