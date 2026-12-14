@@ -31,7 +31,28 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
         func set(_ t: RefreshedToken?) { lock.lock(); defer { lock.unlock() }; cached = t }
     }
 
+    private struct CachedPlan: Sendable {
+        let key: String
+        let plan: String
+        let expiresAt: Date
+    }
+
+    private final class PlanCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cached: CachedPlan?
+        func get(key: String) -> String? {
+            lock.lock(); defer { lock.unlock() }
+            guard let c = cached, c.key == key, c.expiresAt > .now else { return nil }
+            return c.plan
+        }
+        func set(key: String, plan: String) {
+            lock.lock(); defer { lock.unlock() }
+            cached = CachedPlan(key: key, plan: plan, expiresAt: Date.now.addingTimeInterval(900))
+        }
+    }
+
     private static let cache = TokenCache()
+    private static let planCache = PlanCache()
 
     /// The OAuth client the `agy` CLI signs in with. Its token file and keychain item carry a
     /// refresh token but no client, and the access token lasts an hour, so Burn refreshes it
@@ -161,6 +182,7 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
         let accessToken: String
         let projectId: String?
         let authMethod: AuthMethod
+        let cacheKey: String
     }
 
     private func resolveAuth() async throws -> ResolvedAuth {
@@ -177,16 +199,19 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
                     clientId: clientId, clientSecret: clientSecret,
                     refreshToken: refreshToken, projectId: projectId
                 )
-                return ResolvedAuth(accessToken: token, projectId: projectId, authMethod: source.authMethod)
+                let key = "\(source.dir)\0\(source.authMethod.rawValue)\0\(projectId ?? "")"
+                return ResolvedAuth(accessToken: token, projectId: projectId, authMethod: source.authMethod, cacheKey: key)
             }
             if let cliPath = source.cliTokenPath,
                let raw = try? String(contentsOfFile: cliPath, encoding: .utf8) {
                 switch Self.parseCliToken(raw) {
                 case .valid(let access, let method):
-                    return ResolvedAuth(accessToken: access, projectId: nil, authMethod: method ?? source.authMethod)
+                    let m = method ?? source.authMethod
+                    return ResolvedAuth(accessToken: access, projectId: nil, authMethod: m, cacheKey: "\(source.dir)\0\(m.rawValue)")
                 case .expired(let refreshToken, let method):
                     if let access = await refreshCliToken(refreshToken) {
-                        return ResolvedAuth(accessToken: access, projectId: nil, authMethod: method ?? source.authMethod)
+                        let m = method ?? source.authMethod
+                        return ResolvedAuth(accessToken: access, projectId: nil, authMethod: m, cacheKey: "\(source.dir)\0\(m.rawValue)")
                     }
                     sawExpired = true
                 case .invalid:
@@ -199,10 +224,12 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
             let decoded = Self.decodeGoKeyringSecret(rawSecret)
             switch Self.parseCliToken(decoded) {
             case .valid(let access, let method):
-                return ResolvedAuth(accessToken: access, projectId: nil, authMethod: method ?? .personal)
+                let m = method ?? .personal
+                return ResolvedAuth(accessToken: access, projectId: nil, authMethod: m, cacheKey: "keychain\0\(m.rawValue)")
             case .expired(let refreshToken, let method):
                 if let access = await refreshCliToken(refreshToken) {
-                    return ResolvedAuth(accessToken: access, projectId: nil, authMethod: method ?? .personal)
+                    let m = method ?? .personal
+                    return ResolvedAuth(accessToken: access, projectId: nil, authMethod: m, cacheKey: "keychain\0\(m.rawValue)")
                 }
                 sawExpired = true
             case .invalid:
@@ -287,19 +314,25 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
             Data("{}".utf8)
         }
 
+        async let planTask = fetchPlan(auth)
+
         let summaryResult = await fetchOperation("retrieveUserQuotaSummary", auth: auth, body: body) { json, requestedAt in
             Self.parseSummary(json, requestedAt: requestedAt)
         }
         if !summaryResult.windows.isEmpty {
-            return ProviderLimits(provider: .antigravity, plan: nil, windows: summaryResult.windows, fetchedAt: .now)
+            let plan = await planTask
+            return ProviderLimits(provider: .antigravity, plan: plan, windows: summaryResult.windows, fetchedAt: .now)
         }
 
         let modelsResult = await fetchOperation("fetchAvailableModels", auth: auth, body: body) { json, _ in
             Self.parseModels(json)
         }
         if !modelsResult.windows.isEmpty {
-            return ProviderLimits(provider: .antigravity, plan: nil, windows: modelsResult.windows, fetchedAt: .now)
+            let plan = await planTask
+            return ProviderLimits(provider: .antigravity, plan: plan, windows: modelsResult.windows, fetchedAt: .now)
         }
+
+        _ = await planTask
 
         if summaryResult.unauthorized || modelsResult.unauthorized {
             throw LimitsError.tokenExpired
@@ -353,6 +386,82 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
         }
         result.windows = Self.sortWindows(result.windows)
         return result
+    }
+
+    /// Best-effort subscription tier lookup via `v1internal:loadCodeAssist`. Never fails the limits fetch.
+    private func fetchPlan(_ auth: ResolvedAuth) async -> String? {
+        if let cached = Self.planCache.get(key: auth.cacheKey) { return cached }
+        var metadata: [String: Any] = [
+            "ideType": "IDE_UNSPECIFIED",
+            "platform": "PLATFORM_UNSPECIFIED",
+            "pluginType": "GEMINI",
+        ]
+        var payload: [String: Any] = [:]
+        if let project = auth.projectId, !project.isEmpty {
+            metadata["duetProject"] = project
+            payload["cloudaicompanionProject"] = project
+        }
+        payload["metadata"] = metadata
+        let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+
+        for endpoint in auth.authMethod.endpoints {
+            guard let url = URL(string: "\(endpoint)/v1internal:loadCodeAssist") else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(auth.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+            req.httpBody = body
+            guard let (status, data) = try? await httpData(req),
+                  status == 200,
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let plan = Self.parsePlan(json) else { continue }
+            Self.planCache.set(key: auth.cacheKey, plan: plan)
+            return plan
+        }
+        return nil
+    }
+
+    static func parsePlan(_ json: [String: Any]) -> String? {
+        // Paid consumer subscriptions (Google AI Pro/Ultra) populate `paidTier` even when `currentTier` stays `free-tier`.
+        for key in ["paidTier", "currentTier"] {
+            guard let tier = json[key] as? [String: Any] else { continue }
+            if let plan = formatTier(id: tier["id"] as? String, name: tier["name"] as? String) {
+                return plan
+            }
+        }
+        return nil
+    }
+
+    static func formatTier(id: String?, name: String?) -> String? {
+        let cleanId = id?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if !cleanId.isEmpty {
+            if cleanId.contains("ultra") { return "Ultra" }
+            if cleanId.contains("pro") { return "Pro" }
+            if cleanId.contains("plus") { return "Plus" }
+            if cleanId.contains("enterprise") { return "Enterprise" }
+            if cleanId.contains("standard") { return "Standard" }
+            if cleanId.contains("free") || cleanId.contains("legacy") { return "Free" }
+        }
+        if var cleanName = name?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanName.isEmpty {
+            let prefixes = [
+                "Gemini Code Assist in Google One AI ",
+                "Gemini Code Assist in Google AI ",
+                "Gemini Code Assist for ",
+                "Gemini Code Assist ",
+                "Google One AI ",
+                "Google AI ",
+                "Google ",
+            ]
+            for prefix in prefixes where cleanName.lowercased().hasPrefix(prefix.lowercased()) {
+                cleanName = String(cleanName.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if !cleanName.isEmpty { return cleanName }
+        }
+        guard !cleanId.isEmpty else { return nil }
+        let stripped = cleanId.hasSuffix("-tier") ? String(cleanId.dropLast("-tier".count)) : cleanId
+        let pretty = stripped.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return pretty.isEmpty ? nil : pretty.capitalized
     }
 
     // MARK: - Response parsing

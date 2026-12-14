@@ -71,22 +71,30 @@ struct ShareCard: View {
     private func providerSpend(_ p: ProviderID, cost: Double) -> some View {
         let ink = theme.ink(p)
         let share = usage.cost > 0 ? Int((cost / usage.cost * 100).rounded()) : 0
+        let compact = split.count >= 4
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                ProviderGlyph(provider: p, size: 14, color: ink)
-                Text(p.name).font(.brand(14, .bold))
+            HStack(spacing: compact ? 5 : 6) {
+                ProviderGlyph(provider: p, size: compact ? 12 : 14, color: ink)
+                Text(p.name).font(.brand(compact ? 12 : 14, .bold))
+                if compact {
+                    Spacer(minLength: 4)
+                    Text("\(share)%").font(.brand(11)).monospacedDigit().opacity(0.75)
+                }
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: compact ? 2 : 6)
             Text(Format.money(cost))
-                .font(.brand(32, .display))
-                .kerning(-0.9)
+                .font(.brand(compact ? 24 : 32, .display))
+                .kerning(compact ? -0.6 : -0.9)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            Text("\(share)% of spend").font(.brand(12)).opacity(0.75)
+            if !compact {
+                Text("\(share)% of spend").font(.brand(12)).opacity(0.75)
+            }
         }
         .foregroundStyle(ink)
-        .padding(16)
+        .padding(.horizontal, compact ? 14 : 16)
+        .padding(.vertical, compact ? 10 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .themedFill(p.brandColor.tokens.fill, in: shape, theme: theme)
     }

@@ -845,21 +845,42 @@ fn card_svg(usage: &UsageSummary, theme: &ResolvedTheme, dir: Option<&Path>, fon
     // Provider blocks.
     if split.len() > 1 {
         let n = split.len() as f32;
+        let compact = split.len() >= 4;
         let h = (row_h - 8.0 * (n - 1.0)) / n;
         let x = pad + total_w + 8.0;
         for (i, (p, cost)) in split.iter().enumerate() {
             let y = pad + i as f32 * (h + 8.0);
             let c = card_colors(theme, *p);
             block(&mut s, &mut ids, theme, dir, c.slot, &Rect { x, y, w: side_w, h, r: radius }, c.fill);
-            let ix = x + 16.0;
-            glyph(&mut s, *p, ix, y + 16.0 + 1.0, 14.0, c.ink);
-            text(&mut s, fonts, ix + 20.0, y + 16.0 + 12.0, 14.0, 700, c.ink, 1.0, "start", p.name());
             let share = if usage.cost > 0.0 { (cost / usage.cost * 100.0).round() as i64 } else { 0 };
-            let bottom = y + h - 16.0;
-            text(&mut s, fonts, ix, bottom - 3.0, 12.0, 500, c.ink, 0.75, "start", &format!("{share}% of spend"));
             let m = money(*cost);
-            let (size, spacing) = fit(fonts, &m, 32.0, -0.9, side_w - 32.0, 0.6);
-            display(&mut s, fonts, ix, bottom - 17.0, size, spacing, c.ink, &m);
+            if compact {
+                let ix = x + 14.0;
+                glyph(&mut s, *p, ix, y + 10.0 + 1.0, 12.0, c.ink);
+                text(&mut s, fonts, ix + 17.0, y + 10.0 + 10.5, 12.0, 700, c.ink, 1.0, "start", p.name());
+                text(
+                    &mut s,
+                    fonts,
+                    x + side_w - 14.0,
+                    y + 10.0 + 10.5,
+                    11.0,
+                    500,
+                    c.ink,
+                    0.75,
+                    "end",
+                    &format!("{share}%"),
+                );
+                let (size, spacing) = fit(fonts, &m, 24.0, -0.6, side_w - 28.0, 0.6);
+                display(&mut s, fonts, ix, y + h - 10.0 - 2.0, size, spacing, c.ink, &m);
+            } else {
+                let ix = x + 16.0;
+                glyph(&mut s, *p, ix, y + 16.0 + 1.0, 14.0, c.ink);
+                text(&mut s, fonts, ix + 20.0, y + 16.0 + 12.0, 14.0, 700, c.ink, 1.0, "start", p.name());
+                let bottom = y + h - 16.0;
+                text(&mut s, fonts, ix, bottom - 3.0, 12.0, 500, c.ink, 0.75, "start", &format!("{share}% of spend"));
+                let (size, spacing) = fit(fonts, &m, 32.0, -0.9, side_w - 32.0, 0.6);
+                display(&mut s, fonts, ix, bottom - 17.0, size, spacing, c.ink, &m);
+            }
         }
     }
 
@@ -1267,6 +1288,27 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn renders_four_providers_compact() {
+        let u = summary(
+            Period::Today,
+            &[
+                (ProviderId::Claude, 21.98),
+                (ProviderId::Codex, 14.56),
+                (ProviderId::Cursor, 46.02),
+                (ProviderId::Antigravity, 41.53),
+            ],
+            24,
+        );
+        let svg = svg_of(&u, &standard(), None);
+        assert!(svg.contains("Cursor"));
+        assert!(svg.contains("Antigravity"));
+        assert!(!svg.contains("% of spend"));
+        let png = render_png(&u, &standard(), None, 2.0).unwrap();
+        let pixmap = decode(&png);
+        assert_eq!((pixmap.width(), pixmap.height()), (1200, 680));
     }
 
     #[test]

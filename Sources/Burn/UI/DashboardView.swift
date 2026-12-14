@@ -129,15 +129,18 @@ struct DashboardTile: View {
     }
 
     private var header: some View {
-        HStack(spacing: 5) {
-            ProviderGlyph(provider: provider, size: 12, color: ink)
-            Text(provider.name).font(.brand(12, .bold))
-            Spacer(minLength: 2)
-            if case .failed(let message, _) = state {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
-                    .opacity(0.7)
-                    .hoverTip(message)
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                ProviderGlyph(provider: provider, size: 12, color: ink)
+                Text(provider.name).font(.brand(12, .bold))
+            }
+            .layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let plan = state.limits?.plan {
+                Text(plan)
+                    .font(.brand(10.5))
+                    .opacity(0.6)
+                    .truncationMode(.tail)
             }
         }
         .lineLimit(1)
@@ -177,7 +180,9 @@ struct DashboardTile: View {
     private var accessibilityValue: String {
         guard let limits = state.limits else { return "Loading" }
         guard let primary else { return "No limits reported" }
-        var parts = ["\(primary.label) \(primary.left)% left"]
+        var parts: [String] = []
+        if let plan = limits.plan { parts.append(plan) }
+        parts.append("\(primary.label) \(primary.left)% left")
         if let second = secondary(limits, primary: primary) { parts.append("\(second.label) \(second.left)% left") }
         return parts.joined(separator: ", ")
     }

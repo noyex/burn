@@ -225,4 +225,28 @@ struct AntigravityTests {
         #expect(recs[1].totals.cacheCreation1h == 40)
         #expect(recs[1].totals.output == 12)
     }
+
+    @Test func parsesLoadCodeAssistPlan() {
+        #expect(AntigravityLimitsFetcher.parsePlan([
+            "currentTier": ["id": "free-tier", "name": "Gemini Code Assist Free"],
+            "paidTier": ["id": "g1-ultra-tier", "name": "Google AI Ultra"],
+        ]) == "Ultra")
+        #expect(AntigravityLimitsFetcher.parsePlan([
+            "currentTier": ["id": "free-tier"],
+            "paidTier": ["id": "g1-pro-tier", "name": "Google AI Pro"],
+        ]) == "Pro")
+        #expect(AntigravityLimitsFetcher.parsePlan([
+            "paidTier": ["id": "g1-plus-tier", "name": "Google AI Plus"],
+        ]) == "Plus")
+        #expect(AntigravityLimitsFetcher.parsePlan([
+            "currentTier": ["id": "standard-tier", "name": "Gemini Code Assist Standard"],
+        ]) == "Standard")
+        #expect(AntigravityLimitsFetcher.parsePlan([
+            "currentTier": ["id": "free-tier"],
+        ]) == "Free")
+        #expect(AntigravityLimitsFetcher.parsePlan([
+            "currentTier": ["id": "custom-tier", "name": "Google AI Max"],
+        ]) == "Max")
+        #expect(AntigravityLimitsFetcher.parsePlan([:]) == nil)
+    }
 }

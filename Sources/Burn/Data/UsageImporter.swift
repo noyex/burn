@@ -56,7 +56,8 @@ actor UsageImporter {
             + Self.discoverAntigravity(home: home)
         let jobs = all.filter { j in known[j.path].map { $0 != (j.size, j.mtime) } ?? true }
         let caches = Self.t3Caches(in: home + "/.t3/userdata")
-        let total = jobs.count + caches.count
+        let cursorCache = Self.t3CursorCache(in: home + "/.t3/userdata")
+        let total = jobs.count + caches.count + (cursorCache == nil ? 0 : 1)
         var done = 0
         progress(ImportProgress(done: 0, total: total))
 
@@ -134,11 +135,34 @@ actor UsageImporter {
         try conn.exec("INSERT OR REPLACE INTO meta VALUES ('cache_sig', '\(cacheSig)')")
         try conn.exec("COMMIT")
         }
+        if let cursorCache {
+            let sig = Self.digest(["\(cursorCache.path)|\(cursorCache.size)|\(cursorCache.mtime)"])
+            if try conn.scalarText("SELECT value FROM meta WHERE key='cursor_cache_sig'") != sig {
+                try conn.exec("BEGIN")
+                if let batches = try? CursorUsage.parseT3AccountCache(path: cursorCache.path) {
+                    for b in batches {
+                        let src = "cursor-account:\(b.accountKey)"
+                        for row in makeRows(b.records, path: src, origin: "t3-cache", project: nil, rates: rates) {
+                            try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
+                        }
+                    }
+                    parsedFiles += 1
+                }
+                let metaStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)")
+                defer { sqlite3_finalize(metaStmt) }
+                bindText(metaStmt, 1, sig)
+                try conn.run(metaStmt)
+                try conn.exec("COMMIT")
+            }
+            done += 1
+            progress(ImportProgress(done: done, total: total))
+        }
         } catch {
             try? conn.exec("ROLLBACK")   // no-op error when no transaction is open
             throw error
         }
 
+        try await importCursorAPI(conn, rates: rates, upsertStmt: upsertStmt)
         try resolveTiers(conn, rates)
         try reprice(conn, rates)
         let after = try conn.scalarInt("SELECT count(*) FROM usage")
@@ -188,6 +212,67 @@ actor UsageImporter {
         }
         try conn.exec(UsageStore.schema)
         return true
+    }
+
+    /// Incrementally syncs Cursor billed usage events from Cursor's DashboardService API.
+    /// Failures are logged and ignored so offline or signed-out states never break local log imports.
+    private func importCursorAPI(_ conn: SQLiteConnection, rates: ModelRates, upsertStmt: OpaquePointer) async throws {
+        guard let token = await CursorUsage.resolveAccessToken() else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let savedAccount = try conn.scalarText("SELECT value FROM meta WHERE key='cursor_sync_account'")
+        let savedUntil = try conn.scalarText("SELECT value FROM meta WHERE key='cursor_sync_until_ms'").flatMap(Int64.init)
+        let savedAt = try conn.scalarText("SELECT value FROM meta WHERE key='cursor_sync_at_ms'").flatMap(Int64.init)
+        let jwtAccount = CursorUsage.accountKey(fromJWT: token)
+
+        if let jwtAccount, savedAccount == jwtAccount, let savedAt, nowMs - savedAt < CursorUsage.minRefreshIntervalMs {
+            return
+        }
+        let sameAccount = jwtAccount == nil ? (savedAccount != nil) : (savedAccount == jwtAccount)
+        var sinceMs: Int64 = sameAccount ? min(nowMs, max(0, (savedUntil ?? 0) - CursorUsage.overlapMs)) : 0
+
+        let batch: CursorUsage.AccountBatch
+        do {
+            let first = try await CursorUsage.fetchAccountUsage(token: token, sinceMs: sinceMs, untilMs: nowMs)
+            if sinceMs > 0, first.accountKey != savedAccount {
+                sinceMs = 0
+                batch = try await CursorUsage.fetchAccountUsage(token: token, sinceMs: 0, untilMs: nowMs)
+            } else {
+                batch = first
+            }
+        } catch {
+            NSLog("Burn: cursor usage sync failed: \(error)")
+            return
+        }
+
+        let source = "cursor-account:\(batch.accountKey)"
+        let clearCursor = try conn.prepare("DELETE FROM usage WHERE source = ? AND origin = 'api' AND ts_ms >= ? AND ts_ms <= ?")
+        let metaStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)")
+        defer { sqlite3_finalize(clearCursor); sqlite3_finalize(metaStmt) }
+
+        try conn.exec("BEGIN")
+        do {
+            bindText(clearCursor, 1, source)
+            sqlite3_bind_int64(clearCursor, 2, sinceMs)
+            sqlite3_bind_int64(clearCursor, 3, nowMs)
+            try conn.run(clearCursor)
+
+            for row in makeRows(batch.records, path: source, origin: "api", project: nil, rates: rates) {
+                try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
+            }
+
+            for (k, v) in [
+                ("cursor_sync_account", batch.accountKey),
+                ("cursor_sync_until_ms", String(nowMs)),
+                ("cursor_sync_at_ms", String(nowMs)),
+            ] {
+                bindText(metaStmt, 1, k); bindText(metaStmt, 2, v)
+                try conn.run(metaStmt)
+            }
+            try conn.exec("COMMIT")
+        } catch {
+            try? conn.exec("ROLLBACK")
+            throw error
+        }
     }
 
     /// Fills in the speed of Codex turns that carry no `thread_settings_applied`, from T3's database.
@@ -322,6 +407,12 @@ actor UsageImporter {
             }
         }
         return out
+    }
+
+    /// T3's Cursor account cache (`usage-cursor-account-cache-v2.json`), if present.
+    private static func t3CursorCache(in dir: String) -> Job? {
+        let p = dir + "/usage-cursor-account-cache-v2.json"
+        return fileStat(p).map { Job(path: p, size: $0.0, mtime: $0.1, kind: .claude) }
     }
 
     /// T3 scan caches, newest format first.

@@ -94,17 +94,19 @@ pub fn run_with_rates(
     all.extend(discover_antigravity(paths));
     let jobs: Vec<Job> = all.iter().filter(|j| known.get(&j.key) != Some(&(j.size, j.mtime))).cloned().collect();
     let caches = t3_caches(&paths.t3_userdata());
-    let total = jobs.len() + caches.len();
+    let cursor_cache = t3_cursor_cache(&paths.t3_userdata());
+    let total = jobs.len() + caches.len() + usize::from(cursor_cache.is_some());
     let mut done = 0;
     progress(ImportProgress { done: 0, total });
 
-    let result = import_files(&conn, rates, &jobs, &all, &caches, total, &mut done, progress);
+    let result = import_files(&conn, rates, &jobs, &all, &caches, cursor_cache.as_ref(), total, &mut done, progress);
     if result.is_err() {
         // A no-op error when no transaction is open.
         let _ = conn.execute_batch("ROLLBACK");
     }
     let parsed_files = result?;
 
+    import_cursor_api(&mut conn, paths, rates)?;
     resolve_tiers(&mut conn, paths, rates)?;
     reprice(&mut conn, rates)?;
     let after: i64 = conn.query_row("SELECT count(*) FROM usage", [], |r| r.get(0))?;
@@ -119,6 +121,7 @@ fn import_files(
     jobs: &[Job],
     all: &[Job],
     caches: &[Job],
+    cursor_cache: Option<&Job>,
     total: usize,
     done: &mut usize,
     progress: &(dyn Fn(ImportProgress) + Sync),
@@ -182,27 +185,117 @@ fn import_files(
     if jobs.is_empty() && stored.as_deref() == Some(cache_sig.as_str()) {
         *done += caches.len();
         progress(ImportProgress { done: *done, total });
-        return Ok(parsed_files);
-    }
-    conn.execute_batch("BEGIN")?;
-    for c in caches {
-        if let Ok(files) = parsers::parse_t3_cache(&c.path) {
-            for f in files.iter().filter(|f| !covered.contains(&f.path)) {
-                let project = (f.provider == "claude").then(|| parent_name(&f.path)).flatten();
-                for row in parsers::make_rows(&f.records, &f.path, "t3-cache", project.as_deref(), rates) {
-                    bind_row(&mut upsert, &row)?;
+    } else {
+        conn.execute_batch("BEGIN")?;
+        for c in caches {
+            if let Ok(files) = parsers::parse_t3_cache(&c.path) {
+                for f in files.iter().filter(|f| !covered.contains(&f.path)) {
+                    let project = (f.provider == "claude").then(|| parent_name(&f.path)).flatten();
+                    for row in parsers::make_rows(&f.records, &f.path, "t3-cache", project.as_deref(), rates) {
+                        bind_row(&mut upsert, &row)?;
+                    }
                 }
+                // A path seen in a newer cache is not taken again from an older one.
+                covered.extend(files.into_iter().map(|f| f.path));
+                parsed_files += 1;
             }
-            // A path seen in a newer cache is not taken again from an older one.
-            covered.extend(files.into_iter().map(|f| f.path));
-            parsed_files += 1;
+            *done += 1;
+            progress(ImportProgress { done: *done, total });
+        }
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('cache_sig', ?)", [&cache_sig])?;
+        conn.execute_batch("COMMIT")?;
+    }
+
+    if let Some(c) = cursor_cache {
+        let sig = digest(&[format!("{}|{}|{}", c.key, c.size, swift_double(c.mtime))]);
+        let stored_cursor: Option<String> =
+            conn.query_row("SELECT value FROM meta WHERE key='cursor_cache_sig'", [], |r| r.get(0)).optional()?;
+        if stored_cursor.as_deref() != Some(sig.as_str()) {
+            conn.execute_batch("BEGIN")?;
+            if let Ok(batches) = crate::cursor::parse_t3_account_cache(&c.path) {
+                for b in batches {
+                    let src = format!("cursor-account:{}", b.account_key);
+                    for row in parsers::make_rows(&b.records, &src, "t3-cache", None, rates) {
+                        bind_row(&mut upsert, &row)?;
+                    }
+                }
+                parsed_files += 1;
+            }
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)", [&sig])?;
+            conn.execute_batch("COMMIT")?;
         }
         *done += 1;
         progress(ImportProgress { done: *done, total });
     }
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('cache_sig', ?)", [&cache_sig])?;
-    conn.execute_batch("COMMIT")?;
     Ok(parsed_files)
+}
+
+/// Incrementally syncs Cursor billed usage events from Cursor's DashboardService API.
+/// Failures are ignored so offline or signed-out states never break local log imports.
+fn import_cursor_api(conn: &mut Connection, paths: &Paths, rates: &ModelRates) -> Result<()> {
+    let Some(token) = crate::cursor::resolve_access_token(paths) else { return Ok(()) };
+    let now_ms = crate::limits::http::now_ms();
+    let saved_account: Option<String> =
+        conn.query_row("SELECT value FROM meta WHERE key='cursor_sync_account'", [], |r| r.get(0)).optional()?;
+    let saved_until: Option<i64> = conn
+        .query_row("SELECT value FROM meta WHERE key='cursor_sync_until_ms'", [], |r| r.get::<_, String>(0))
+        .optional()?
+        .and_then(|s| s.parse().ok());
+    let saved_at: Option<i64> = conn
+        .query_row("SELECT value FROM meta WHERE key='cursor_sync_at_ms'", [], |r| r.get::<_, String>(0))
+        .optional()?
+        .and_then(|s| s.parse().ok());
+    let jwt_account = crate::cursor::account_key_from_jwt(&token);
+
+    if let (Some(jwt), Some(at)) = (&jwt_account, saved_at)
+        && saved_account.as_deref() == Some(jwt.as_str())
+        && now_ms - at < crate::cursor::MIN_REFRESH_INTERVAL_MS
+    {
+        return Ok(());
+    }
+    let same_account = match &jwt_account {
+        Some(jwt) => saved_account.as_deref() == Some(jwt.as_str()),
+        None => saved_account.is_some(),
+    };
+    let mut since_ms = if same_account {
+        saved_until.unwrap_or(0).saturating_sub(crate::cursor::OVERLAP_MS).max(0).min(now_ms)
+    } else {
+        0
+    };
+
+    let batch = match crate::cursor::fetch_account_usage(&token, since_ms, now_ms) {
+        Ok(first) => {
+            if since_ms > 0 && saved_account.as_deref() != Some(first.account_key.as_str()) {
+                since_ms = 0;
+                match crate::cursor::fetch_account_usage(&token, 0, now_ms) {
+                    Ok(full) => full,
+                    Err(_) => return Ok(()),
+                }
+            } else {
+                first
+            }
+        }
+        Err(_) => return Ok(()),
+    };
+
+    let source = format!("cursor-account:{}", batch.account_key);
+    let rows = parsers::make_rows(&batch.records, &source, "api", None, rates);
+    let tx = conn.transaction()?;
+    {
+        tx.execute(
+            "DELETE FROM usage WHERE source = ? AND origin = 'api' AND ts_ms >= ? AND ts_ms <= ?",
+            params![source, since_ms, now_ms],
+        )?;
+        let mut upsert = tx.prepare(&upsert_sql())?;
+        for row in &rows {
+            bind_row(&mut upsert, row)?;
+        }
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('cursor_sync_account', ?)", [&batch.account_key])?;
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('cursor_sync_until_ms', ?)", [now_ms.to_string()])?;
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('cursor_sync_at_ms', ?)", [now_ms.to_string()])?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn parse_job(job: &Job, rates: &ModelRates) -> Option<Vec<UsageRow>> {
@@ -530,6 +623,13 @@ fn discover_antigravity(paths: &Paths) -> Vec<Job> {
         }
     }
     out
+}
+
+/// T3's Cursor account cache (`usage-cursor-account-cache-v2.json`), if present.
+fn t3_cursor_cache(dir: &Path) -> Option<Job> {
+    let path = dir.join("usage-cursor-account-cache-v2.json");
+    let (size, mtime) = file_stat(&path)?;
+    Some(Job { key: path.to_string_lossy().into_owned(), path, size, mtime, kind: Kind::Claude })
 }
 
 /// T3 scan caches, newest format first.

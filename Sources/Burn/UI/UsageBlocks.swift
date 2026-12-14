@@ -111,17 +111,18 @@ struct ProviderBlock: View {
 
     private func header(plan: String?, primary: LimitWindow?,
                         @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
-        HStack(spacing: 5) {
-            ProviderGlyph(provider: provider, size: 12, color: ink)
-            Text(provider.name).font(.brand(12, .bold))
-            if let plan { Text(plan).font(.brand(11)).opacity(0.65) }
-            Spacer(minLength: 4)
-            if case .failed(let message, _) = state {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
-                    .opacity(0.7)
-                    .hoverTip(message)
-                    .accessibilityLabel(message)
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                ProviderGlyph(provider: provider, size: 12, color: ink)
+                Text(provider.name).font(.brand(12, .bold))
+            }
+            .layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let plan {
+                Text(plan)
+                    .font(.brand(10.5))
+                    .opacity(0.6)
+                    .truncationMode(.tail)
             }
             if let primary, MenuBarImage.Level(primary.percent) != .normal {
                 alertPill(MenuBarImage.Level(primary.percent) == .full ? "Empty" : "Low", level: .init(primary.percent))
