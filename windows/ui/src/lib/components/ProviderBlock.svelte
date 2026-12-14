@@ -54,13 +54,11 @@
 
 {#snippet header(plan: string | null, showAlert: boolean, trailing?: () => any)}
   <div class="header">
-    <Glyph {provider} size={12} />
-    <span class="name">{name}</span>
+    <span class="brand">
+      <Glyph {provider} size={12} />
+      <span class="name">{name}</span>
+    </span>
     {#if plan}<span class="plan">{plan}</span>{/if}
-    <span class="spacer"></span>
-    {#if state.state === "failed"}
-      <span class="failed" use:tip={state.message} aria-label={state.message}><Icons name="alert-triangle" size={10} /></span>
-    {/if}
     {#if showAlert && primary && primaryLevel !== "normal"}
       <span
         class="pill"
@@ -182,27 +180,26 @@
   .header {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     white-space: nowrap;
     min-width: 0;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    margin-right: auto;
   }
   .name {
     font-weight: 700;
     font-size: 12px;
   }
   .plan {
-    font-size: 11px;
-    opacity: 0.65;
+    font-size: 10.5px;
+    opacity: 0.6;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .spacer {
-    flex: 1;
-    min-width: 4px;
-  }
-  .failed {
-    opacity: 0.7;
-    display: inline-flex;
   }
   .pill {
     font-size: 10px;
