@@ -91,8 +91,9 @@ pub fn resolve_access_token(paths: &Paths) -> Option<String> {
 /// Exchanges a Cursor API key for a short-lived Bearer access token (mirrors T3's `exchangeCursorApiKey`).
 pub fn exchange_api_key(api_key: &str) -> Result<String, FetchError> {
     let bearer = format!("Bearer {api_key}");
-    let (status, body) = http::post_json(&format!("{BASE_URL}/auth/exchange_user_api_key"), &[("Authorization", &bearer)], "{}")
-        .map_err(|e| FetchError::Network(e.to_string()))?;
+    let (status, body) =
+        http::post_json(&format!("{BASE_URL}/auth/exchange_user_api_key"), &[("Authorization", &bearer)], "{}")
+            .map_err(|e| FetchError::Network(e.to_string()))?;
     if status == 401 || status == 403 {
         return Err(FetchError::TokenExpired);
     }
@@ -264,7 +265,8 @@ pub fn fetch_account_usage(token: &str, since_ms: i64, until_ms: i64) -> Result<
     let me = dashboard_post("GetMe", token, "{}")?;
     let teams = dashboard_post("GetTeams", token, "{}")?;
 
-    let user_id = positive_i64(me.get("userId")).ok_or_else(|| FetchError::BadResponse("Invalid account user".into()))?;
+    let user_id =
+        positive_i64(me.get("userId")).ok_or_else(|| FetchError::BadResponse("Invalid account user".into()))?;
     let account_key = account_key_from_jwt(token)
         .or_else(|| me.get("authId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(sha256_hex))
         .ok_or(FetchError::InvalidAuth)?;
@@ -273,7 +275,8 @@ pub fn fetch_account_usage(token: &str, since_ms: i64, until_ms: i64) -> Result<
     let mut seen_teams = HashSet::new();
     if let Some(arr) = teams.get("teams").and_then(Value::as_array) {
         for item in arr {
-            let tid = positive_i64(item.get("id")).ok_or_else(|| FetchError::BadResponse("Invalid account teams".into()))?;
+            let tid =
+                positive_i64(item.get("id")).ok_or_else(|| FetchError::BadResponse("Invalid account teams".into()))?;
             if seen_teams.insert(tid) {
                 team_ids.push(tid);
             }
@@ -395,8 +398,12 @@ pub fn parse_scope_pages(
         } else {
             let first_ts = events[0].get("timestamp");
             let needs_check = match first_ts {
-                Some(Value::String(s)) => prev_events.iter().any(|e| e.get("timestamp").and_then(Value::as_str) == Some(s.as_str())),
-                Some(Value::Number(n)) => prev_events.iter().any(|e| e.get("timestamp").and_then(Value::as_f64) == n.as_f64()),
+                Some(Value::String(s)) => {
+                    prev_events.iter().any(|e| e.get("timestamp").and_then(Value::as_str) == Some(s.as_str()))
+                }
+                Some(Value::Number(n)) => {
+                    prev_events.iter().any(|e| e.get("timestamp").and_then(Value::as_f64) == n.as_f64())
+                }
                 _ => true,
             };
             if needs_check { boundary_overlap(&prev_canonical, &curr_canonical) } else { 0 }
@@ -438,7 +445,8 @@ pub fn parse_scope_pages(
             };
             let reported_cost = tu.and_then(|m| m.get("totalCents")).and_then(Value::as_f64).map(|c| c / 100.0);
             let session_id = ev.get("conversationId").and_then(Value::as_str).unwrap_or("").to_string();
-            let ident_hash = sha256_hex(&billed_event_identity(team_id, ts_ms, model, &session_id, totals, reported_cost));
+            let ident_hash =
+                sha256_hex(&billed_event_identity(team_id, ts_ms, model, &session_id, totals, reported_cost));
 
             parsed.push(Some(UsageRecord {
                 provider: "cursor".into(),
@@ -488,15 +496,17 @@ pub fn parse_scope_pages(
 fn dashboard_post(method: &str, token: &str, body: &str) -> Result<Value, FetchError> {
     let bearer = format!("Bearer {token}");
     let url = format!("{BASE_URL}/aiserver.v1.DashboardService/{method}");
-    let (status, resp_body) = http::post_json(&url, &[("Authorization", &bearer), ("Connect-Protocol-Version", "1")], body)
-        .map_err(|e| FetchError::Network(e.to_string()))?;
+    let (status, resp_body) =
+        http::post_json(&url, &[("Authorization", &bearer), ("Connect-Protocol-Version", "1")], body)
+            .map_err(|e| FetchError::Network(e.to_string()))?;
     if status == 401 || status == 403 {
         return Err(FetchError::TokenExpired);
     }
     if !(200..300).contains(&status) {
         return Err(FetchError::Http(status));
     }
-    let json = http::parse_json_object(&resp_body).map_err(|_| FetchError::BadResponse("Invalid JSON object".into()))?;
+    let json =
+        http::parse_json_object(&resp_body).map_err(|_| FetchError::BadResponse("Invalid JSON object".into()))?;
     if json.get("code").and_then(Value::as_str) == Some("unauthenticated") {
         return Err(FetchError::TokenExpired);
     }
@@ -544,7 +554,10 @@ pub fn parse_t3_account_cache_bytes(bytes: &[u8]) -> Vec<AccountBatch> {
         let mut records = Vec::with_capacity(raw_records.len());
         let mut valid = true;
         for entry in raw_records {
-            let Some(r) = entry.as_array() else { valid = false; break };
+            let Some(r) = entry.as_array() else {
+                valid = false;
+                break;
+            };
             if r.len() < 9 {
                 valid = false;
                 break;

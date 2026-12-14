@@ -109,7 +109,10 @@ mod tests {
         assert_eq!(l.windows.len(), 3);
         assert_eq!((l.windows[0].id.as_str(), l.windows[0].percent), ("total", 42.5));
         assert_eq!(l.windows[0].resets_at, Some(1_800_000_000_000));
-        assert_eq!((l.windows[1].id.as_str(), l.windows[1].label.as_str(), l.windows[1].percent), ("auto", "Auto", 1.25));
+        assert_eq!(
+            (l.windows[1].id.as_str(), l.windows[1].label.as_str(), l.windows[1].percent),
+            ("auto", "Auto", 1.25)
+        );
         assert_eq!((l.windows[2].id.as_str(), l.windows[2].label.as_str()), ("api", "API"));
     }
 

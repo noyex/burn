@@ -858,7 +858,18 @@ fn card_svg(usage: &UsageSummary, theme: &ResolvedTheme, dir: Option<&Path>, fon
                 let ix = x + 14.0;
                 glyph(&mut s, *p, ix, y + 10.0 + 1.0, 12.0, c.ink);
                 text(&mut s, fonts, ix + 17.0, y + 10.0 + 10.5, 12.0, 700, c.ink, 1.0, "start", p.name());
-                text(&mut s, fonts, x + side_w - 14.0, y + 10.0 + 10.5, 11.0, 500, c.ink, 0.75, "end", &format!("{share}%"));
+                text(
+                    &mut s,
+                    fonts,
+                    x + side_w - 14.0,
+                    y + 10.0 + 10.5,
+                    11.0,
+                    500,
+                    c.ink,
+                    0.75,
+                    "end",
+                    &format!("{share}%"),
+                );
                 let (size, spacing) = fit(fonts, &m, 24.0, -0.6, side_w - 28.0, 0.6);
                 display(&mut s, fonts, ix, y + h - 10.0 - 2.0, size, spacing, c.ink, &m);
             } else {
