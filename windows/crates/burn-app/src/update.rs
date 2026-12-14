@@ -154,12 +154,14 @@ pub async fn install(app: AppHandle) {
     model.set_updating(false);
 }
 
-/// Removes the widget and the tray icon on the UI thread, and waits until that's done.
+/// Closes WebView2 and removes the widget and tray icon on the UI thread, and waits until done.
 fn cleanup_on_ui(app: &AppHandle) {
     #[cfg(windows)]
     {
         let (tx, rx) = std::sync::mpsc::channel();
+        let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
+            crate::panel::shutdown(&handle);
             burn_taskbar::win::shutdown();
             let _ = tx.send(());
         });

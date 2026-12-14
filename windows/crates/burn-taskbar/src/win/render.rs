@@ -199,10 +199,11 @@ const PAD_X: f32 = 8.0;
 const HOVER_HEIGHT: f32 = 40.0;
 
 pub struct Painter {
-    d2d: ID2D1Factory,
-    dwrite: IDWriteFactory,
-    family: PCWSTR,
+    // Drop cached DirectWrite formats before the factories that created them.
     formats: RefCell<HashMap<(u32, i32), IDWriteTextFormat>>,
+    dwrite: IDWriteFactory,
+    d2d: ID2D1Factory,
+    family: PCWSTR,
 }
 
 impl Painter {
