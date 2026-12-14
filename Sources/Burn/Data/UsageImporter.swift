@@ -42,7 +42,10 @@ actor UsageImporter {
         let conn = try SQLiteConnection(path: UsageStore.dbPath)
         _ = try conn.scalarText("PRAGMA journal_mode=WAL")
         try conn.exec("PRAGMA synchronous=NORMAL")
-        try migrate(conn)
+        guard try Self.migrate(conn) else {
+            let existing = try conn.scalarInt("SELECT count(*) FROM usage")
+            return (0, 0, existing)
+        }
         let before = try conn.scalarInt("SELECT count(*) FROM usage")
 
         let rates = await ModelRates.load()
@@ -102,7 +105,12 @@ actor UsageImporter {
         // for retained history), and never override log rows. Their rows depend only on the cache files and on which
         // log paths exist, so nothing is re-read when neither changed and no log was (re)parsed.
         var covered = Set(all.map(\.path))
-        let cacheSig = Self.digest(caches.map { "\($0.path)|\($0.size)|\($0.mtime)" } + ["--"] + covered.sorted())
+        let cacheSig = Self.digest(
+            ["t3-cache-v\(maxT3CacheVersion)"]
+            + caches.map { "\($0.path)|\($0.size)|\($0.mtime)" }
+            + ["--"]
+            + covered.sorted()
+        )
         if jobs.isEmpty, try conn.scalarText("SELECT value FROM meta WHERE key='cache_sig'") == cacheSig {
             done += caches.count
             progress(ImportProgress(done: done, total: total))
@@ -142,9 +150,14 @@ actor UsageImporter {
 
     /// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4/v5 add `cache_write_1h`
     /// and re-index files on disk and T3 scan caches in place so retained history stays intact.
-    private func migrate(_ conn: SQLiteConnection) throws {
+    /// Returns `false` if the database has a newer schema version than this build and must be left untouched.
+    static func migrate(_ conn: SQLiteConnection) throws -> Bool {
         try conn.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         let current = try conn.scalarText("SELECT value FROM meta WHERE key='schema_version'")
+        if let cur = current.flatMap(Int.init), let target = Int(UsageStore.schemaVersion), cur > target {
+            NSLog("Burn: skipping import (usage.sqlite schema v\(cur) is newer than v\(target))")
+            return false
+        }
         if current == "3" || current == "4" || current == "5" {
             try conn.exec("BEGIN")
             do {
@@ -174,6 +187,7 @@ actor UsageImporter {
             }
         }
         try conn.exec(UsageStore.schema)
+        return true
     }
 
     /// Fills in the speed of Codex turns that carry no `thread_settings_applied`, from T3's database.

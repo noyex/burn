@@ -82,7 +82,10 @@ pub fn run_with_rates(
     let mut conn = store::open_rw(&db_path).context("open usage database")?;
     conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
     conn.execute_batch("PRAGMA synchronous=NORMAL")?;
-    migrate(&mut conn)?;
+    if !migrate(&mut conn)? {
+        let total_rows: i64 = conn.query_row("SELECT count(*) FROM usage", [], |r| r.get(0))?;
+        return Ok(ImportResult { parsed_files: 0, new_rows: 0, total_rows });
+    }
     let before: i64 = conn.query_row("SELECT count(*) FROM usage", [], |r| r.get(0))?;
 
     let known = known_files(&conn)?;
@@ -167,8 +170,8 @@ fn import_files(
     // for retained history), and never override log rows. Their rows depend only on the cache files and on which
     // log paths exist, so nothing is re-read when neither changed and no log was (re)parsed.
     let mut covered: HashSet<String> = all.iter().map(|j| j.key.clone()).collect();
-    let mut sig_parts: Vec<String> =
-        caches.iter().map(|c| format!("{}|{}|{}", c.key, c.size, swift_double(c.mtime))).collect();
+    let mut sig_parts: Vec<String> = vec![format!("t3-cache-v{}", parsers::MAX_T3_CACHE_VERSION)];
+    sig_parts.extend(caches.iter().map(|c| format!("{}|{}|{}", c.key, c.size, swift_double(c.mtime))));
     sig_parts.push("--".into());
     let mut sorted: Vec<&String> = covered.iter().collect();
     sorted.sort();
@@ -248,10 +251,17 @@ fn bind_row(stmt: &mut Statement<'_>, r: &UsageRow) -> rusqlite::Result<usize> {
 
 /// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4/v5 add `cache_write_1h`
 /// and re-index files on disk and T3 scan caches in place so retained history stays intact.
-fn migrate(conn: &mut Connection) -> Result<()> {
+/// Returns `Ok(false)` when the database has a newer schema version than this build and must be left untouched.
+fn migrate(conn: &mut Connection) -> Result<bool> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")?;
     let version: Option<String> =
         conn.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0)).optional()?;
+    if let (Some(cur), Ok(target)) =
+        (version.as_deref().and_then(|v| v.parse::<u32>().ok()), SCHEMA_VERSION.parse::<u32>())
+        && cur > target
+    {
+        return Ok(false);
+    }
     if matches!(version.as_deref(), Some("3" | "4" | "5")) {
         let tx = conn.transaction()?;
         let has_col: i64 =
@@ -277,7 +287,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.commit()?;
     }
     conn.execute_batch(SCHEMA)?;
-    Ok(())
+    Ok(true)
 }
 
 struct Pending {
@@ -539,4 +549,29 @@ fn t3_caches(dir: &Path) -> Vec<Job> {
             Some(Job { key: path.to_string_lossy().into_owned(), path, size, mtime, kind: Kind::Claude })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_preserves_newer_schema() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)").unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '99')", []).unwrap();
+        conn.execute(
+            "INSERT INTO usage (id, provider, ts_ms, ts, day, cost_usd, origin) VALUES ('keep', 'codex', 1, '2026-01-01T00:00:00', '2026-01-01', 12.5, 't3-cache')",
+            [],
+        )
+        .unwrap();
+
+        assert!(!migrate(&mut conn).unwrap());
+        let rows: i64 = conn.query_row("SELECT count(*) FROM usage WHERE id = 'keep'", [], |r| r.get(0)).unwrap();
+        let ver: String =
+            conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1);
+        assert_eq!(ver, "99");
+    }
 }
