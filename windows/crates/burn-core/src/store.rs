@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Bump whenever parsing, ids or pricing semantics change: the importer drops and rebuilds `usage` and `files`.
-pub const SCHEMA_VERSION: &str = "3";
+pub const SCHEMA_VERSION: &str = "5";
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage (

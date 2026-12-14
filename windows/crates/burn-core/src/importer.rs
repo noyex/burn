@@ -245,12 +245,22 @@ fn bind_row(stmt: &mut Statement<'_>, r: &UsageRow) -> rusqlite::Result<usize> {
     ])
 }
 
-/// Drops everything derived from logs when the parsing / pricing semantics changed.
+/// Migrates the store when parsing or pricing semantics change. Upgrades from v3/v4 re-index only
+/// Antigravity `.db` files and scan caches so retained Claude/Codex history stays intact.
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")?;
     let version: Option<String> =
         conn.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0)).optional()?;
-    if version.as_deref() != Some(SCHEMA_VERSION) {
+    if matches!(version.as_deref(), Some("3" | "4")) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM usage WHERE provider = 'antigravity'; \
+             DELETE FROM files WHERE path LIKE '%.db'; \
+             DELETE FROM meta WHERE key = 'cache_sig'",
+        )?;
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", [SCHEMA_VERSION])?;
+        tx.commit()?;
+    } else if version.as_deref() != Some(SCHEMA_VERSION) {
         let tx = conn.transaction()?;
         tx.execute_batch(
             "DROP VIEW IF EXISTS daily; DROP TABLE IF EXISTS usage; DROP TABLE IF EXISTS files; DELETE FROM meta",

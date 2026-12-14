@@ -375,7 +375,7 @@ func t3CacheVersion(_ name: String) -> Int {
 /// Decodes T3's usage-scan-cache*.json (`decodeScanCache`). Entries that fail validation are skipped, like T3 does.
 func parseT3Cache(path: String) throws -> [T3CacheFile] {
     guard let d = try JSONSerialization.jsonObject(with: readFile(path)) as? [String: Any],
-          let version = num(d["version"]), version >= 4, version <= 17,
+          let version = num(d["version"]), version >= 4, version <= 18,
           let models = d["models"] as? [String], let sessions = d["sessions"] as? [String],
           let files = d["files"] as? [String: Any] else { return [] }
 

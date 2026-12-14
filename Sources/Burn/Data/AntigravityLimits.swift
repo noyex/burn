@@ -377,7 +377,9 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
 
                 let windowKind = bucket["window"] as? String
                 let windowMins = windowKind.flatMap { summaryWindowMins[$0] }
-                let rawReset = (bucket["resetTime"] as? String).flatMap(parseISODate)
+                let rawReset = (bucket["resetTime"] as? String).flatMap(parseISODate).flatMap {
+                    $0.timeIntervalSince1970 > 0 ? $0 : nil
+                }
                 let description = bucket["description"] as? String
                 // Unused buckets report a synthetic `now + window` reset time; hide it like T3 does.
                 let resetsAt: Date? = if rem == 1, description == nil, let mins = windowMins, let r = rawReset,
@@ -426,7 +428,9 @@ struct AntigravityLimitsFetcher: LimitsFetcher {
                     ? (suffix == "weekly" ? "Week" : "Quota")
                     : (suffix == "weekly" ? "\(family) Week" : family)
                 let percent = (1 - min(max(rem, 0), 1)) * 100
-                let resetsAt = (quota["resetTime"] as? String).flatMap(parseISODate)
+                let resetsAt = (quota["resetTime"] as? String).flatMap(parseISODate).flatMap {
+                    $0.timeIntervalSince1970 > 0 ? $0 : nil
+                }
                 let candidate = LimitWindow(id: id, label: label, percent: percent, resetsAt: resetsAt, minor: family != "Gemini")
                 if let prev = best[id], prev.percent >= candidate.percent { continue }
                 best[id] = candidate
