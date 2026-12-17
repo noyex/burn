@@ -60,22 +60,28 @@
     }
   }
 
-  async function loadRouting() {
-    routing = await proxyRequest("routing", {});
-    strategy = routing.strategy ?? undefined;
-    affinity = routing.affinity;
-    ttl = routing.ttl ?? "";
+  function useRouting(next: Routing) {
+    routing = next;
+    strategy = next.strategy ?? undefined;
+    affinity = next.affinity;
+    ttl = next.ttl ?? "";
   }
 
-  async function show(next: ProxyView) {
+  async function loadRouting() {
+    useRouting(await proxyRequest("routing", {}));
+  }
+
+  /// Routing is read on connect and on an explicit refresh; other changes keep the copy already read.
+  async function show(next: ProxyView, readRouting = false) {
+    const endpointChanged = next.endpoint !== view?.endpoint;
     view = next;
     onView?.(next);
-    if (next.status === "connected") await loadRouting();
-    else routing = undefined;
+    if (next.status !== "connected") routing = undefined;
+    else if (readRouting || endpointChanged || !routing) await loadRouting();
   }
 
   const refresh = (specific = false) => perform(async () => {
-    await show(await proxyRequest("refresh", { address: specific ? address : undefined, config: config || undefined }));
+    await show(await proxyRequest("refresh", { address: specific ? address : undefined, config: config || undefined }), true);
   });
 
   function saveKey(event: SubmitEvent) {
@@ -112,12 +118,12 @@
     const etag = routing?.etag ?? null;
     void confirm(title, "This affects every client using the proxy. Its first routing write may migrate the config to the v8 format.", async () => {
       try {
-        await proxyRequest("changeRouting", { change, etag });
+        // The answer is the routing read back after the write.
+        useRouting(await proxyRequest("changeRouting", { change, etag }));
       } catch (error) {
         await loadRouting().catch(() => undefined);
         throw error;
       }
-      await loadRouting();
     });
   }
 
@@ -215,6 +221,7 @@
             async () => show(await proxyRequest("forgetKey", {})),
           )}>Forget</button>
         </div>
+        <p>Once connected, Burn asks each account's provider for its limits through the proxy, about every 10 minutes.</p>
       </form>
     </details>
   {/if}
@@ -296,7 +303,7 @@
   <details open={view?.status === "notRunning" || view?.status === "managementOff"}>
     <summary>Local setup</summary>
     <div class="stack">
-      <p>Download CLIProxyAPI v8 for Windows and create a loopback-only HTTP config using the example from the release. Set <code>remote-management.secret-key</code> and keep remote management disabled.</p>
+      <p>Download CLIProxyAPI v8 for Windows and copy <code>config.example.yaml</code> from the release. Set <code>server.host</code> to <code>"127.0.0.1"</code> (empty listens on every interface), keep TLS off and <code>management.allow-remote</code> false, and set <code>management.secret-key</code>. The proxy keeps only a hash of that key after it starts, so save the key first.</p>
       <CommandChip command="https://github.com/router-for-me/CLIProxyAPI/releases" />
       <form class="stack" onsubmit={(event) => { event.preventDefault(); void refresh(true); }}>
         <label>Local address <input placeholder="127.0.0.1:8317" bind:value={address} /></label>
