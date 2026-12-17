@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Burn
 
@@ -155,8 +157,107 @@ struct PanelLayoutIntegrationTests {
         #expect(model.settings.shelfRetentionDays == 1)
     }
 
+    @Test func classicPanelIsReversibleAcrossRelaunches() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        let model = sandbox.model
+        let settings = model.settings
+        let classic = (settings.providerOrder, settings.panelLayout, settings.panelOrder, settings.cardSizes(for: [.claude, .cursor]))
+
+        model.openLayoutEditor()
+        let layout = try #require(model.layout)
+        let hidden = try #require(layout.screen.widgets.first { !$0.hidden })
+        layout.setHidden(true, [hidden.id])
+        layout.endEditing()
+
+        model.useClassicPanel()
+        #expect(model.layout == nil)
+        #expect(model.hasSavedLayout)
+        #expect(settings.classicPanel)
+        #expect(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("layout.json").path))
+        #expect(settings.providerOrder == classic.0 && settings.panelLayout == classic.1 && settings.panelOrder == classic.2)
+        #expect(settings.cardSizes(for: [.claude, .cursor]) == classic.3)
+
+        func relaunch() throws -> AppModel {
+            let defaults = try #require(UserDefaults(suiteName: sandbox.suite))
+            return AppModel(accounts: model.accounts, settings: Settings(defaults: defaults),
+                            persistence: LayoutPersistence(directory: sandbox.directory),
+                            fixtureUsage: PanelLayoutDemo.usage(now: .now),
+                            shelfDirectory: sandbox.directory.appendingPathComponent("Shelf"))
+        }
+        let classicLaunch = try relaunch()
+        #expect(classicLaunch.layout == nil)
+        #expect(classicLaunch.hasSavedLayout)
+
+        classicLaunch.useLayoutPanel()
+        let reopened = try #require(classicLaunch.layout)
+        #expect(reopened.profile.screens.flatMap(\.widgets).first { $0.id == hidden.id }?.hidden == true)
+
+        let layoutLaunch = try relaunch()
+        #expect(layoutLaunch.layout != nil)
+        #expect(!layoutLaunch.settings.classicPanel)
+    }
+
+    @Test func demoShelfStaysInItsSandbox() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        let shelf = sandbox.model.shelf
+        #expect(shelf.directory.standardizedFileURL != ShelfStore.directory.standardizedFileURL)
+        let root = sandbox.directory.resolvingSymlinksInPath().path
+        #expect(shelf.directory.resolvingSymlinksInPath().path.hasPrefix(root))
+        #expect(shelf.items.count == 4)
+        #expect(shelf.items.allSatisfy { $0.url.resolvingSymlinksInPath().path.hasPrefix(root) })
+    }
+
+    @Test func groupDetailClosesWithClassicPanel() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+        sandbox.model.layoutDetail = .group("everyone")
+        sandbox.model.useClassicPanel()
+        #expect(sandbox.model.layoutDetail == nil)
+    }
+
     private struct Failure: Error, CustomStringConvertible {
         let description: String
         init(_ description: String) { self.description = description }
+    }
+}
+
+/// Renders account groups in fixed layout cells to PNGs, to check that cut-off accounts stay reachable.
+///
+///     BURN_LAYOUT_SNAPSHOT_DIR=/tmp/shots swift test --filter PanelLayoutGroupSnapshots
+@MainActor
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["BURN_LAYOUT_SNAPSHOT_DIR"] != nil))
+struct PanelLayoutGroupSnapshots {
+    @Test(arguments: [ColorScheme.light, .dark])
+    func groupsInSmallCells(scheme: ColorScheme) async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["BURN_LAYOUT_SNAPSHOT_DIR"] ?? NSTemporaryDirectory())
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        for (mode, height) in [("stacked", 260.0), ("separate", 300.0), ("compact", 150.0)] {
+            var settings = sandbox.model.settings.accountSettings
+            settings.groups[1].presentation = mode
+            sandbox.model.settings.setAccountSettings(settings)
+            let source = AccountTileID.group("everyone").layoutSource
+            let tile = try #require(sandbox.model.layoutAccountTile(for: source))
+            let widget = LayoutWidget(id: "w-snapshot", kind: .accountGroupSummary, source: source,
+                                      frame: LayoutFrame(x: 0, y: 0, w: 12, h: 6))
+            let context = LayoutWidgetContext(widget: widget, catalog: sandbox.model.panelWidgetCatalog,
+                                              size: CGSize(width: 280, height: height), columns: 12, rows: 6, isEditing: false)
+            let view = AccountTileView(tile: tile, layout: context)
+                .frame(width: 280, height: height)
+                .clipped()
+                .padding(10)
+                .background(Theme(scheme).base)
+                .environment(\.colorScheme, scheme)
+                .environment(\.showAccountGroup) { _ in }
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try #require(renderer.nsImage?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            let png = try #require(image.representation(using: .png, properties: [:]))
+            try png.write(to: output.appendingPathComponent("group-\(mode)-\(scheme == .dark ? "dark" : "light").png"))
+        }
     }
 }

@@ -62,6 +62,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                    let screen = layout.profile.screens.first(where: { $0.builtInRole?.rawValue == role || $0.id == role }) {
                     layout.showScreen(screen.id)
                 }
+                if let flag = args.firstIndex(of: "--layout-width"),
+                   let width = args.dropFirst(flag + 1).first.flatMap(Double.init) {
+                    demo.model.layout?.setPanelWidth(width)
+                }
+                if let flag = args.firstIndex(of: "--layout-group"), let group = args.dropFirst(flag + 1).first {
+                    demo.model.layoutDetail = .group(group)
+                }
+                if args.contains("--layout-classic") { demo.model.useClassicPanel() }
                 if args.contains("--layout-edit") { demo.model.layout?.beginEditing() }
                 previewWindow = Self.makePreviewWindow(model: demo.model)
             }
