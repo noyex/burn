@@ -13,13 +13,15 @@ struct DashboardView: View {
     private var theme: Theme { Theme(scheme) }
 
     var body: some View {
-        let shown = model.dashboardProviders
+        let placements = model.accountTiles(for: .dashboard)
+        let shown = placements.compactMap(\.legacyProvider)
+        let accounts = placements.filter { $0.legacyProvider == nil }
         let tiles = shown.filter(model.hasCard)
         let issues = shown.filter { !tiles.contains($0) }
         let stats = model.settings.dashboardStats
         let rows = Self.rows(tiles)
         VStack(alignment: .leading, spacing: Bento.gap) {
-            if model.connected.isEmpty {
+            if model.accounts.snapshots.isEmpty {
                 SignInBlock().reveal(visible, index: 0)
             } else if !tiles.isEmpty {
                 CardGrid(rows: rows, spacing: Bento.gap) {
@@ -34,11 +36,14 @@ struct DashboardView: View {
                 ProviderIssueRow(provider: p, state: model.limits[p] ?? .loading)
                     .reveal(visible, index: rows.count)
             }
+            ForEach(accounts) { tile in
+                AccountTileView(tile: tile).reveal(visible, index: rows.count)
+            }
             if !stats.isEmpty {
                 DashboardSystem(snapshot: model.system.snapshot, stats: stats)
                     .reveal(visible, index: rows.count + 1)
             }
-            if !model.connected.isEmpty, shown.isEmpty, stats.isEmpty {
+            if !model.accounts.snapshots.isEmpty, placements.isEmpty, stats.isEmpty {
                 empty.reveal(visible, index: 0)
             }
         }

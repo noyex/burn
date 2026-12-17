@@ -30,6 +30,10 @@ final class StatusItemController: NSObject {
             // Escape leaves editing first, a second one closes the panel.
             if model.editingPanel {
                 withAnimation(.snappy(duration: 0.25)) { self.model.editingPanel = false }
+            } else if model.layoutDetail != nil {
+                withAnimation(.snappy(duration: 0.25)) { self.model.layoutDetail = nil }
+            } else if let layout = model.layout, layout.isEditing {
+                withAnimation(.snappy(duration: 0.25)) { layout.endEditing() }
             } else {
                 close()
             }

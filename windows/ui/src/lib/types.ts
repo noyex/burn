@@ -38,6 +38,40 @@ export type LimitState =
   | { state: "signedOut" }
   | { state: "failed"; message: string; last: ProviderLimits | null };
 
+export type AccountID = string;
+
+export interface Account {
+  id: AccountID;
+  sourceID: string;
+  provider: ProviderId;
+  label: string | null;
+}
+
+export interface AccountSnapshot {
+  account: Account;
+  state: LimitState;
+}
+
+export interface AccountPreferences {
+  label?: string | null;
+  showsInPanel?: boolean | null;
+  showsInBar?: boolean | null;
+  cardWindow?: string | null;
+  barWindow?: string | null;
+  hiddenCardWindows?: string[] | null;
+}
+
+export interface AccountGroup {
+  id: string;
+  name: string;
+  accountIDs: AccountID[];
+}
+
+export interface AccountSettings {
+  preferences: Partial<Record<AccountID, AccountPreferences>>;
+  groups: AccountGroup[];
+}
+
 export type Period = "today" | "week" | "month" | "all";
 export const PERIODS: Period[] = ["today", "week", "month", "all"];
 export const PERIOD_TITLE: Record<Period, string> = { today: "Today", week: "7D", month: "30D", all: "All" };
@@ -81,6 +115,7 @@ export interface Settings {
   shelfExpanded: boolean;
   shelfRetentionDays: number;
   trayOnly: boolean;
+  accountSettings: AccountSettings;
 }
 
 /** A copied screenshot in the shelf folder; `thumb` is a downscaled PNG that may not exist yet. */
@@ -160,6 +195,7 @@ export interface ThemeState {
 export interface Snapshot {
   connected: ProviderId[];
   limits: Partial<Record<ProviderId, LimitState>>;
+  accounts: Partial<Record<AccountID, AccountSnapshot>>;
   usage: UsageSummary | null;
   usageError: string | null;
   period: Period;

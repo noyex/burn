@@ -45,7 +45,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var previewWindow: NSWindow?
 
+    private var demo: PanelLayoutDemo.Sandbox?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let args = CommandLine.arguments
+        if args.contains("--preview"), args.contains("--layout-demo") {
+            // Synthetic accounts, usage and layout in a temporary folder; nothing of the user's is read.
+            Task {
+                let demo = await PanelLayoutDemo.makeSandbox()
+                self.demo = demo
+                ThemeStore.shared.onChange = { [weak model = demo.model] in model?.settingsChanged() }
+                ThemeStore.shared.start()
+                demo.model.loadLayout()
+                if let flag = args.firstIndex(of: "--layout-screen"), let role = args.dropFirst(flag + 1).first,
+                   let layout = demo.model.layout,
+                   let screen = layout.profile.screens.first(where: { $0.builtInRole?.rawValue == role || $0.id == role }) {
+                    layout.showScreen(screen.id)
+                }
+                if let flag = args.firstIndex(of: "--layout-width"),
+                   let width = args.dropFirst(flag + 1).first.flatMap(Double.init) {
+                    demo.model.layout?.setPanelWidth(width)
+                }
+                if let flag = args.firstIndex(of: "--layout-group"), let group = args.dropFirst(flag + 1).first {
+                    demo.model.layoutDetail = .group(group)
+                }
+                if args.contains("--layout-classic") { demo.model.useClassicPanel() }
+                if args.contains("--layout-edit") { demo.model.layout?.beginEditing() }
+                previewWindow = Self.makePreviewWindow(model: demo.model)
+            }
+            return
+        }
         let model = AppModel()
         ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
         ThemeStore.shared.start()
@@ -58,6 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A preview next to the installed app would save every copied image twice,
         // rewrite usage.sqlite with a different branch's schema, and updating it would replace the build it runs from.
         model.start(capturingClipboard: !preview, checkingUpdates: !preview, importingUsage: !preview)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        demo?.discard()
     }
 
     /// Development aid: the popover content in a plain off-screen window that stays open,

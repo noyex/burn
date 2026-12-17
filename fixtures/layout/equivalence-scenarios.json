@@ -1,0 +1,183 @@
+{
+  "responsiveCases": [
+    {
+      "name": "studio-command-center-6-cols",
+      "fixture": "multi-profile-studio.json",
+      "profileId": "profile-studio",
+      "screenId": "screen-command",
+      "columns": 6,
+      "expectedTotalRows": 14,
+      "expectedHiddenWidgetIds": ["w-shelf-preview-hidden"],
+      "expectedPlacements": [
+        { "widgetId": "w-provider-claude", "frame": { "x": 0, "y": 0, "w": 4, "h": 2 } },
+        { "widgetId": "w-acct-alpha", "frame": { "x": 0, "y": 2, "w": 3, "h": 2 } },
+        { "widgetId": "w-acct-alpha-dup", "frame": { "x": 3, "y": 2, "w": 3, "h": 2 } },
+        { "widgetId": "w-grp-core", "frame": { "x": 0, "y": 4, "w": 4, "h": 2 } },
+        { "widgetId": "w-usage-week", "frame": { "x": 0, "y": 6, "w": 4, "h": 3 } },
+        { "widgetId": "w-spend-month", "frame": { "x": 0, "y": 9, "w": 4, "h": 3 } },
+        { "widgetId": "w-proxy-local", "frame": { "x": 0, "y": 12, "w": 3, "h": 2 } },
+        { "widgetId": "w-system-cpu-custom", "frame": { "x": 4, "y": 0, "w": 2, "h": 2 } },
+        { "widgetId": "w-tool-quick", "frame": { "x": 4, "y": 4, "w": 2, "h": 2 } }
+      ]
+    },
+    {
+      "name": "default-macos-dashboard-4-cols",
+      "fixture": "default-macos.json",
+      "profileId": "profile-default",
+      "screenId": "screen-dashboard",
+      "columns": 4,
+      "expectedTotalRows": 10,
+      "expectedHiddenWidgetIds": [],
+      "expectedPlacements": [
+        { "widgetId": "w-dashboard-provider-claude", "frame": { "x": 0, "y": 0, "w": 3, "h": 2 } },
+        { "widgetId": "w-dashboard-provider-codex", "frame": { "x": 0, "y": 2, "w": 3, "h": 2 } },
+        { "widgetId": "w-dashboard-provider-cursor", "frame": { "x": 0, "y": 4, "w": 3, "h": 2 } },
+        { "widgetId": "w-dashboard-provider-antigravity", "frame": { "x": 0, "y": 6, "w": 3, "h": 2 } },
+        { "widgetId": "w-dashboard-system", "frame": { "x": 0, "y": 8, "w": 4, "h": 2 } }
+      ]
+    },
+    {
+      "name": "default-macos-system-6-cols",
+      "fixture": "default-macos.json",
+      "profileId": "profile-default",
+      "screenId": "screen-system",
+      "columns": 6,
+      "expectedTotalRows": 2,
+      "expectedHiddenWidgetIds": [],
+      "expectedPlacements": [
+        { "widgetId": "w-system-cpu", "frame": { "x": 0, "y": 0, "w": 2, "h": 2 } },
+        { "widgetId": "w-system-memory", "frame": { "x": 2, "y": 0, "w": 2, "h": 2 } },
+        { "widgetId": "w-system-disk", "frame": { "x": 4, "y": 0, "w": 2, "h": 2 } }
+      ]
+    }
+  ],
+  "legacyCases": [
+    {
+      "name": "macos-auto-layout-hidden-provider-and-stats",
+      "snapshot": {
+        "platform": "macos",
+        "providerOrder": ["cursor", "nope", "claude", "codex", "cursor"],
+        "connectedProviders": ["claude", "codex", "cursor"],
+        "panelHidden": ["codex"],
+        "dashboardHiddenStats": ["disk"],
+        "panelLayout": "auto",
+        "panelOrder": "closestToLimit",
+        "cardSizes": {},
+        "cardColors": { "cursor": "coral" },
+        "cardWindows": { "claude": "week" },
+        "hiddenCardWindows": { "claude": ["3p-5h", "argon"] },
+        "showsSpending": true,
+        "shelfExpanded": true,
+        "shelfRetentionDays": 0,
+        "activeTab": "shelf",
+        "selectedThemeId": "ember"
+      },
+      "expectedActiveScreenId": "screen-shelf",
+      "expectedProfileThemeId": "ember",
+      "expectedShelfExpanded": true,
+      "expectedShelfRetentionDays": 0,
+      "expectedDashboardVisibleOrder": [
+        "w-dashboard-provider-cursor",
+        "w-dashboard-provider-claude",
+        "w-dashboard-system"
+      ],
+      "expectedUsageVisibleFrames": [
+        { "widgetId": "w-usage-provider-cursor", "frame": { "x": 0, "y": 0, "w": 6, "h": 2 } },
+        { "widgetId": "w-usage-provider-claude", "frame": { "x": 6, "y": 0, "w": 6, "h": 2 } },
+        { "widgetId": "w-usage-spend", "frame": { "x": 0, "y": 2, "w": 12, "h": 2 } }
+      ]
+    },
+    {
+      "name": "windows-list-layout-no-spending",
+      "snapshot": {
+        "platform": "windows",
+        "providerOrder": ["codex", "claude", "cursor", "antigravity"],
+        "panelHidden": ["antigravity"],
+        "dashboardHiddenStats": [],
+        "panelLayout": "list",
+        "panelOrder": "manual",
+        "cardSizes": {},
+        "cardColors": {},
+        "cardWindows": {},
+        "hiddenCardWindows": {},
+        "showsSpending": false,
+        "shelfExpanded": false,
+        "shelfRetentionDays": 30,
+        "activeTab": "usage"
+      },
+      "expectedActiveScreenId": "screen-usage",
+      "expectedProfileThemeId": null,
+      "expectedShelfExpanded": false,
+      "expectedShelfRetentionDays": 30,
+      "expectedDashboardVisibleOrder": null,
+      "expectedUsageVisibleFrames": [
+        { "widgetId": "w-usage-provider-codex", "frame": { "x": 0, "y": 0, "w": 12, "h": 1 } },
+        { "widgetId": "w-usage-provider-claude", "frame": { "x": 0, "y": 1, "w": 12, "h": 1 } },
+        { "widgetId": "w-usage-provider-cursor", "frame": { "x": 0, "y": 2, "w": 12, "h": 1 } }
+      ]
+    }
+  ],
+  "mutationScript": {
+    "fixture": "default-macos.json",
+    "profileId": "profile-default",
+    "steps": [
+      {
+        "op": "move",
+        "screenId": "screen-dashboard",
+        "widgetId": "w-dashboard-provider-cursor",
+        "x": 0,
+        "y": 0
+      },
+      {
+        "op": "resize",
+        "screenId": "screen-dashboard",
+        "widgetId": "w-dashboard-provider-claude",
+        "w": 1,
+        "h": 1
+      },
+      {
+        "op": "duplicate",
+        "screenId": "screen-dashboard",
+        "widgetId": "w-dashboard-provider-codex",
+        "newWidgetId": "w-dashboard-provider-codex-extra"
+      },
+      {
+        "op": "hide",
+        "screenId": "screen-dashboard",
+        "widgetId": "w-dashboard-provider-antigravity"
+      },
+      {
+        "op": "group",
+        "screenId": "screen-dashboard",
+        "groupId": "group-codex-pair",
+        "name": "Codex Pair",
+        "widgetIds": ["w-dashboard-provider-codex", "w-dashboard-provider-codex-extra"]
+      },
+      {
+        "op": "transfer",
+        "fromScreenId": "screen-dashboard",
+        "toScreenId": "screen-system",
+        "widgetId": "w-dashboard-provider-codex-extra"
+      },
+      {
+        "op": "show",
+        "screenId": "screen-dashboard",
+        "widgetId": "w-dashboard-provider-antigravity"
+      }
+    ],
+    "expectedDashboardFrames": [
+      { "widgetId": "w-dashboard-provider-cursor", "frame": { "x": 0, "y": 0, "w": 6, "h": 2 } },
+      { "widgetId": "w-dashboard-provider-codex", "frame": { "x": 6, "y": 0, "w": 6, "h": 2 } },
+      { "widgetId": "w-dashboard-provider-claude", "frame": { "x": 0, "y": 2, "w": 3, "h": 2 } },
+      { "widgetId": "w-dashboard-provider-antigravity", "frame": { "x": 6, "y": 2, "w": 6, "h": 2 } },
+      { "widgetId": "w-dashboard-system", "frame": { "x": 0, "y": 4, "w": 12, "h": 2 } }
+    ],
+    "expectedSystemFrames": [
+      { "widgetId": "w-system-cpu", "frame": { "x": 0, "y": 0, "w": 4, "h": 2 } },
+      { "widgetId": "w-system-memory", "frame": { "x": 4, "y": 0, "w": 4, "h": 2 } },
+      { "widgetId": "w-system-disk", "frame": { "x": 8, "y": 0, "w": 4, "h": 2 } },
+      { "widgetId": "w-dashboard-provider-codex-extra", "frame": { "x": 0, "y": 2, "w": 6, "h": 2 } }
+    ],
+    "expectedDashboardGroupMembers": ["w-dashboard-provider-codex"]
+  }
+}

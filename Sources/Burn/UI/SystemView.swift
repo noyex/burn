@@ -318,7 +318,7 @@ private struct Meter: View {
 }
 
 /// Recent CPU readings as a line, 0% at the bottom and 100% at the top.
-private struct Sparkline: View {
+struct Sparkline: View {
     let values: [Double]
     let ink: Color
 

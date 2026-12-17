@@ -45,7 +45,7 @@ enum DashboardStat: String, CaseIterable, Identifiable {
 final class Settings {
     static let highest = "highest"
 
-    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let defaults: UserDefaults
     private var hidden: Set<String>
     private var windows: [String: String]
     /// Providers left off the dashboard. The old "hidden from the panel" choice, so it carries over.
@@ -58,6 +58,7 @@ final class Settings {
     private(set) var launchAtLogin: Bool
     /// Every provider, in the manual order of the panel.
     private(set) var providerOrder: [ProviderID]
+    private(set) var accountSettings: AccountSettings
 
     var panelLayout: PanelLayout {
         didSet { defaults.set(panelLayout.rawValue, forKey: "panel.layout") }
@@ -81,12 +82,22 @@ final class Settings {
         didSet { defaults.set(shelfExpanded, forKey: "shelf.expanded") }
     }
 
+    /// The user went back to the classic panel; their saved layout stays on disk for later.
+    var classicPanel: Bool {
+        didSet { defaults.set(classicPanel, forKey: "panel.classic") }
+    }
+
     /// Screenshots older than this are deleted; 0 keeps them until cleared.
     var shelfRetentionDays: Int {
         didSet { defaults.set(shelfRetentionDays, forKey: "shelf.retentionDays") }
     }
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        var accounts = defaults.data(forKey: "accounts.settings")
+            .flatMap { try? JSONDecoder().decode(AccountSettings.self, from: $0) } ?? AccountSettings()
+        accounts.normalize()
+        accountSettings = accounts
         hidden = Set(defaults.stringArray(forKey: "menuBar.hidden") ?? [])
         let menuBarWindows = defaults.dictionary(forKey: "menuBar.windows") as? [String: String] ?? [:]
         windows = menuBarWindows
@@ -104,6 +115,7 @@ final class Settings {
             defaults.set(tab.rawValue, forKey: "popover.tab")
         }
         shelfExpanded = defaults.bool(forKey: "shelf.expanded")
+        classicPanel = defaults.bool(forKey: "panel.classic")
         resourceAlerts = defaults.object(forKey: "menuBar.resourceAlerts") as? Bool ?? true
         shelfRetentionDays = defaults.object(forKey: "shelf.retentionDays") as? Int ?? 7
         providerOrder = PanelArrangement.order(from: defaults.stringArray(forKey: "panel.providerOrder") ?? [])
@@ -121,6 +133,14 @@ final class Settings {
             cardWindows = menuBarWindows
             defaults.set(cardWindows, forKey: "panel.windows")
         }
+    }
+
+    func setAccountSettings(_ value: AccountSettings) {
+        var value = value
+        value.normalize()
+        guard value != accountSettings, let data = try? JSONEncoder().encode(value) else { return }
+        defaults.set(data, forKey: "accounts.settings")
+        accountSettings = value
     }
 
     func showsInMenuBar(_ p: ProviderID) -> Bool { !hidden.contains(p.rawValue) }

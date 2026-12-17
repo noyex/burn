@@ -6,8 +6,28 @@ mod codex;
 mod cursor;
 pub(crate) mod http;
 
+use crate::accounts::{Account, AccountSource, DiscoveredAccount};
 use crate::model::{LimitsError, ProviderId, ProviderLimits};
 use crate::paths::Paths;
+use std::sync::Arc;
+
+pub fn local_account_source(provider: ProviderId, paths: Paths) -> AccountSource {
+    AccountSource {
+        id: Account::local_source_id(provider),
+        discover: Arc::new(move || {
+            if !is_connected(provider, &paths) {
+                return Ok(Vec::new());
+            }
+            let paths = paths.clone();
+            Ok(vec![DiscoveredAccount {
+                provider,
+                key: "default".into(),
+                label: None,
+                fetch: Box::new(move || fetch(provider, &paths)),
+            }])
+        }),
+    }
+}
 
 /// Cheap local check (credentials present). Never hits the network.
 pub fn is_connected(provider: ProviderId, paths: &Paths) -> bool {
