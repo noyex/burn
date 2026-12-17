@@ -58,6 +58,8 @@ struct ProviderLimits: Sendable {
     /// Ordered from shortest to longest window.
     let windows: [LimitWindow]
     let fetchedAt: Date
+    /// Account-scoped activity supplied by the source, when it has that information.
+    var lastUsedAt: Date? = nil
 }
 
 enum LimitsError: LocalizedError {

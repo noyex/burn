@@ -8,12 +8,45 @@ struct AccountPreferences: Codable, Equatable {
     var cardWindow: String?
     var barWindow: String?
     var hiddenCardWindows: [String]?
+    var color: String?
+    var icon: String?
 }
 
 struct AccountGroup: Codable, Equatable, Identifiable {
     let id: String
     var name: String
     var accountIDs: [AccountID]
+    var presentation: String?
+    var color: String?
+    var icon: String?
+    var showsOnDashboard: Bool?
+
+    var mode: AccountGroupMode { presentation.flatMap(AccountGroupMode.init) ?? .stacked }
+}
+
+enum AccountGroupMode: String, CaseIterable, Identifiable {
+    case separate, stacked, compact, combined
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .separate: "Separate tiles"
+        case .stacked: "Stacked"
+        case .compact: "Compact"
+        case .combined: "Combined availability"
+        }
+    }
+
+    /// Fits next to a group name in a list row.
+    var shortTitle: String {
+        switch self {
+        case .separate: "Separate"
+        case .stacked: "Stacked"
+        case .compact: "Compact"
+        case .combined: "Combined"
+        }
+    }
 }
 
 struct AccountSettings: Codable, Equatable {
