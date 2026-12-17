@@ -3,7 +3,8 @@
 use crate::model::{Model, WidgetEntry};
 use crate::panel::{Panel, Placement};
 use burn_core::ProviderId;
-use burn_taskbar::model::{Entry, Provider};
+use burn_core::bar::{BarGauge, BarTone};
+use burn_taskbar::model::{Entry, Gauge, Provider, Tone};
 use burn_taskbar::win::clipboard::ClipboardImage;
 use burn_taskbar::win::{self, Anchor, Host};
 use std::rc::Rc;
@@ -84,6 +85,24 @@ fn to_entries(entries: &[WidgetEntry]) -> Vec<Entry> {
             used: e.used,
             logo: e.logo,
             resets_in: e.resets_at.map(|t| ((t - now).max(0) / 1000) as u64),
+            sub: e.sub,
+            name: e.name.clone(),
+            percent: e.percent,
+            gauge: match e.gauge {
+                BarGauge::None => Gauge::None,
+                BarGauge::Bar => Gauge::Bar,
+                BarGauge::Ring => Gauge::Ring,
+            },
+            tone: match e.tone {
+                BarTone::System => Tone::System,
+                BarTone::Accent => Tone::Accent,
+                BarTone::Coral => Tone::Coral,
+                BarTone::Mono => Tone::Mono,
+                BarTone::Lavender => Tone::Lavender,
+                BarTone::Sky => Tone::Sky,
+            },
+            stale: e.stale,
+            divider: e.divider,
         })
         .collect()
 }

@@ -2,6 +2,7 @@
 //! as one `Snapshot` on every change; the taskbar widget gets its entries.
 
 use burn_core::accounts::{AccountCache, AccountId, AccountSettings, AccountSnapshot, AccountSource, LimitState};
+use burn_core::bar::{self, BarConfig, BarGauge, BarTone};
 use burn_core::database::UsageDatabase;
 use burn_core::settings::{Settings, pick_windows};
 use burn_core::shelf::{Shelf, ShelfItem};
@@ -51,16 +52,64 @@ pub struct Snapshot {
     pub theme: ThemeState,
 }
 
-/// One provider in the taskbar widget.
+/// One entry in the taskbar widget.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct WidgetEntry {
     pub provider: ProviderId,
     pub used: f64,
     pub resets_at: Option<i64>,
-    /// False for a provider's second and later windows, drawn after the first without a logo.
+    /// Drawn with the provider's logo.
     pub logo: bool,
+    /// A provider's second and later windows, drawn right after the first as "/ 53%".
+    pub sub: bool,
+    pub name: Option<String>,
+    pub percent: bool,
+    pub gauge: BarGauge,
+    pub tone: BarTone,
+    /// The number is from an earlier read.
+    pub stale: bool,
+    /// A divider goes before it.
+    pub divider: bool,
 }
+
+impl WidgetEntry {
+    /// The built-in widget: a provider's window with its logo and number.
+    fn provider(provider: ProviderId, used: f64, resets_at: Option<i64>, first: bool) -> WidgetEntry {
+        WidgetEntry {
+            provider,
+            used,
+            resets_at,
+            logo: first,
+            sub: !first,
+            name: None,
+            percent: true,
+            gauge: BarGauge::None,
+            tone: BarTone::System,
+            stale: false,
+            divider: false,
+        }
+    }
+
+    fn reading(r: bar::BarReading) -> WidgetEntry {
+        WidgetEntry {
+            provider: r.provider,
+            used: r.percent,
+            resets_at: r.resets_at,
+            logo: r.look.icon,
+            sub: false,
+            name: if r.look.name { r.name.map(|n| n.chars().take(NAME_LIMIT).collect()) } else { None },
+            percent: r.look.percent,
+            gauge: r.look.gauge,
+            tone: r.look.tone,
+            stale: r.stale,
+            divider: r.starts_group,
+        }
+    }
+}
+
+/// Characters of an account name the widget shows, as on the Mac.
+const NAME_LIMIT: usize = 12;
 
 struct State {
     /// Account fields are projected from the cache when taking a snapshot.
@@ -210,8 +259,9 @@ impl Model {
     pub fn set_settings(self: &Arc<Self>, mut settings: Settings) {
         let retention_changed = {
             let mut s = lock(&self.state);
-            // Legacy edits send a whole snapshot, possibly older than an account settings edit.
+            // Legacy edits send a whole snapshot, possibly older than an account settings or widget edit.
             settings.account_settings = s.snap.settings.account_settings.clone();
+            settings.bar = s.snap.settings.bar.clone();
             if s.snap.settings == settings {
                 return;
             }
@@ -238,6 +288,22 @@ impl Model {
             }
             let mut settings = s.snap.settings.clone();
             settings.account_settings = account_settings;
+            settings.save(&settings_path(&self.paths))?;
+            s.snap.settings = settings;
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// The user's own widget, saved on its own so a settings edit in flight can't undo it.
+    pub fn set_bar_config(&self, config: BarConfig) -> std::io::Result<()> {
+        {
+            let mut s = lock(&self.state);
+            if s.snap.settings.bar == config {
+                return Ok(());
+            }
+            let mut settings = s.snap.settings.clone();
+            settings.bar = config;
             settings.save(&settings_path(&self.paths))?;
             s.snap.settings = settings;
         }
@@ -325,11 +391,19 @@ impl Model {
         self.changed();
     }
 
-    /// What the taskbar widget shows: each connected provider's chosen window.
+    /// What the taskbar widget shows: the user's own entries once customized, else each connected
+    /// provider's chosen window. Reads only the account cache.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn widget_entries(&self) -> Vec<WidgetEntry> {
         let s = lock(&self.state);
         let snap = &s.snap;
+        if snap.settings.bar.customized {
+            let now = chrono::Utc::now().timestamp_millis();
+            return bar::resolve(&snap.settings.bar, s.accounts.snapshots(), &snap.settings.account_settings, now)
+                .into_iter()
+                .map(WidgetEntry::reading)
+                .collect();
+        }
         ProviderId::ALL
             .into_iter()
             .filter(|p| snap.settings.shows_in_widget(*p))
@@ -342,7 +416,7 @@ impl Model {
                 shown
                     .iter()
                     .enumerate()
-                    .map(|(i, w)| WidgetEntry { provider: p, used: w.percent, resets_at: w.resets_at, logo: i == 0 })
+                    .map(|(i, w)| WidgetEntry::provider(p, w.percent, w.resets_at, i == 0))
                     .collect()
             })
             .collect()
@@ -480,6 +554,7 @@ mod tests {
     use super::*;
     use burn_core::ProviderLimits;
     use burn_core::accounts::{Account, AccountGroup, DiscoveredAccount};
+    use burn_core::bar::{BarItem, BarLook};
     use std::sync::mpsc;
 
     fn test_paths(name: &str) -> Paths {
@@ -533,6 +608,101 @@ mod tests {
         release.send(()).unwrap();
         let snapshot = published.recv_timeout(Duration::from_secs(3)).unwrap();
         assert!(matches!(snapshot.accounts[&slow].state, LimitState::Loaded { .. }));
+    }
+
+    /// Two Codex accounts with different windows, one read two hours ago, and a third that is offline.
+    fn codex_fixture() -> AccountSource {
+        AccountSource {
+            id: "fixture".into(),
+            discover: Arc::new(|| {
+                let now = chrono::Utc::now().timestamp_millis();
+                let limits = |age: i64, windows: &[(&str, f64)]| ProviderLimits {
+                    provider: ProviderId::Codex,
+                    plan: None,
+                    windows: windows
+                        .iter()
+                        .map(|(id, p)| burn_core::LimitWindow {
+                            id: (*id).into(),
+                            label: (*id).into(),
+                            percent: *p,
+                            resets_at: None,
+                            minor: false,
+                        })
+                        .collect(),
+                    fetched_at: now - age,
+                };
+                let team = limits(0, &[("5h", 22.0), ("week", 47.0)]);
+                let side = limits(2 * 3600 * 1000, &[("week", 86.0)]);
+                type Fetch = Box<dyn FnOnce() -> Result<ProviderLimits, LimitsError> + Send>;
+                let account = |key: &str, label: &str, fetch: Fetch| DiscoveredAccount {
+                    provider: ProviderId::Codex,
+                    key: key.into(),
+                    label: Some(label.into()),
+                    fetch,
+                };
+                Ok(vec![
+                    account("team", "Team", Box::new(move || Ok(team))),
+                    account("side", "Side", Box::new(move || Ok(side))),
+                    account("old", "Old", Box::new(|| Err(LimitsError::Http(503)))),
+                ])
+            }),
+        }
+    }
+
+    #[test]
+    fn the_custom_widget_reads_cached_accounts_and_survives_legacy_edits() {
+        let paths = test_paths("bar");
+        let model = Model::with_account_sources(paths.clone(), vec![codex_fixture()]);
+        let (publish, published) = mpsc::channel();
+        model.set_listener(Box::new(move |snapshot| {
+            let settled = snapshot.accounts.values().filter(|s| s.account.source_id == "fixture");
+            if settled.clone().count() == 3 && settled.into_iter().all(|s| !matches!(s.state, LimitState::Loading)) {
+                let _ = publish.send(());
+            }
+        }));
+        model.refresh_limits(Duration::ZERO);
+        published.recv_timeout(Duration::from_secs(3)).unwrap();
+        // Not customized: the built-in widget, which only follows the signed-in local providers.
+        assert!(model.widget_entries().is_empty());
+        let old_settings = model.snapshot().settings;
+
+        let id = |key: &str| Account::id("fixture", ProviderId::Codex, key);
+        let item = |key: &str, window: &str| BarItem {
+            account: Some(id(key)),
+            provider: Some(ProviderId::Codex),
+            window: window.into(),
+            ..BarItem::new(key)
+        };
+        let mut follow = BarItem { provider: Some(ProviderId::Codex), starts_group: true, ..BarItem::new("most") };
+        follow.look = Some(BarLook { gauge: BarGauge::Ring, name: true, ..BarLook::default() });
+        let config = BarConfig {
+            customized: true,
+            items: vec![item("team", "5h"), item("side", "5h"), item("old", "highest"), follow],
+            ..BarConfig::default()
+        };
+        model.set_bar_config(config.clone()).unwrap();
+        let entries = model.widget_entries();
+        let summary: Vec<_> = entries.iter().map(|e| (e.used, e.stale, e.divider, e.gauge)).collect();
+        assert_eq!(
+            summary,
+            [
+                (22.0, false, false, BarGauge::None),
+                // Only a weekly window, two hours old: shown faded, not dropped.
+                (86.0, true, false, BarGauge::None),
+                // The most used fresh account, Team's week, after a divider.
+                (47.0, false, true, BarGauge::Ring),
+            ]
+        );
+        assert_eq!(entries[2].name.as_deref(), Some("Team"));
+
+        // An edit from a panel that still had the old settings keeps the widget.
+        let mut legacy = old_settings;
+        legacy.tray_only = true;
+        model.set_settings(legacy);
+        let restored = Settings::load(&settings_path(&paths));
+        std::fs::remove_dir_all(&paths.home).unwrap();
+        assert!(restored.tray_only);
+        assert_eq!(restored.bar, config);
     }
 
     #[test]
