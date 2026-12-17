@@ -330,6 +330,19 @@ struct BurnFileIntegrationTests {
 
     // MARK: - Tile Style Export/Import & Omissions Surfacing
 
+    @Test func tileInspectorExportKeepsPersonalNamesOutOfPayloadAndFilename() throws {
+        for domain in [LayoutSourceDomain.account, .accountGroup] {
+            for qualifier in [nil, "group-local"] as [String?] {
+                let widget = LayoutWidget(id: "personal-tile", kind: .accountCard,
+                                          title: "Alice Example", source: .init(domain: domain, targetId: "local", qualifier: qualifier),
+                                          frame: .init(x: 0, y: 0, w: 4, h: 2))
+                let result = try BurnFileCoordinator.prepareTileStyleExport(widget: widget)
+                #expect(!result.document.canonicalText().contains("Alice Example"))
+                #expect(BurnNativeFileIO.suggestedFileName(from: result.document.name, fallback: "tile-style") == "tile-style.burn")
+            }
+        }
+    }
+
     @Test func tileStyleExportAndImportPreservesUserThemeAndSurfacesOmissions() async throws {
         let tempThemesDir = try makeTempDir("tile-style")
         defer { try? FileManager.default.removeItem(at: tempThemesDir) }

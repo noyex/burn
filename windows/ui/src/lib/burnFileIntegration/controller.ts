@@ -322,7 +322,6 @@ export function prepareTileStyleBurnExport(
   widget: LayoutWidget,
   activeThemeDoc: ThemeDocument | null | undefined,
   fallbackSurfaceToken: string,
-  name?: string,
 ): BurnExportResult {
   const layer = extractWidgetInstanceLayer(activeThemeDoc, widget.id);
   const surfaceToken = widget.themeRef?.surfaceToken ?? fallbackSurfaceToken;
@@ -331,7 +330,8 @@ export function prepareTileStyleBurnExport(
     surfaceToken,
     appearance,
     layer,
-    name: name ?? widget.title ?? "Tile Style",
+    name: widget.source.domain === "account" || widget.source.domain === "accountGroup"
+      ? "Tile Style" : widget.title ?? "Tile Style",
   });
 }
 

@@ -22,6 +22,7 @@ import {
   prepareProfileBurnExport,
   prepareThemeBurnExport,
   prepareTileStyleBurnExport,
+  suggestedBurnFileName,
   summarizeBurnIssues,
 } from "./controller";
 
@@ -233,7 +234,7 @@ describe("Windows .burn UI & native file integration", () => {
         },
       },
     };
-    const tileExport = prepareTileStyleBurnExport(widget, activeThemeDoc, "coral", "Coral Accent");
+    const tileExport = prepareTileStyleBurnExport(widget, activeThemeDoc, "coral");
     const tileOmissions = summarizeBurnIssues(tileExport.issues, "export");
     expect(tileOmissions.some((line) => line.toLowerCase().includes("background image"))).toBe(true);
 
@@ -277,6 +278,20 @@ describe("Windows .burn UI & native file integration", () => {
     expect(savedCopies.length).toBe(1);
     expect(savedCopies[0].doc.overrides?.["widget-instances"]?.[widget.id]).toBeDefined();
     expect(activeThemeDoc.name).toBe("My Custom Theme");
+  });
+
+  it("uses a neutral inspector export name for account, member, and group tiles", () => {
+    const widget = createInitialPanelDocument(makeSyntheticSnap()).profiles[0].screens
+      .flatMap((screen) => screen.widgets)[0];
+    for (const source of [
+      { domain: "account", targetId: "local" },
+      { domain: "account", targetId: "local", qualifier: "local-group" },
+      { domain: "accountGroup", targetId: "local-group" },
+    ] as const) {
+      const exported = prepareTileStyleBurnExport({ ...widget, source, title: "Alice Example" }, null, "neutral");
+      expect(exported.text).not.toContain("Alice Example");
+      expect(suggestedBurnFileName(exported.document.name, "tile-style")).toBe("tile-style.burn");
+    }
   });
 
   it("appends profiles and keeps the import undoable", async () => {

@@ -597,7 +597,8 @@ final class BurnFileCoordinator {
             surfaceToken: surfaceToken,
             appearance: appearance,
             layerJSON: layer,
-            name: widget.title ?? "Tile Style"
+            name: widget.source.domain == .account || widget.source.domain == .accountGroup
+                ? "Tile Style" : widget.title ?? "Tile Style"
         )
     }
 
@@ -637,7 +638,7 @@ final class BurnFileCoordinator {
 
     @discardableResult
     func exportTileStyleInteractive(widget: LayoutWidget, themeId: String? = nil, themeStore: ThemeStore = .shared) -> Bool {
-        runExport(fallbackStem: widget.title ?? "tile-style", message: "Export tile styling as a portable .burn file") {
+        runExport(fallbackStem: "tile-style", message: "Export tile styling as a portable .burn file") {
             try Self.prepareTileStyleExport(widget: widget, themeId: themeId, themeStore: themeStore)
         }
     }

@@ -351,7 +351,7 @@
   async function handleExportBurnTileStyle(widget: LayoutWidget) {
     const themeId = controller?.activeProfile.themeRef?.themeId ?? selectedTheme;
     const fallbackToken = widget.kind === "spendSummary" ? "accent" : "neutral";
-    await runBurnExport(widget.title ?? "tile-style", async () => {
+    await runBurnExport("tile-style", async () => {
       let activeDoc: ThemeDocument | null = null;
       if (themeId) {
         try {
@@ -360,7 +360,7 @@
           activeDoc = null;
         }
       }
-      return prepareTileStyleBurnExport(widget, activeDoc, fallbackToken, widget.title ?? "Tile Style");
+      return prepareTileStyleBurnExport(widget, activeDoc, fallbackToken);
     });
   }
 
