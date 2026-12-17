@@ -59,6 +59,8 @@ final class Settings {
     /// Every provider, in the manual order of the panel.
     private(set) var providerOrder: [ProviderID]
     private(set) var accountSettings: AccountSettings
+    /// The user's own menu bar; the per-provider choices above apply until it is customized.
+    private(set) var barConfig: BarConfig
 
     var panelLayout: PanelLayout {
         didSet { defaults.set(panelLayout.rawValue, forKey: "panel.layout") }
@@ -98,6 +100,8 @@ final class Settings {
             .flatMap { try? JSONDecoder().decode(AccountSettings.self, from: $0) } ?? AccountSettings()
         accounts.normalize()
         accountSettings = accounts
+        barConfig = defaults.data(forKey: "menuBar.config")
+            .flatMap { try? JSONDecoder().decode(BarConfig.self, from: $0) } ?? BarConfig()
         hidden = Set(defaults.stringArray(forKey: "menuBar.hidden") ?? [])
         let menuBarWindows = defaults.dictionary(forKey: "menuBar.windows") as? [String: String] ?? [:]
         windows = menuBarWindows
@@ -141,6 +145,12 @@ final class Settings {
         guard value != accountSettings, let data = try? JSONEncoder().encode(value) else { return }
         defaults.set(data, forKey: "accounts.settings")
         accountSettings = value
+    }
+
+    func setBarConfig(_ value: BarConfig) {
+        guard value != barConfig, let data = try? JSONEncoder().encode(value) else { return }
+        defaults.set(data, forKey: "menuBar.config")
+        barConfig = value
     }
 
     func showsInMenuBar(_ p: ProviderID) -> Bool { !hidden.contains(p.rawValue) }

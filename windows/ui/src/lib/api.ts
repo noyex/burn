@@ -1,10 +1,11 @@
 // Talks to the Rust side. In a plain browser (`npm run dev` without Tauri) it serves demo data
-// instead, so the UI can be built and screenshotted anywhere: `?demo=loading|signedOut|empty|emptyShelf`,
+// instead, so the UI can be built and screenshotted anywhere: `?demo=loading|signedOut|empty|emptyShelf|bar`,
 // `?theme=terminal` for a built-in theme.
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   AccountSettings,
+  BarConfig,
   Period,
   SavedImage,
   SavedTheme,
@@ -75,6 +76,7 @@ export const hidePanel = () => call("hide_panel");
 export const contentResized = (width: number, height: number) => call("content_resized", { width, height });
 export const setSettings = (settings: Settings) => call("set_settings", { settings });
 export const setAccountSettings = (settings: AccountSettings) => call("set_account_settings", { settings });
+export const setBarConfig = (config: BarConfig) => call("set_bar_config", { config });
 export const setLaunchAtLogin = (on: boolean) => call("set_launch_at_login", { on });
 /** Turns a theme on by its file name; null is the built-in look. */
 export const setTheme = (name: string | null) => call("set_theme", { name });

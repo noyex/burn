@@ -6,6 +6,7 @@ use crate::system::SystemMetrics;
 use crate::themes::Themes;
 use burn_core::Period;
 use burn_core::accounts::AccountSettings;
+use burn_core::bar::BarConfig;
 use burn_core::settings::Settings;
 use burn_core::theme::{LookState, SavedImage, SavedTheme, ThemePreviewState, ThemeStudioMeta};
 use burn_system::{SystemRequest, SystemSnapshot};
@@ -40,6 +41,11 @@ pub fn set_settings(app: AppHandle, model: State<'_, Arc<Model>>, settings: Sett
 #[tauri::command]
 pub fn set_account_settings(model: State<'_, Arc<Model>>, settings: AccountSettings) -> Result<(), String> {
     model.set_account_settings(settings).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_bar_config(model: State<'_, Arc<Model>>, config: BarConfig) -> Result<(), String> {
+    model.set_bar_config(config).map_err(|error| error.to_string())
 }
 
 /// Turns launch at login on or off; the panel gets the actual state back in the next snapshot.

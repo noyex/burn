@@ -1,21 +1,26 @@
 // Demo data for working on the UI outside the app (same values as docs/screenshot.png).
 
-import type {
-  AccountSnapshot,
-  LimitState,
-  Period,
-  ProviderId,
-  SavedImage,
-  SavedTheme,
-  Settings,
-  ShelfItem,
-  Snapshot,
-  ThemeLook,
-  ThemePreviewState,
-  ThemeState,
-  ThemeStudioMeta,
-  UsageBucket,
-  UsageSummary,
+import { HIGHEST, defaultWindow, pickWindow } from "./layout";
+import {
+  limitsOf,
+  type AccountSnapshot,
+  type BarConfig,
+  type BarPreview,
+  type LimitState,
+  type Period,
+  type ProviderId,
+  type SavedImage,
+  type SavedTheme,
+  type Settings,
+  type ShelfItem,
+  type Snapshot,
+  type ThemeLook,
+  type ThemePreviewState,
+  type ThemeState,
+  type ThemeStudioMeta,
+  type UsageBucket,
+  type UsageSummary,
+  type WidgetEntry,
 } from "./types";
 import fixture from "./demo-themes.json";
 import loudFixture from "./layoutEditor/preview-loud-theme.json";
@@ -51,6 +56,14 @@ const settings: Settings = {
   appearance: "system",
   favoriteThemes: [],
   accountSettings: { preferences: {}, groups: [] },
+  bar: {
+    customized: false,
+    items: [],
+    look: { icon: true, name: false, percent: true, gauge: "none", tone: "system" },
+    lowOnly: false,
+    lowThreshold: 20,
+    sortsByUsage: false,
+  },
 };
 
 /** The themes that ship with Burn as the app would report them (kept current by `burn-core/tests/demo_themes.rs`). */
@@ -216,9 +229,11 @@ function usage(period: Period): UsageSummary {
   return { period, cost, tokens: Math.round(cost * 2_200_000), byProvider, buckets, unit };
 }
 
+const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const accountId = (provider: ProviderId, source: string, key: string) => `${provider}/${hex(source)}/${hex(key)}`;
+
 export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null): Snapshot {
   const snap = providerSnapshot(kind, period, theme);
-  const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const accounts: Record<string, AccountSnapshot> = {};
   function add(provider: ProviderId, sourceID: string, key: string, state: LimitState, label: string | null = null, lastUsedAt?: number) {
     const id = `${provider}/${hex(sourceID)}/${hex(key)}`;
@@ -230,7 +245,15 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
     if (!state) continue;
     add(provider, `local.${provider}`, "default", state);
   }
-  if (kind !== "accounts") return { ...snap, accounts };
+  const widget: WidgetEntry[] = snap.connected.flatMap((p) => {
+    const limits = limitsOf(snap.limits[p]);
+    const w = limits && pickWindow(defaultWindow(p), limits);
+    if (!w) return [];
+    return [{ provider: p, used: w.percent, resetsAt: w.resetsAt, logo: true, sub: false, name: null, percent: true, gauge: "none", tone: "system", stale: false, divider: false }];
+  });
+  const result: Snapshot = { ...snap, accounts, widget, barPreview: {} };
+  if (kind === "bar") return customBar(result);
+  if (kind !== "accounts") return result;
 
   const now = Date.now();
   const codex = (percent: number): LimitState => ({ state: "loaded", limits: {
@@ -244,18 +267,81 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
   const lab = add("codex", "demo", "lab", codex(100), "Sandbox");
   const claude = Object.values(accounts).find((s) => s.account.provider === "claude")!.account.id;
   return {
-    ...snap,
+    ...result,
     accounts,
-    settings: { ...snap.settings, showsSpending: false, accountSettings: {
+    settings: { ...result.settings, showsSpending: false, accountSettings: {
       preferences: { [claude]: { label: "Studio" } },
       groups: [{ id: "team", name: "Team accounts", accountIDs: [work, claude, lab], layout: "combined", color: "sky", icon: "briefcase" }],
     } },
   };
 }
 
-function providerSnapshot(kind: string | null, period: Period, theme: string | null): Omit<Snapshot, "accounts"> {
+/** `?demo=bar`: two Codex accounts with different windows (one read two hours ago), one offline, an
+    account group, and a custom widget, as the app would report them. */
+function customBar(snap: Snapshot): Snapshot {
   const now = Date.now();
-  const base: Omit<Snapshot, "accounts"> = {
+  const codex = (key: string, label: string, state: AccountSnapshot["state"]): AccountSnapshot => {
+    const id = accountId("codex", "proxy", key);
+    return { account: { id, sourceID: "proxy", provider: "codex", label }, state };
+  };
+  const window = (id: string, percent: number) => ({ id, label: id === "5h" ? "5h" : "Week", percent, resetsAt: now + 3 * h, minor: false });
+  const team = codex("team", "Team", { state: "loaded", limits: { provider: "codex", plan: "Plus", fetchedAt: now, windows: [window("5h", 22), window("week", 47)] } });
+  const side = codex("side", "Side", { state: "loaded", limits: { provider: "codex", plan: "Pro", fetchedAt: now - 2 * h, windows: [window("week", 86)] } });
+  const old = codex("old", "Old", { state: "failed", message: "Offline", last: null });
+  const claude = accountId("claude", "local.claude", "default");
+  const accounts = { ...snap.accounts, [team.account.id]: team, [side.account.id]: side, [old.account.id]: old };
+  const look = { icon: true, name: false, percent: true, gauge: "none", tone: "system" } as const;
+  const bar: BarConfig = {
+    customized: true,
+    look,
+    lowOnly: false,
+    lowThreshold: 20,
+    sortsByUsage: false,
+    items: [
+      { id: "claude", account: claude, provider: "claude", window: "5h", startsGroup: false, look: { ...look, gauge: "ring", tone: "coral" } },
+      { id: "team", account: team.account.id, provider: "codex", window: "5h", startsGroup: true, look: { ...look, name: true, gauge: "bar" } },
+      { id: "side", account: side.account.id, provider: "codex", window: "5h", startsGroup: false, look: { ...look, name: true }, nickname: "Side" },
+      { id: "old", account: old.account.id, provider: "codex", window: HIGHEST, startsGroup: false },
+      { id: "work", group: "work", window: HIGHEST, startsGroup: true, look: { ...look, gauge: "ring" } },
+      { id: "cursor", account: accountId("cursor", "local.cursor", "default"), provider: "cursor", window: HIGHEST, startsGroup: true, lowOnly: true },
+    ],
+  };
+  const entry = (provider: ProviderId, used: number, more: Partial<WidgetEntry> = {}): WidgetEntry => ({
+    provider, used, resetsAt: now + 3 * h, logo: true, sub: false, name: null, percent: true, gauge: "none", tone: "system", stale: false, divider: false, ...more,
+  });
+  const widget = [
+    entry("claude", 49, { gauge: "ring", tone: "coral" }),
+    entry("codex", 22, { name: "Team", gauge: "bar", divider: true }),
+    entry("codex", 86, { name: "Side", stale: true }),
+    entry("claude", 81, { gauge: "ring", divider: true }),
+  ];
+  const preview = (accountId: string, provider: ProviderId, name: string | null, windowLabel: string, percent: number, stale = false): BarPreview => ({
+    accountId, provider, name, windowLabel, percent, stale,
+  });
+  const barPreview = {
+    claude: preview(claude, "claude", null, "5h", 49),
+    team: preview(team.account.id, "codex", "Team", "5h", 22),
+    side: preview(side.account.id, "codex", "Side", "Week", 86, true),
+    work: preview(claude, "claude", null, "Week", 81),
+    cursor: preview(accountId("cursor", "local.cursor", "default"), "cursor", null, "Month", 0),
+  };
+  const settings: Settings = {
+    ...snap.settings,
+    bar,
+    accountSettings: {
+      preferences: { [side.account.id]: { label: "Side gig" } },
+      groups: [{ id: "work", name: "Work", accountIDs: [claude, team.account.id] }],
+    },
+  };
+  return { ...snap, accounts, settings, widget, barPreview };
+}
+
+/** What the app reports apart from what it derives: the accounts and what the widget shows. */
+type Base = Omit<Snapshot, "accounts" | "widget" | "barPreview">;
+
+function providerSnapshot(kind: string | null, period: Period, theme: string | null): Base {
+  const now = Date.now();
+  const base: Base = {
     connected: ["claude", "codex", "cursor"],
     limits: {
       claude: {

@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod antigravity;
+pub mod bar;
 pub mod cliproxy;
 pub mod cursor;
 pub mod database;

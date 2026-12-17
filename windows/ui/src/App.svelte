@@ -13,6 +13,7 @@
     quit,
     readThemeJson,
     setAccountSettings,
+    setBarConfig,
     setLaunchAtLogin,
     setPeriod,
     setSettings,
@@ -48,6 +49,7 @@
   import { tip } from "./lib/tip.svelte";
   import type {
     AccountSettings,
+    BarConfig,
     Period,
     ProviderId,
     Settings,
@@ -177,6 +179,13 @@
     actionToast = message;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (actionToast = null), 2200);
+  }
+
+  /** The custom taskbar widget is saved on its own; the preview comes back in the next snapshot. */
+  function commitBar(next: BarConfig) {
+    if (!snap) return;
+    snap.settings = { ...snap.settings, bar: next };
+    setBarConfig(next);
   }
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
@@ -503,6 +512,7 @@
                 {scopeCatalog}
                 {commit}
                 onAccountSettings={commitAccountSettings}
+                {commitBar}
                 onTheme={pickTheme}
                 onPreviewLook={(l) => (previewLook = l)}
                 onScopeFocus={handleStudioScopeFocus}

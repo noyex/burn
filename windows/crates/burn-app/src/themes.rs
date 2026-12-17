@@ -250,6 +250,9 @@ pub fn alert_colors(theme: &ResolvedTheme) -> AlertColors {
     let levels = |dark| LevelColors {
         warn: theme.color(Token::MenuBarWarn, dark).map(rgb),
         full: theme.color(Token::MenuBarFull, dark).map(rgb),
+        // In `Tone::index` order, for entries the user colored.
+        tones: [Token::Accent, Token::Coral, Token::Mono, Token::Lavender, Token::Sky]
+            .map(|t| theme.color(t, dark).map(rgb)),
     };
     AlertColors { light: levels(false), dark: levels(true) }
 }
@@ -265,17 +268,22 @@ mod tests {
 
     #[test]
     fn alert_colors_follow_the_theme_per_appearance() {
-        assert_eq!(alert_colors(&ResolvedTheme::standard()), AlertColors::default());
+        let standard = alert_colors(&ResolvedTheme::standard());
+        assert_eq!((standard.light.warn, standard.light.full, standard.dark.full), (None, None, None));
+        // Tones always have a color: the built-in coral unless the theme sets one.
+        assert_eq!(standard.light.tones[1], Some(0xD97757));
+        assert_eq!(standard.dark.tones[2], Some(0xF2F1EE));
         let (theme, issues) = ResolvedTheme::parse(
-            br##"{"colors": {"menubar-warn": "#112233"}, "dark": {"menubar-full": "#AABBCC"}}"##,
+            br##"{"colors": {"menubar-warn": "#112233", "coral": "#010203"}, "dark": {"menubar-full": "#AABBCC"}}"##,
             "t",
             &|_| true,
             &|_| true,
         );
         assert!(issues.is_empty(), "{issues:?}");
         let colors = alert_colors(&theme);
-        assert_eq!(colors.light, LevelColors { warn: Some(0x112233), full: None });
-        assert_eq!(colors.dark, LevelColors { warn: Some(0x112233), full: Some(0xAABBCC) });
+        assert_eq!((colors.light.warn, colors.light.full), (Some(0x112233), None));
+        assert_eq!((colors.dark.warn, colors.dark.full), (Some(0x112233), Some(0xAABBCC)));
+        assert_eq!(colors.dark.tones[1], Some(0x010203));
     }
 
     #[test]

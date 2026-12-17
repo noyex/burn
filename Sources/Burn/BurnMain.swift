@@ -52,18 +52,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let preview = args.contains("--preview")
         // `--proxy` opens Settings on the proxy page; in a preview it always talks to the demo proxy.
         let proxyDemo = preview && (CLIProxyDemo.requested != nil || args.contains("--proxy"))
-        if preview, proxyDemo || args.contains("--layout-demo") || args.contains("--demo") {
+        if preview, proxyDemo || args.contains("--layout-demo") || args.contains("--demo") || DemoAccounts.isOn {
             // Synthetic accounts, usage and layout in a temporary folder; nothing of the user's is
             // read or written. `--layout-demo` is a full layout with groups, `--demo` the classic
-            // panel on made-up providers, and `--proxy-demo=<state>` adds the demo proxy to either.
+            // panel on made-up providers, `--demo-accounts`/`--demo-bar` synthetic bar accounts,
+            // and `--proxy-demo=<state>` adds the demo proxy to either.
             let proxy = proxyDemo ? CLIProxyDemo.environment(CLIProxyDemo.requested ?? "connected") : nil
             Task {
-                let demo = args.contains("--layout-demo")
-                    ? await PanelLayoutDemo.makeSandbox(proxy: proxy)
-                    : await DemoData.makeSandbox(proxy: proxy)
+                let demo: PanelLayoutDemo.Sandbox
+                if args.contains("--layout-demo") {
+                    demo = await PanelLayoutDemo.makeSandbox(proxy: proxy)
+                } else if DemoAccounts.isOn {
+                    demo = await DemoAccounts.makeSandbox(proxy: proxy)
+                } else {
+                    demo = await DemoData.makeSandbox(proxy: proxy)
+                }
                 self.demo = demo
                 ThemeStore.shared.onChange = { [weak model = demo.model] in model?.settingsChanged() }
                 if args.contains("--theme-file") { ThemeStore.shared.loadPreview() } else { ThemeStore.shared.start() }
+                if let flag = args.firstIndex(of: "--render-bar"), let prefix = args.dropFirst(flag + 1).first {
+                    await BarSnapshot.render(model: demo.model, prefix: prefix)
+                    demo.discard()
+                    exit(0)
+                }
                 if args.contains("--layout-demo") { demo.model.loadLayout() }
                 if let flag = args.firstIndex(of: "--layout-screen"), let role = args.dropFirst(flag + 1).first,
                    let layout = demo.model.layout,
@@ -86,6 +97,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel()
         ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
         ThemeStore.shared.start()
+        if preview, let flag = args.firstIndex(of: "--render-bar"), let prefix = args.dropFirst(flag + 1).first {
+            Task {
+                await BarSnapshot.render(model: model, prefix: prefix)
+                exit(0)
+            }
+            return
+        }
         if preview {
             previewWindow = Self.makePreviewWindow(model: model)
         } else {

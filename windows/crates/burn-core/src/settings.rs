@@ -2,6 +2,7 @@
 //! Launch at login is not stored here: the HKCU Run key is the source of truth.
 
 use crate::accounts::AccountSettings;
+use crate::bar::BarConfig;
 use crate::model::{LimitWindow, ProviderId, ProviderLimits};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -95,6 +96,8 @@ pub struct Settings {
     /// Theme ids pinned as favorites in Theme Studio.
     pub favorite_themes: Vec<String>,
     pub account_settings: AccountSettings,
+    /// The user's own widget; the per-provider choices above apply until it is customized.
+    pub bar: BarConfig,
 }
 
 impl Default for Settings {
@@ -118,6 +121,7 @@ impl Default for Settings {
             appearance: AppearanceMode::System,
             favorite_themes: Vec::new(),
             account_settings: AccountSettings::default(),
+            bar: BarConfig::default(),
         }
     }
 }
@@ -252,6 +256,11 @@ mod tests {
         assert_eq!(s.appearance, AppearanceMode::System);
         assert!(s.favorite_themes.is_empty());
         assert_eq!(s.account_settings, AccountSettings::default());
+        assert_eq!(s.bar, BarConfig::default());
+        // A broken widget config falls back on its own, without resetting the rest.
+        let broken: Settings = serde_json::from_str(r#"{"trayOnly": true, "bar": "nope"}"#).unwrap();
+        assert!(broken.tray_only);
+        assert_eq!(broken.bar, BarConfig::default());
     }
 
     #[test]
