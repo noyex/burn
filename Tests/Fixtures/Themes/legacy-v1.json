@@ -1,0 +1,36 @@
+{
+  "name": "Legacy V1",
+  "colors": {
+    "accent": "#7C5CFF",
+    "coral": "#101010",
+    "sky": "#000000",
+    "sky-ink": "#00FF00"
+  },
+  "light": {
+    "base": "#F4F1FF"
+  },
+  "dark": {
+    "base": "#0B0B10",
+    "neutral": "#16161F"
+  },
+  "shape": {
+    "radius": 18,
+    "gap": 8,
+    "pill": 6
+  },
+  "fonts": {
+    "text": ["Missing Font", "Installed Text", "Fallback Text"]
+  },
+  "backgrounds": {
+    "accent": {
+      "gradient": { "colors": ["#7C5CFF", "coral"], "angle": 135 },
+      "pattern": { "type": "dots", "spacing": 5, "fade": "top" }
+    },
+    "coral": {
+      "pattern": { "type": "wave", "color": "#FFFFFF", "highlight": "#FF6A3D", "spacing": 7 }
+    },
+    "surface": {
+      "image": { "file": "paper.png", "opacity": 0.4 }
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "name": "Scoped Precedence",
+  "colors": {
+    "accent": "#7C5CFF",
+    "coral": "#101010",
+    "lavender": "#111111",
+    "lavender-ink": "#00FF00"
+  },
+  "shape": {
+    "radius": 16,
+    "gap": 8,
+    "pill": 12
+  },
+  "fonts": {
+    "text": "Installed Text"
+  },
+  "backgrounds": {
+    "coral": {
+      "gradient": { "colors": ["#101010", "#303030"], "angle": 90 },
+      "pattern": { "type": "dots", "spacing": 6 }
+    }
+  },
+  "typography": {
+    "scale": 1.1,
+    "weight": "semibold"
+  },
+  "spacing": {
+    "density": "comfortable",
+    "padding": 14,
+    "item-gap": 10
+  },
+  "borders": {
+    "width": 1,
+    "style": "solid",
+    "color": "hairline"
+  },
+  "effects": {
+    "shadow": "medium",
+    "material": "solid"
+  },
+  "motion": {
+    "preset": "standard",
+    "animated-patterns": true
+  },
+  "meters": {
+    "style": "bar",
+    "chart-style": "bar",
+    "thickness": 6
+  },
+  "overrides": {
+    "screens": {
+      "dashboard.main": {
+        "shape": { "radius": 10, "gap": 4 },
+        "spacing": { "density": "compact", "padding": 8 },
+        "fonts": { "text": "Installed Screen" },
+        "motion": { "preset": "subtle" }
+      }
+    },
+    "widget-types": {
+      "provider-card": {
+        "shape": { "radius": 8 },
+        "borders": { "width": 2, "color": "accent" },
+        "backgrounds": {
+          "coral": {
+            "pattern": { "type": "grid", "spacing": 12 }
+          }
+        },
+        "meters": { "style": "segmented", "thickness": 10 }
+      }
+    },
+    "widget-instances": {
+      "550e8400-e29b-41d4-a716-446655440000": {
+        "colors": { "coral": "#F0F0F0" },
+        "shape": { "radius": 4 },
+        "effects": { "shadow": "strong", "material": "glass", "blur": 12 },
+        "meters": { "style": "ring", "fill": "accent" }
+      },
+      "provider:claude/5h": {
+        "fonts": { "display": "Installed Display" },
+        "typography": { "display-scale": 1.35 }
+      }
+    }
+  }
+}
