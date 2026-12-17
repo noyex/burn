@@ -14,17 +14,20 @@
   import { MAX_PANEL_WIDTH, MIN_PANEL_WIDTH, PANEL_WIDTH_PRESETS } from "../geometry";
   import type { LayoutEditorController } from "../store.svelte";
   import type { LayoutIconId } from "../types";
+  import type { BurnWorkspaceActions } from "../../burnFileIntegration";
   import LayoutGlyph from "./LayoutGlyph.svelte";
 
   let {
     controller,
     initialTab = "screens",
     availableThemes = [],
+    burnActions,
     onClose,
   }: {
     controller: LayoutEditorController;
     initialTab?: "screens" | "profiles";
     availableThemes?: readonly { id: string; title: string }[];
+    burnActions?: BurnWorkspaceActions;
     onClose: () => void;
   } = $props();
 
@@ -444,6 +447,43 @@
         />
       </div>
     </div>
+
+    {#if burnActions}
+      <!-- Portable .burn Export & Import -->
+      <div class="sub-box">
+        <span class="label">Portable .burn files</span>
+        <div class="preset-row">
+          <button
+            type="button"
+            class="pill-button"
+            onclick={() => burnActions.importBurnFile(null)}
+          >
+            Import .burn…
+          </button>
+          <button
+            type="button"
+            class="pill-button"
+            onclick={() => burnActions.exportProfile(controller.activeProfile, true)}
+          >
+            Export profile + theme
+          </button>
+          <button
+            type="button"
+            class="pill-button"
+            onclick={() => burnActions.exportProfile(controller.activeProfile, false)}
+          >
+            Export profile
+          </button>
+          <button
+            type="button"
+            class="pill-button"
+            onclick={() => burnActions.exportLayout()}
+          >
+            Export layout
+          </button>
+        </div>
+      </div>
+    {/if}
 
     <!-- Undoable Reset -->
     <div class="sub-box">

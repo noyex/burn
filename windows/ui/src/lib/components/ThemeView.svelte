@@ -75,6 +75,8 @@
     onPreviewLook,
     onScopeFocus,
     onThemeSaved,
+    onExportBurnTheme,
+    onOpenBurnFile,
     onBack,
   }: {
     theme: ThemeState;
@@ -90,6 +92,10 @@
     /** Notifies the live preview panel to focus the screen matching the selected Studio scope. */
     onScopeFocus?: (focus: { screenId?: string; widgetInstanceId?: string }) => void;
     onThemeSaved: (id: string) => void;
+    /** Exports the active theme or Studio draft as a portable `.burn` file. */
+    onExportBurnTheme?: (doc: ThemeDocument, name?: string) => void;
+    /** Routes an imported `.burn` file through the preview-before-apply modal. */
+    onOpenBurnFile?: (content: string, fileName: string) => void;
     onBack: () => void;
   } = $props();
 
@@ -486,8 +492,32 @@
     }
   }
 
+  async function handleExportBurn() {
+    if (!onExportBurnTheme) return;
+    try {
+      const doc = mode === "studio" && history ? history.present : await readThemeJson(selected);
+      const name = (doc.name && doc.name.trim()) || theme.available.find((t) => t.id === selected)?.title || undefined;
+      onExportBurnTheme(doc, name);
+    } catch {
+      flash("Could not export .burn theme");
+    }
+  }
+
   async function importDocument(rawText: string, fileStem?: string) {
     importError = null;
+    if (onOpenBurnFile) {
+      try {
+        const probe = JSON.parse(rawText) as Record<string, unknown>;
+        if (probe && typeof probe === "object" && probe.format === "burn") {
+          importOpen = false;
+          importText = "";
+          onOpenBurnFile(rawText, `${fileStem || "theme"}.burn`);
+          return;
+        }
+      } catch {
+        // Fall through to standard JSON validation error below.
+      }
+    }
     const parsed = parseImportedThemeJson(rawText);
     if (!parsed.ok) {
       importError = parsed.error;
@@ -514,6 +544,17 @@
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
+    if (file.name.toLowerCase().endsWith(".burn") && onOpenBurnFile) {
+      if (file.size > 512 * 1024) {
+        importError = "File is larger than 524288 bytes.";
+        return;
+      }
+      const text = await file.text();
+      importOpen = false;
+      importText = "";
+      onOpenBurnFile(text, file.name);
+      return;
+    }
     const text = await file.text();
     const stem = file.name.replace(/\.json$/i, "");
     await importDocument(text, stem);
@@ -660,14 +701,25 @@
     <button class="icon-pill" aria-label="Export active theme JSON" use:tip={"Export active theme JSON"} onclick={() => handleExport(false)}>
       <Icons name="download" size={12} />
     </button>
+    {#if onExportBurnTheme}
+      <button
+        class="pill-button"
+        disabled={busy || selected === null}
+        aria-label="Export active theme as .burn"
+        use:tip={selected === null ? "Pick or customize a theme to export .burn" : "Export portable .burn theme"}
+        onclick={handleExportBurn}
+      >
+        .burn
+      </button>
+    {/if}
   </div>
 
   {#if importOpen}
     <div class="import-box">
       <div class="import-head">
-        <span class="import-title">Import theme JSON</span>
-        <button class="mini-btn" onclick={() => importFileInput?.click()}>Choose .json file</button>
-        <input bind:this={importFileInput} class="sr-only" type="file" accept=".json,application/json" onchange={onImportFile} />
+        <span class="import-title">Import theme (.burn or .json)</span>
+        <button class="mini-btn" onclick={() => importFileInput?.click()}>Choose file</button>
+        <input bind:this={importFileInput} class="sr-only" type="file" accept=".burn,.json,application/vnd.burn+json,application/json" onchange={onImportFile} />
       </div>
       <textarea
         class="import-area"
@@ -870,6 +922,11 @@
     <button class="icon-pill" aria-label="Export draft JSON" use:tip={"Export draft JSON"} onclick={() => handleExport(false)}>
       <Icons name="download" size={11} />
     </button>
+    {#if onExportBurnTheme}
+      <button class="pill-button" aria-label="Export draft as .burn" use:tip={"Export portable .burn theme"} onclick={handleExportBurn}>
+        .burn
+      </button>
+    {/if}
     <button class="icon-pill" aria-label="Copy draft JSON" use:tip={"Copy draft JSON"} onclick={() => handleExport(true)}>
       <Icons name="copy" size={11} />
     </button>

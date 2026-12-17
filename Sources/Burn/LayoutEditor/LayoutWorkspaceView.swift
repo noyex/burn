@@ -14,6 +14,8 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
     var maxCanvasHeight: CGFloat?
     /// Shows a specific screen (e.g. while Theme Studio previews its scope) without changing `model.currentScreenId`.
     var previewScreen: LayoutScreen? = nil
+    /// Optional portable `.burn` export/import hooks supplied by the host panel.
+    var burnActions: BurnLayoutEditorActions? = nil
     @ViewBuilder let content: (LayoutWidgetContext) -> Content
     @ViewBuilder let shelf: (ShelfSemantics) -> Shelf
 
@@ -33,7 +35,7 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.gap) {
             if model.isEditing, previewScreen == nil {
-                LayoutEditorBar(model: model)
+                LayoutEditorBar(model: model, burnActions: burnActions)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             LayoutScreenSwitcher(model: model, showsEditButton: showsEditButton && previewScreen == nil,
@@ -124,13 +126,13 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
                 if model.selection.count > 1 {
                     LayoutSelectionSheet(model: model)
                 } else if let widget = model.selectedWidget {
-                    LayoutInspectorSheet(model: model, widget: widget)
+                    LayoutInspectorSheet(model: model, widget: widget, burnActions: burnActions)
                         .id(widget.id)
                 } else {
                     LayoutScreenSheet(model: model)
                 }
             case .screen: LayoutScreenSheet(model: model)
-            case .profiles: LayoutProfilesSheet(model: model)
+            case .profiles: LayoutProfilesSheet(model: model, burnActions: burnActions)
             case nil: EmptyView()
             }
         }
@@ -266,6 +268,7 @@ struct LayoutShelfPlaceholder: View {
 /// Profile, undo, redo, reset and Done, shown above the switcher while editing.
 struct LayoutEditorBar: View {
     let model: LayoutEditorModel
+    var burnActions: BurnLayoutEditorActions? = nil
     @Environment(\.colorScheme) private var scheme
     @PanelTheme private var panelTheme
 
@@ -303,6 +306,11 @@ struct LayoutEditorBar: View {
                 .opacity(model.canRedo ? 1 : 0.4)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
             Menu {
+                if let burnActions {
+                    Button("Import .burn…") { burnActions.importBurnFile(nil) }
+                    Button("Export layout (.burn)…") { burnActions.exportLayout() }
+                    Divider()
+                }
                 Button("Revert changes since editing started") { model.revertSession() }
                     .disabled(!model.hasSessionChanges)
                 Button(model.canResetScreenToDefault ? "Reset this screen to default" : "Clear this screen") {

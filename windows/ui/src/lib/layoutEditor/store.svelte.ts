@@ -1113,6 +1113,29 @@ export class LayoutEditorController {
     this.persistAndNotify();
     return true;
   }
+
+  /**
+   * Atomically applies an explicitly confirmed `.burn` import into layout history and persists
+   * synchronously in one step so no stale edit or autosave can clobber the imported document.
+   */
+  applyImportedDocument(
+    document: LayoutDocument,
+    options?: { activateProfileId?: string; announcement?: string },
+  ): boolean {
+    let targetDoc = document;
+    if (options?.activateProfileId && targetDoc.profiles.some((p) => p.id === options.activateProfileId)) {
+      targetDoc = engineSetActiveProfile(targetDoc, options.activateProfileId);
+    }
+    const next = resetLayout(this.history, targetDoc);
+    const preferences = normalizeWorkspacePreferences(this.preferences, next.current);
+    this.persistence?.save(next.current, preferences);
+    this.history = next;
+    this.preferences = preferences;
+    this.clearSelection();
+    if (options?.announcement) this.announce(options.announcement);
+    this.onChangeCallback?.(next.current, preferences);
+    return true;
+  }
 }
 
 export function createLayoutEditorController(

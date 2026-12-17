@@ -56,10 +56,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var previewWindow: NSWindow?
     private var sandbox: PreviewRuntime.Sandbox?
+    private var appModel: AppModel?
+    /// `.burn` files double-clicked in Finder before `applicationDidFinishLaunching` finished wiring the model.
+    private var pendingOpenedURLs: [URL] = []
 
     init(launchMode: LaunchMode) {
         self.launchMode = launchMode
         super.init()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let burnURLs = urls.filter(BurnNativeFileIO.isBurnFileURL)
+        guard !burnURLs.isEmpty else { return }
+        if let appModel {
+            appModel.burnFiles.receiveOpenedURLs(burnURLs)
+        } else {
+            pendingOpenedURLs.append(contentsOf: burnURLs)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -75,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self.sandbox = nil
                         exit(0)
                     }
+                    self.appModel = sandbox.model
+                    if let burnFile = config.openBurnFile {
+                        sandbox.model.burnFiles.openFile(at: burnFile)
+                    }
+                    deliverPendingOpenedFiles(to: sandbox.model)
                     previewWindow = Self.makePreviewWindow(model: sandbox.model, config: config)
                 } catch {
                     fputs("Burn: \(error.localizedDescription)\n", stderr)
@@ -85,11 +103,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .normal:
             let model = AppModel()
+            self.appModel = model
             ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
             ThemeStore.shared.start()
-            statusItem = StatusItemController(model: model)
+            let controller = StatusItemController(model: model)
+            statusItem = controller
+            model.burnFiles.onRequestPresentation = { [weak controller] in
+                controller?.openForImport()
+            }
+            deliverPendingOpenedFiles(to: model)
             model.start(capturingClipboard: true, checkingUpdates: true, importingUsage: true)
         }
+    }
+
+    private func deliverPendingOpenedFiles(to model: AppModel) {
+        let queued = pendingOpenedURLs
+        pendingOpenedURLs.removeAll()
+        model.burnFiles.receiveOpenedURLs(queued)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -21,6 +21,7 @@
     WidgetClickActionEvent,
     WidgetContentSnippet,
   } from "../types";
+  import type { BurnWorkspaceActions } from "../../burnFileIntegration";
   import LayoutCanvas from "./LayoutCanvas.svelte";
   import LayoutGlyph from "./LayoutGlyph.svelte";
   import ShelfPreservedView from "./ShelfPreservedView.svelte";
@@ -40,6 +41,7 @@
     renderShelf,
     shelfItems = [],
     availableThemes = [],
+    burnActions,
     resolveScreenScope,
     onWidgetAction,
     onContentResize,
@@ -52,6 +54,7 @@
     renderShelf?: ShelfContentSnippet;
     shelfItems?: readonly ShelfItem[];
     availableThemes?: readonly { id: string; title: string }[];
+    burnActions?: BurnWorkspaceActions;
     resolveScreenScope?: (screen: LayoutScreen) => ThemeScopeContext;
     onWidgetAction?: (event: WidgetClickActionEvent) => void;
     onContentResize?: (size: { width: number; height: number }) => void;
@@ -407,6 +410,7 @@
       <WidgetInspectorDrawer
         {controller}
         widget={inspectedWidget}
+        {burnActions}
         onClose={() => (drawer = null)}
       />
     </div>
@@ -416,6 +420,7 @@
         {controller}
         initialTab={drawer.tab}
         {availableThemes}
+        {burnActions}
         onClose={() => (drawer = null)}
       />
     </div>

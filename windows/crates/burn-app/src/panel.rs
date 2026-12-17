@@ -37,6 +37,8 @@ struct PanelState {
     size: Option<(f64, f64)>,
     /// Counts hides, so a pending suspend knows the panel was opened in between.
     hides: u64,
+    /// True while a native OS Open/Save dialog is active so focus loss does not dismiss the panel.
+    dialog_open: bool,
 }
 
 pub struct Panel {
@@ -50,6 +52,16 @@ impl Panel {
 
     pub fn is_visible(&self) -> bool {
         self.state.lock().map(|s| s.visible).unwrap_or(false)
+    }
+
+    pub fn is_dialog_open(&self) -> bool {
+        self.state.lock().map(|s| s.dialog_open).unwrap_or(false)
+    }
+
+    pub fn set_dialog_open(&self, open: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            s.dialog_open = open;
+        }
     }
 
     /// Opens the panel at `placement`, or closes it when it's open.

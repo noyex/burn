@@ -135,7 +135,7 @@ export function demoPreviewThemeJson(doc: ThemeDocument): ThemePreviewState {
   return { look, swatch: computeLookSwatch(look), issues: [], diagnostics: [] };
 }
 
-export function demoSaveThemeNew(desiredId: string, doc: ThemeDocument): SavedTheme {
+export function demoSaveThemeNew(desiredId: string, doc: ThemeDocument, select = true): SavedTheme {
   const base = slugifyId(desiredId || doc.name || "custom-theme");
   const existing = new Set(allDemoAvailable().map((e) => e.id.toLowerCase()));
   let attempt = 1;
@@ -148,8 +148,19 @@ export function demoSaveThemeNew(desiredId: string, doc: ThemeDocument): SavedTh
   const title = (clean.name && clean.name.trim()) || id;
   demoCustomDocs.set(id, clean);
   demoCustomLooks.set(id, compileDraftToLook(clean, Object.fromEntries(demoImages)));
-  demoSelectedId = id;
+  if (select) {
+    demoSelectedId = id;
+  }
   return { id, path: `${themes.state.folder}\\${id}.json`, title };
+}
+
+export function demoDeleteTheme(id: string): void {
+  if (!demoCustomDocs.has(id)) return;
+  demoCustomDocs.delete(id);
+  demoCustomLooks.delete(id);
+  if (demoSelectedId === id) {
+    demoSelectedId = null;
+  }
 }
 
 export function demoDuplicateTheme(sourceId: string | null, desiredName?: string): SavedTheme {

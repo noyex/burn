@@ -378,6 +378,7 @@ private struct LibraryRowStyle: ButtonStyle {
 struct LayoutInspectorSheet: View {
     let model: LayoutEditorModel
     let widget: LayoutWidget
+    var burnActions: BurnLayoutEditorActions? = nil
 
     /// Shows the link field before a link is set, when the catalog suggests none.
     @State private var enteringLink = false
@@ -564,6 +565,17 @@ struct LayoutInspectorSheet: View {
             RoundIconButton(systemName: "eye.slash", label: "Hide") { model.setHidden(true, [widget.id]) }
             Menu {
                 LayoutWidgetMenu(widget: widget, model: model)
+                if let burnActions {
+                    Divider()
+                    Button("Export tile style (.burn)…") { burnActions.exportTileStyle(widget) }
+                    Button("Import tile style (.burn)…") {
+                        burnActions.importBurnFile(BurnTileTarget(
+                            profileId: model.profile.id,
+                            screenId: model.screen.id,
+                            widgetId: widget.id
+                        ))
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .bold))
@@ -713,6 +725,7 @@ struct LayoutScreenSheet: View {
 /// Switch, add, rename, order, default and delete profiles.
 struct LayoutProfilesSheet: View {
     let model: LayoutEditorModel
+    var burnActions: BurnLayoutEditorActions? = nil
     @Environment(\.colorScheme) private var scheme
     @PanelTheme private var panelTheme
 
@@ -793,6 +806,11 @@ struct LayoutProfilesSheet: View {
                                 }
                             }
                         }
+                    }
+                    if let burnActions {
+                        Divider()
+                        Button("Export profile with theme (.burn)…") { burnActions.exportProfile(profile, true) }
+                        Button("Export profile only (.burn)…") { burnActions.exportProfile(profile, false) }
                     }
                     Divider()
                     Button("Move up") { model.moveProfile(profile.id, by: -1) }.disabled(index == 0)

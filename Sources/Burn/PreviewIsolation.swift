@@ -23,6 +23,7 @@ struct PreviewConfiguration: Equatable, Sendable {
         case themes
         case proxy
         case menuBar
+        case burnFiles
     }
 
     enum Appearance: Equatable, Sendable {
@@ -44,6 +45,7 @@ struct PreviewConfiguration: Equatable, Sendable {
     var layoutGroup: String?
     var layoutClassic = false
     var layoutEdit = false
+    var openBurnFile: URL?
 }
 
 enum PreviewLaunchError: Error, Equatable, LocalizedError {
@@ -104,6 +106,8 @@ enum PreviewLaunch {
         "--proxy-demo",
         "--proxy",
         "--menu-bar",
+        "--burn-files",
+        "--open-burn",
         "--render-bar",
         "--settings",
         "--themes",
@@ -140,6 +144,7 @@ enum PreviewLaunch {
         var hasDemoAccounts = false
         var hasDemoBar = false
         var hasMenuBar = false
+        var hasBurnFiles = false
         var hasProxy = false
         var hasSettings = false
         var hasThemes = false
@@ -166,6 +171,10 @@ enum PreviewLaunch {
                 hasDemoBar = true
             } else if arg == "--menu-bar" {
                 hasMenuBar = true
+            } else if arg == "--burn-files" {
+                hasBurnFiles = true
+            } else if arg == "--open-burn" {
+                config.openBurnFile = URL(fileURLWithPath: try nextValue(for: "--open-burn"))
             } else if arg == "--proxy" {
                 hasProxy = true
                 if config.proxyDemoState == nil { config.proxyDemoState = "connected" }
@@ -232,6 +241,8 @@ enum PreviewLaunch {
             config.initialSettingsPage = .proxy
         } else if hasMenuBar {
             config.initialSettingsPage = .menuBar
+        } else if hasBurnFiles {
+            config.initialSettingsPage = .burnFiles
         } else if hasSettings {
             config.initialSettingsPage = .root
         }

@@ -336,8 +336,8 @@ enum StudioFiles {
 
     static func chooseTheme() -> URL? {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.message = "Choose a Burn theme file"
+        panel.allowedContentTypes = [.json, BurnNativeFileIO.burnContentType]
+        panel.message = "Choose a Burn theme (.burn or .json) file"
         return run(panel) ? panel.url : nil
     }
 

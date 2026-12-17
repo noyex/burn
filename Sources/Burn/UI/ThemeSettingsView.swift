@@ -4,6 +4,7 @@ import SwiftUI
 /// Picks a theme by its colors and opens Theme Studio. The panel shows next to this page, so
 /// pointing at a theme previews it and a pick is seen at once.
 struct ThemeSettingsView: View {
+    var burnFiles: BurnFileCoordinator?
     let onBack: () -> Void
     /// The prompt just copied, to confirm it on its button.
     @State private var copiedPrompt: String?
@@ -16,7 +17,7 @@ struct ThemeSettingsView: View {
     var body: some View {
         Group {
             if let draft = store.studio {
-                ThemeStudioView(draft: draft)
+                ThemeStudioView(draft: draft, burnFiles: burnFiles)
             } else {
                 gallery
             }
@@ -115,7 +116,10 @@ struct ThemeSettingsView: View {
         .contextMenu {
             Button("Customize") { store.edit(id) }
             Button("Duplicate") { run { try store.duplicate(id) } }
-            Button("Export…") { export(id) }
+            Button("Export JSON…") { export(id) }
+            if id != nil {
+                Button("Export .burn…") { exportBurn(id) }
+            }
             if let id {
                 Button(favorite ? "Remove from favorites" : "Add to favorites") { store.toggleFavorite(id) }
             }
@@ -147,6 +151,10 @@ struct ThemeSettingsView: View {
 
     private func importTheme() {
         guard let url = StudioFiles.chooseTheme() else { return }
+        if BurnNativeFileIO.isBurnFileURL(url), let burnFiles {
+            burnFiles.openFile(at: url)
+            return
+        }
         run { try store.importTheme(from: url) }
     }
 
@@ -154,6 +162,19 @@ struct ThemeSettingsView: View {
         let draft = store.draft(of: id)
         guard let url = StudioFiles.exportLocation(name: id ?? "default") else { return }
         run { try store.export(draft, to: url) }
+    }
+
+    private func exportBurn(_ id: String?) {
+        guard let burnFiles else { return }
+        if burnFiles.exportThemeInteractive(themeId: id, themeStore: store) {
+            if let notice = burnFiles.lastNotice, !notice.omissions.isEmpty {
+                message = "\(notice.title). \(notice.omissions.joined(separator: " "))"
+            } else {
+                message = nil
+            }
+        } else if let error = burnFiles.lastError {
+            message = error
+        }
     }
 
     private func run(_ work: () throws -> Any) {

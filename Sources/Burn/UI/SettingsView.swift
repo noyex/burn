@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Binding var managingAccounts: Bool
     @Binding var showingProxy: Bool
     @Binding var customizingBar: Bool
+    @Binding var showingBurnFiles: Bool
     @State private var provider: ProviderID?
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
@@ -24,7 +25,7 @@ struct SettingsView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if pickingTheme {
-                ThemeSettingsView {
+                ThemeSettingsView(burnFiles: model.burnFiles) {
                     withAnimation(.snappy(duration: 0.25)) { pickingTheme = false }
                 }
                 .transition(pageTransition)
@@ -41,6 +42,11 @@ struct SettingsView: View {
             } else if customizingBar {
                 MenuBarSettingsView(model: model) {
                     withAnimation(.snappy(duration: 0.25)) { customizingBar = false }
+                }
+                .transition(pageTransition)
+            } else if showingBurnFiles {
+                BurnFilesView(model: model) {
+                    withAnimation(.snappy(duration: 0.25)) { showingBurnFiles = false }
                 }
                 .transition(pageTransition)
             } else if let provider {
@@ -178,6 +184,19 @@ struct SettingsView: View {
                         Text("Theme")
                         Spacer()
                         Text(ThemeStore.shared.selectedTitle).foregroundStyle(theme.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider().opacity(0.6)
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { showingBurnFiles = true }
+                } label: {
+                    HStack {
+                        Text("Import & export (.burn)")
+                        Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
                     }
                     .frame(height: 32)

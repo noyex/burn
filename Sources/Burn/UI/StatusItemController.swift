@@ -27,8 +27,10 @@ final class StatusItemController: NSObject {
         panel.contentView = host.view
         panel.onCancel = { [weak self] in
             guard let self else { return }
-            // Escape leaves editing first, a second one closes the panel.
-            if model.editingPanel {
+            // Escape leaves import preview or editing first, a second one closes the panel.
+            if model.burnFiles.hasActivePresentation {
+                withAnimation(.snappy(duration: 0.25)) { self.model.burnFiles.cancelImport() }
+            } else if model.editingPanel {
                 withAnimation(.snappy(duration: 0.25)) { self.model.editingPanel = false }
             } else if model.layoutDetail != nil {
                 withAnimation(.snappy(duration: 0.25)) { self.model.layoutDetail = nil }
@@ -49,6 +51,16 @@ final class StatusItemController: NSObject {
 
     @objc private func toggle() {
         isOpen ? close() : open()
+    }
+
+    /// Opens the panel and brings Burn forward when a `.burn` file is double-clicked in Finder.
+    func openForImport() {
+        NSApp.activate(ignoringOtherApps: true)
+        if !isOpen {
+            open()
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func open() {

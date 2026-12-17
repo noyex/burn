@@ -5,6 +5,7 @@
 <script lang="ts">
   import { usageAccountTiles } from "../accountTiles";
   import { isTauri } from "../api";
+  import type { BurnWorkspaceActions } from "../burnFileIntegration";
   import AccountGroupTile from "../components/AccountGroupTile.svelte";
   import BlockArt from "../components/BlockArt.svelte";
   import CommandChip from "../components/CommandChip.svelte";
@@ -36,6 +37,7 @@
     selection = [],
     shelfWidth = 304,
     previewOnly = false,
+    burnActions,
     onPeriod,
     onToggleShelfItem,
     onCopyShelfItem,
@@ -50,6 +52,7 @@
     selection?: string[];
     shelfWidth?: number;
     previewOnly?: boolean;
+    burnActions?: BurnWorkspaceActions;
     onPeriod: (p: Period) => void;
     onToggleShelfItem: (path: string) => void;
     onCopyShelfItem: (item: ShelfItem) => Promise<boolean>;
@@ -208,6 +211,7 @@
       {renderShelf}
       shelfItems={snap.shelf}
       {availableThemes}
+      {burnActions}
       resolveScreenScope={resolveScreenScope}
       onWidgetAction={handleWidgetAction}
       constrainWidth={false}

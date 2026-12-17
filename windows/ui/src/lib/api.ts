@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import type { SystemRequest, SystemSnapshot } from "./systemMetrics";
 import {
+  demoDeleteTheme,
   demoDuplicateTheme,
   demoPreviewThemeJson,
   demoReadThemeJson,
@@ -96,8 +97,17 @@ export async function previewThemeJson(document: ThemeDocument, baseId: string |
 
 /** Saves a theme JSON as a brand-new user file without ever overwriting existing files. */
 export async function saveThemeNew(desiredId: string, document: ThemeDocument, select = true): Promise<SavedTheme> {
-  if (!inTauri) return demoSaveThemeNew(desiredId, document);
+  if (!inTauri) return demoSaveThemeNew(desiredId, document, select);
   return invoke<SavedTheme>("save_theme_new", { desiredId, document, select });
+}
+
+/** Rolls back a theme newly created during this session if a multi-step import fails. */
+export async function deleteCreatedTheme(id: string): Promise<void> {
+  if (!inTauri) {
+    demoDeleteTheme(id);
+    return;
+  }
+  await invoke<void>("delete_created_theme", { id });
 }
 
 /** Duplicates a built-in, user, or Default theme into a new user JSON file without overwriting. */
@@ -148,3 +158,50 @@ export const sampleSystem = (request: SystemRequest) =>
 export const resetSystemMetrics = () => call("reset_system_metrics");
 /** URL the webview can load a local file from (the shelf folder is allowed by the asset protocol). */
 export const fileUrl = (path: string) => convertFileSrc(path);
+
+/** Safe bounded payload returned by native `.burn` file open/picker commands. */
+export interface BurnFilePayload {
+  fileName: string;
+  content: string | null;
+  error: string | null;
+}
+
+export interface BurnSaveResult {
+  fileName: string;
+}
+
+/** Drains the next OS-opened `.burn` file queued at launch or via single-instance double-click. */
+export async function takePendingBurnFile(): Promise<BurnFilePayload | null> {
+  if (!inTauri) return null;
+  return invoke<BurnFilePayload | null>("take_pending_burn_file");
+}
+
+/** Subscribes to OS `.burn` double-click events forwarded while Burn is already running. */
+export async function onBurnFileOpened(handler: () => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen("burn-file-opened", () => handler());
+  return unlisten;
+}
+
+/** Opens the native OS `.burn` file picker (returns null when cancelled or outside Tauri). */
+export async function pickBurnFile(): Promise<BurnFilePayload | null> {
+  if (!inTauri) return null;
+  return invoke<BurnFilePayload | null>("pick_burn_file");
+}
+
+/** Opens the native OS Save dialog and writes `.burn` text safely (falls back to download outside Tauri). */
+export async function saveBurnFile(suggestedName: string, content: string): Promise<BurnSaveResult | null> {
+  if (inTauri) {
+    return invoke<BurnSaveResult | null>("save_burn_file", { suggestedName, content });
+  }
+  const fileName = suggestedName.toLowerCase().endsWith(".burn") ? suggestedName : `${suggestedName}.burn`;
+  const blob = new Blob([content], { type: "application/vnd.burn+json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { fileName };
+}

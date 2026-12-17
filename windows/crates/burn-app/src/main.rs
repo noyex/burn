@@ -2,6 +2,7 @@
 //! usage would cost at API prices in a panel above it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod burn_files;
 mod commands;
 mod model;
 mod panel;
@@ -59,16 +60,24 @@ fn main() {
     let model = Model::with_account_sources(paths, vec![proxy.source()]);
     let cached_proxy = proxy.clone();
     model.set_proxy_reader(Box::new(move || cached_proxy.cached_view()));
+    let launch_args: Vec<String> = std::env::args().collect();
+    let burn_file_queue = burn_files::BurnFileQueue::new();
+    let launched_with_burn = burn_file_queue.enqueue_from_args(&launch_args);
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // A second launch opens the panel of the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A second launch opens the panel and forwards any double-clicked `.burn` file.
+            let queued = app.state::<burn_files::BurnFileQueue>().enqueue_from_args(&args);
             open_panel(app);
+            if queued {
+                burn_files::notify_opened(app);
+            }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(model.clone())
         .manage(proxy)
         .manage(themes.clone())
+        .manage(burn_file_queue)
         .manage(std::sync::Arc::new(SystemMetrics::new()))
         .manage(Panel::new())
         .invoke_handler(tauri::generate_handler![
@@ -90,6 +99,7 @@ fn main() {
             commands::read_theme_json,
             commands::preview_theme_json,
             commands::save_theme_new,
+            commands::delete_created_theme,
             commands::duplicate_theme,
             commands::save_theme_image,
             commands::get_theme_studio_meta,
@@ -97,6 +107,9 @@ fn main() {
             commands::open_themes_folder,
             commands::sample_system,
             commands::reset_system_metrics,
+            burn_files::take_pending_burn_file,
+            burn_files::pick_burn_file,
+            burn_files::save_burn_file,
             proxy::cli_proxy,
         ])
         .setup(move |app| {
@@ -122,9 +135,13 @@ fn main() {
             {
                 model.set_launch_at_login(burn_taskbar::win::autostart::is_enabled());
                 shell::start(app.handle())?;
+                if launched_with_burn {
+                    open_panel(app.handle());
+                }
             }
             #[cfg(not(windows))]
             {
+                let _ = launched_with_burn;
                 // Development off Windows: there is no taskbar, so the panel stays open.
                 app.state::<Panel>().toggle(app.handle(), None);
             }
@@ -142,7 +159,10 @@ fn main() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::Focused(false) if cfg!(windows) => {
-                window.app_handle().state::<Panel>().hide(window.app_handle());
+                let panel = window.app_handle().state::<Panel>();
+                if !panel.is_dialog_open() {
+                    panel.hide(window.app_handle());
+                }
             }
             WindowEvent::CloseRequested { api, .. } => {
                 // Alt+F4 closes the panel, not the app.

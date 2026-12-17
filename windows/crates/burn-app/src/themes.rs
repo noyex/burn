@@ -9,6 +9,7 @@ use burn_core::theme::{
 use burn_taskbar::model::{AlertColors, LevelColors};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -30,6 +31,8 @@ struct Current {
 pub struct Themes {
     dirs: ThemeDirs,
     current: Mutex<Option<Current>>,
+    /// Theme IDs created via `save_new` during this session, eligible for import rollback only.
+    created_ids: Mutex<HashSet<String>>,
     /// Loads run one at a time, so an older read never lands after a newer one.
     reloading: Mutex<()>,
     apply: OnceLock<Apply>,
@@ -40,6 +43,7 @@ impl Themes {
         Arc::new(Themes {
             dirs: ThemeDirs { user: paths.themes_dir(), built_in: theme::built_in_dir() },
             current: Mutex::new(None),
+            created_ids: Mutex::new(HashSet::new()),
             reloading: Mutex::new(()),
             apply: OnceLock::new(),
         })
@@ -106,11 +110,22 @@ impl Themes {
     /// Saves a theme JSON as a brand-new file in the user folder without overwriting existing files.
     pub fn save_new(&self, desired_id: &str, value: &Value, select: bool) -> Result<SavedTheme, String> {
         let saved = self.dirs.save_new(desired_id, value)?;
+        lock(&self.created_ids).insert(saved.id.clone());
         if select {
             self.dirs.select(Some(&saved.id)).map_err(|e| format!("couldn't activate saved theme: {e}"))?;
         }
         self.reload();
         Ok(saved)
+    }
+
+    /// Removes a theme file ONLY if it was newly created by `save_new` during this session.
+    pub fn delete_created_theme(&self, id: &str) -> Result<(), String> {
+        if !lock(&self.created_ids).remove(id) {
+            return Err("only newly created themes from this session can be rolled back".into());
+        }
+        self.dirs.delete_user_theme(id)?;
+        self.reload();
+        Ok(())
     }
 
     /// Duplicates a built-in, user or Default theme into a brand-new user JSON file.

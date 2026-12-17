@@ -19,6 +19,7 @@ struct PopoverView: View {
     @State private var managingAccounts = false
     @State private var showingProxy: Bool
     @State private var customizingBar: Bool
+    @State private var showingBurnFiles: Bool
     @State private var selection: Set<URL> = []
     @State private var confirmingClear = false
     @State private var copiedSelection = false
@@ -42,6 +43,7 @@ struct PopoverView: View {
         _pickingTheme = State(initialValue: page == .themes)
         _showingProxy = State(initialValue: page == .proxy)
         _customizingBar = State(initialValue: page == .menuBar)
+        _showingBurnFiles = State(initialValue: page == .burnFiles)
     }
     private static let usageWidth: CGFloat = 304
     static let expandedWidth: CGFloat = 644
@@ -51,6 +53,7 @@ struct PopoverView: View {
     private var shelfWidth: CGFloat { model.settings.shelfExpanded ? Self.expandedWidth : Self.usageWidth }
     /// Width of the blocks; the panel adds room for their shadows around it.
     private var width: CGFloat {
+        if model.burnFiles.hasActivePresentation { return 340 }
         if showingSettings { return previewShown ? Self.usageWidth + Self.previewGap + previewWidth : Self.usageWidth }
         if let layout = model.layout { return layoutWidth(layout) }
         return model.settings.tab == .shelf ? shelfWidth : Self.usageWidth
@@ -102,6 +105,7 @@ struct PopoverView: View {
 
     var body: some View {
         let visible = model.popoverVisible
+        let importPresented = model.burnFiles.hasActivePresentation
         ZStack(alignment: .topLeading) {
             if showingSettings {
                 HStack(alignment: .top, spacing: Self.previewGap) {
@@ -113,10 +117,12 @@ struct PopoverView: View {
                             pickingTheme = false
                             showingProxy = false
                             customizingBar = false
+                            showingBurnFiles = false
                             model.openLayoutEditor()
                         }
                     }, pickingTheme: $pickingTheme, managingAccounts: $managingAccounts,
-                       showingProxy: $showingProxy, customizingBar: $customizingBar)
+                       showingProxy: $showingProxy, customizingBar: $customizingBar,
+                       showingBurnFiles: $showingBurnFiles)
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
@@ -155,19 +161,29 @@ struct PopoverView: View {
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: -12)))
                     }
                 }
+                .frame(width: importPresented ? 0 : nil, height: importPresented ? 0 : nil)
+                .opacity(importPresented ? 0 : 1)
+                .allowsHitTesting(!importPresented)
+                .accessibilityHidden(importPresented)
                 .transition(tabTransition)
-            } else if let layout = model.layout, let detail = model.layoutDetail {
+            } else if !importPresented, let layout = model.layout, let detail = model.layoutDetail {
                 groupDetail(detail, layout: layout)
                     .environment(\.themePresentation, activeProfilePresentation)
                     .environment(\.colorScheme, activePanelScheme)
                     .transition(tabTransition)
-            } else if let layout = model.layout {
+            } else if !importPresented, let layout = model.layout {
                 layoutMain(layout)
                     .environment(\.themePresentation, activeProfilePresentation)
                     .environment(\.colorScheme, activePanelScheme)
                     .transition(tabTransition)
-            } else {
+            } else if !importPresented {
                 main.transition(tabTransition)
+            }
+            if importPresented {
+                BurnImportPreviewView(model: model)
+                    .block(.surface)
+                    .frame(width: 340)
+                    .transition(tabTransition)
             }
         }
         .frame(width: width)
@@ -207,6 +223,7 @@ struct PopoverView: View {
                 managingAccounts = false
                 showingProxy = false
                 customizingBar = false
+                showingBurnFiles = false
                 selection = []
                 confirmingClear = false
                 if model.layout?.isEditing == true { model.layout?.endEditing() }
@@ -470,7 +487,8 @@ struct PopoverView: View {
 
     private func layoutWorkspace(_ layout: LayoutEditorModel, previewScreen: LayoutScreen? = nil) -> some View {
         let shown = previewScreen ?? layout.screen
-        return LayoutWorkspaceView(model: layout, maxCanvasHeight: 600, previewScreen: previewScreen) { context in
+        let burnActions = previewScreen == nil ? burnEditorActions(for: layout) : nil
+        return LayoutWorkspaceView(model: layout, maxCanvasHeight: 600, previewScreen: previewScreen, burnActions: burnActions) { context in
             PanelLayoutWidget(app: model, context: context) { tool in runTool(tool) }
         } shelf: { semantics in
             ShelfView(shelf: model.shelf, width: layoutWidth(layout, screen: shown),
@@ -481,6 +499,42 @@ struct PopoverView: View {
         .environment(\.showAccountGroup) { id in
             withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = .group(id) }
         }
+    }
+
+    private func burnEditorActions(for layout: LayoutEditorModel) -> BurnLayoutEditorActions {
+        BurnLayoutEditorActions(
+            exportLayout: {
+                if model.burnFiles.exportLayoutInteractive(from: model),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            exportProfile: { profile, includeTheme in
+                let themeId = profile.themeRef?.themeId ?? ThemeStore.shared.selected
+                if model.burnFiles.exportProfileInteractive(profile, includeTheme: includeTheme, themeId: themeId, from: model),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            exportTileStyle: { widget in
+                if model.burnFiles.exportTileStyleInteractive(widget: widget, themeId: layout.profile.themeRef?.themeId),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            importBurnFile: { targetTile in
+                model.burnFiles.promptAndImport(targetTile: targetTile)
+            }
+        )
     }
 
     /// Every account of a group at its natural height, for a layout cell too small to hold them.
