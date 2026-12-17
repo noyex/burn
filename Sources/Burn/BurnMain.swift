@@ -57,7 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A preview next to the installed app would save every copied image twice,
         // rewrite usage.sqlite with a different branch's schema, and updating it would replace the build it runs from.
-        model.start(capturingClipboard: !preview, checkingUpdates: !preview, importingUsage: !preview)
+        if preview && CommandLine.arguments.contains("--demo") {
+            model.startDemo()
+        } else {
+            model.start(capturingClipboard: !preview, checkingUpdates: !preview, importingUsage: !preview)
+        }
     }
 
     /// Development aid: the popover content in a plain off-screen window that stays open,

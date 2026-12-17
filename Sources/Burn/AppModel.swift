@@ -90,6 +90,18 @@ final class AppModel {
         }
     }
 
+    /// `--preview --demo`: made-up limits and spend instead of this Mac's accounts, for
+    /// screenshots that show nobody's data. Nothing is fetched, imported or saved.
+    func startDemo() {
+        let demo = DemoData.make()
+        connected = demo.limits.map(\.provider)
+        limits = Dictionary(uniqueKeysWithValues: demo.limits.map { ($0.provider, .loaded($0)) })
+        usage = demo.usage
+        hasUsage = true
+        lastSync = .now
+        importingUsage = false
+    }
+
     /// Checks when the last answer is older than `every` and the last attempt older than
     /// `retryAfter`, by the wall clock (a sleeping Mac doesn't count down a timer).
     private func checkUpdatesIfDue(every: TimeInterval, retryAfter: TimeInterval) async {

@@ -256,6 +256,12 @@ struct ThemeStudioTests {
         #expect(String(decoding: data, as: UTF8.self) == #"{"a":0.85,"b":12}"# || String(decoding: data, as: UTF8.self) == #"{"b":12,"a":0.85}"#)
     }
 
+    @Test func demoDataAddsUp() {
+        let demo = DemoData.make()
+        #expect(abs(demo.usage.byProvider.values.reduce(0, +) - demo.usage.cost) < 0.001)
+        #expect(demo.limits.allSatisfy { !$0.windows.isEmpty })
+    }
+
     @Test func nightVariantKeepsBlocksApartFromThePage() throws {
         var light: [ThemeToken: RGBA] = [:]
         for token in ThemeDraft.variantTokens { light[token] = token.standard(dark: false) }
