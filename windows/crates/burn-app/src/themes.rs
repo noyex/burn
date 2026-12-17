@@ -2,9 +2,13 @@
 //! hands the panel a new `ThemeState` whenever what the active theme looks like changes.
 
 use burn_core::Paths;
-use burn_core::theme::{self, Loaded, ResolvedTheme, Rgba, ThemeDirs, ThemeState, Token};
+use burn_core::theme::{
+    self, Loaded, LookState, ResolvedTheme, Rgba, SavedImage, SavedTheme, ScopeContext, ThemeDirs, ThemePreviewState,
+    ThemeState, ThemeStudioMeta, Token,
+};
 use burn_taskbar::model::{AlertColors, LevelColors};
 use notify::{EventKind, RecursiveMode, Watcher};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -87,6 +91,68 @@ impl Themes {
         self.dirs.select(name).map_err(|e| format!("couldn't save the choice: {e}"))?;
         self.reload();
         Ok(())
+    }
+
+    /// Reads the raw JSON document for an existing user or built-in theme, or `{}` for Default.
+    pub fn read_raw_json(&self, id: Option<&str>) -> Result<Value, String> {
+        self.dirs.read_raw_json(id)
+    }
+
+    /// Parses an unsaved draft JSON document for live preview without modifying files on disk.
+    pub fn preview_json(&self, value: &Value, base_id: Option<&str>) -> ThemePreviewState {
+        self.dirs.preview_json(value, base_id, &theme::font_installed)
+    }
+
+    /// Saves a theme JSON as a brand-new file in the user folder without overwriting existing files.
+    pub fn save_new(&self, desired_id: &str, value: &Value, select: bool) -> Result<SavedTheme, String> {
+        let saved = self.dirs.save_new(desired_id, value)?;
+        if select {
+            self.dirs.select(Some(&saved.id)).map_err(|e| format!("couldn't activate saved theme: {e}"))?;
+        }
+        self.reload();
+        Ok(saved)
+    }
+
+    /// Duplicates a built-in, user or Default theme into a brand-new user JSON file.
+    pub fn duplicate(&self, source_id: Option<&str>, desired_name: Option<&str>, select: bool) -> Result<SavedTheme, String> {
+        let saved = self.dirs.duplicate(source_id, desired_name)?;
+        if select {
+            self.dirs.select(Some(&saved.id)).map_err(|e| format!("couldn't activate duplicated theme: {e}"))?;
+        }
+        self.reload();
+        Ok(saved)
+    }
+
+    /// Saves a local PNG/JPEG image into the user themes folder without overwriting existing files.
+    pub fn save_image(&self, file_name: &str, base64_data: &str) -> Result<SavedImage, String> {
+        let bytes = theme::decode_base64(base64_data)?;
+        self.dirs.save_image(file_name, &bytes)
+    }
+
+    /// Returns installed fonts and user background images for Theme Studio pickers.
+    pub fn studio_meta(&self) -> ThemeStudioMeta {
+        ThemeStudioMeta { installed_fonts: theme::installed_families(), images: self.dirs.list_images() }
+    }
+
+    /// Resolves the active theme for a specific screen / widget-type / widget-instance scope context.
+    pub fn resolve_scope(
+        &self,
+        screen: Option<&str>,
+        widget_type: Option<&str>,
+        widget_instance: Option<&str>,
+    ) -> LookState {
+        let mut ctx = ScopeContext::global();
+        if let Some(s) = screen {
+            ctx = ctx.with_screen(s);
+        }
+        if let Some(t) = widget_type {
+            ctx = ctx.with_widget_type(t);
+        }
+        if let Some(i) = widget_instance {
+            ctx = ctx.with_widget_instance(i);
+        }
+        let resolved = self.theme().resolve(&ctx);
+        theme::look_state(&resolved, self.theme_dir().as_deref())
     }
 
     /// Reads the folders again; tells `apply` when the state changed.

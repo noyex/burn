@@ -70,6 +70,13 @@ fn main() {
             commands::shelf_delete,
             commands::content_resized,
             commands::set_theme,
+            commands::read_theme_json,
+            commands::preview_theme_json,
+            commands::save_theme_new,
+            commands::duplicate_theme,
+            commands::save_theme_image,
+            commands::get_theme_studio_meta,
+            commands::resolve_theme_scope,
             commands::open_themes_folder,
         ])
         .setup(move |app| {

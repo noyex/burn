@@ -486,6 +486,7 @@ fn built_in_theme(paths: &Paths) -> ThemeState {
         available: Vec::new(),
         selected: None,
         issues: Vec::new(),
+        diagnostics: Vec::new(),
         theme_dir: None,
     };
     loaded.state(&ThemeDirs { user: paths.themes_dir(), built_in: None })

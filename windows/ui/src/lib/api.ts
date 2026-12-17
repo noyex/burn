@@ -3,8 +3,29 @@
 // `?theme=terminal` for a built-in theme.
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { Period, Settings, Snapshot } from "./types";
-import { demoSnapshot } from "./demo";
+import type {
+  Period,
+  SavedImage,
+  SavedTheme,
+  Settings,
+  Snapshot,
+  ThemeLook,
+  ThemePreviewState,
+  ThemeScopeContext,
+  ThemeStudioMeta,
+} from "./types";
+import {
+  demoDuplicateTheme,
+  demoPreviewThemeJson,
+  demoReadThemeJson,
+  demoSaveThemeImage,
+  demoSaveThemeNew,
+  demoSnapshot,
+  demoStudioMeta,
+} from "./demo";
+import { resolveScopedLook } from "./themeScope.svelte";
+import { theme } from "./theme.svelte";
+import type { ThemeDocument } from "./themeStudio";
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -55,6 +76,56 @@ export const setLaunchAtLogin = (on: boolean) => call("set_launch_at_login", { o
 /** Turns a theme on by its file name; null is the built-in look. */
 export const setTheme = (name: string | null) => call("set_theme", { name });
 export const openThemesFolder = () => call("open_themes_folder");
+
+/** Reads raw JSON of an existing user or built-in theme, or `{}` for Default. */
+export async function readThemeJson(id: string | null): Promise<ThemeDocument> {
+  if (!inTauri) return demoReadThemeJson(id);
+  return invoke<ThemeDocument>("read_theme_json", { id });
+}
+
+/** Parses an unsaved draft JSON document for live preview and diagnostics without writing to disk. */
+export async function previewThemeJson(document: ThemeDocument, baseId: string | null = null): Promise<ThemePreviewState> {
+  if (!inTauri) return demoPreviewThemeJson(document);
+  return invoke<ThemePreviewState>("preview_theme_json", { document, baseId });
+}
+
+/** Saves a theme JSON as a brand-new user file without ever overwriting existing files. */
+export async function saveThemeNew(desiredId: string, document: ThemeDocument, select = true): Promise<SavedTheme> {
+  if (!inTauri) return demoSaveThemeNew(desiredId, document);
+  return invoke<SavedTheme>("save_theme_new", { desiredId, document, select });
+}
+
+/** Duplicates a built-in, user, or Default theme into a new user JSON file without overwriting. */
+export async function duplicateTheme(
+  sourceId: string | null,
+  desiredName?: string,
+  select = true,
+): Promise<SavedTheme> {
+  if (!inTauri) return demoDuplicateTheme(sourceId, desiredName);
+  return invoke<SavedTheme>("duplicate_theme", { sourceId, desiredName: desiredName ?? null, select });
+}
+
+/** Saves a local PNG/JPEG image into the user themes folder without overwriting existing files. */
+export async function saveThemeImage(fileName: string, dataBase64: string, previewDataUrl?: string): Promise<SavedImage> {
+  if (!inTauri) return demoSaveThemeImage(fileName, previewDataUrl ?? `data:image/png;base64,${dataBase64}`);
+  return invoke<SavedImage>("save_theme_image", { fileName, dataBase64 });
+}
+
+/** Lists installed system fonts and user background images for Theme Studio pickers. */
+export async function getThemeStudioMeta(): Promise<ThemeStudioMeta> {
+  if (!inTauri) return demoStudioMeta();
+  return invoke<ThemeStudioMeta>("get_theme_studio_meta");
+}
+
+/** Resolves the active theme for a specific screen / widget-type / widget-instance scope. */
+export async function resolveThemeScope(scope: ThemeScopeContext): Promise<ThemeLook> {
+  if (!inTauri) return resolveScopedLook(theme.look, scope).look;
+  return invoke<ThemeLook>("resolve_theme_scope", {
+    screen: scope.screen ?? null,
+    widgetType: scope.widgetType ?? null,
+    widgetInstance: scope.widgetInstance ?? null,
+  });
+}
 export const quit = () => call("quit");
 export const installUpdate = () => call("install_update");
 export const isTauri = inTauri;

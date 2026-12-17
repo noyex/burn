@@ -52,6 +52,15 @@ pub enum Tab {
     Shelf,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// Everything the user can change. Unknown or missing fields fall back to the defaults, so an
 /// older or newer file never fails to load.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +89,10 @@ pub struct Settings {
     pub shelf_retention_days: u32,
     /// Show a notification-area icon instead of the taskbar widget.
     pub tray_only: bool,
+    /// Panel appearance override: follow system, force light (day), or force dark (night).
+    pub appearance: AppearanceMode,
+    /// Theme ids pinned as favorites in Theme Studio.
+    pub favorite_themes: Vec<String>,
 }
 
 impl Default for Settings {
@@ -100,6 +113,8 @@ impl Default for Settings {
             shelf_expanded: false,
             shelf_retention_days: 7,
             tray_only: false,
+            appearance: AppearanceMode::System,
+            favorite_themes: Vec::new(),
         }
     }
 }
@@ -132,6 +147,15 @@ impl Settings {
             }
         }
         self.provider_order = order;
+
+        let mut favs = Vec::new();
+        for id in &self.favorite_themes {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() && !favs.iter().any(|existing: &String| existing.eq_ignore_ascii_case(trimmed)) {
+                favs.push(trimmed.to_string());
+            }
+        }
+        self.favorite_themes = favs;
     }
 
     pub fn shows_in_widget(&self, p: ProviderId) -> bool {
@@ -220,6 +244,19 @@ mod tests {
         both.widget_windows.insert(ProviderId::Claude, "5h, week".into());
         assert_eq!(both.widget_window_list(ProviderId::Claude), ["5h", "week"]);
         assert_eq!(s.card_window(ProviderId::Codex), HIGHEST);
+        assert_eq!(s.appearance, AppearanceMode::System);
+        assert!(s.favorite_themes.is_empty());
+    }
+
+    #[test]
+    fn normalizes_appearance_and_favorite_themes() {
+        let mut s: Settings = serde_json::from_str(
+            r#"{"appearance": "dark", "favoriteThemes": ["aurora", "AURORA", "  ", "ember"]}"#,
+        )
+        .unwrap();
+        s.normalize();
+        assert_eq!(s.appearance, AppearanceMode::Dark);
+        assert_eq!(s.favorite_themes, vec!["aurora", "ember"]);
     }
 
     #[test]

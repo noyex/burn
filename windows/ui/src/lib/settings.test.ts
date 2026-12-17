@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { demoSnapshot } from "./demo";
 import {
   cardWindowId,
+  isFavoriteTheme,
   reorder,
+  setAppearance,
   setCardColor,
   setCardSize,
   setCardWindow,
@@ -15,6 +17,7 @@ import {
   setWidgetWindow,
   showsInPanel,
   showsInWidget,
+  toggleFavoriteTheme,
   widgetWindow,
   windowOptions,
 } from "./settings";
@@ -111,5 +114,17 @@ describe("settings changes", () => {
     expect(setShelfExpanded(s, true)).toEqual({ ...s, shelfExpanded: true });
     expect(setShelfRetentionDays(s, 0)).toEqual({ ...s, shelfRetentionDays: 0 });
     expect(s).toEqual(copy);
+  });
+
+  it("updates appearance mode and toggles favorite themes cleanly", () => {
+    let s = setAppearance(base(), "dark");
+    expect(s.appearance).toBe("dark");
+    s = toggleFavoriteTheme(s, "aurora");
+    expect(isFavoriteTheme(s, "aurora")).toBe(true);
+    s = toggleFavoriteTheme(s, "ember");
+    expect(s.favoriteThemes).toEqual(["aurora", "ember"]);
+    s = toggleFavoriteTheme(s, "aurora");
+    expect(s.favoriteThemes).toEqual(["ember"]);
+    expect(isFavoriteTheme(s, "aurora")).toBe(false);
   });
 });

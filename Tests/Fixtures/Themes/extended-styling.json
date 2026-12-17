@@ -1,0 +1,46 @@
+{
+  "name": "Extended Studio",
+  "typography": {
+    "scale": 1.15,
+    "display-scale": 1.25,
+    "weight": "semibold",
+    "display-weight": "bold",
+    "tabular-numbers": false
+  },
+  "spacing": {
+    "density": "spacious",
+    "padding": 18,
+    "item-gap": 12
+  },
+  "borders": {
+    "width": 1.5,
+    "style": "dashed",
+    "color": "accent",
+    "opacity": 0.65
+  },
+  "effects": {
+    "shadow": "subtle",
+    "shadow-radius": 12,
+    "shadow-y": 2,
+    "shadow-opacity": 0.5,
+    "material": "glass",
+    "blur": 16,
+    "opacity": 0.9
+  },
+  "motion": {
+    "preset": "snappy",
+    "duration-scale": 0.75,
+    "animated-patterns": false,
+    "respect-reduce-motion": true
+  },
+  "meters": {
+    "style": "segmented",
+    "chart-style": "area",
+    "thickness": 8,
+    "radius": 4,
+    "track-opacity": 0.25,
+    "show-labels": false,
+    "fill": "#FF5500",
+    "track": "secondary"
+  }
+}

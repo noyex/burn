@@ -4,6 +4,7 @@
   import {
     cardWindowId,
     hiddenCardWindows,
+    setAppearance,
     setCardColor,
     setCardSize,
     setCardWindow,
@@ -18,6 +19,7 @@
     setWidgetWindow,
     showsInPanel,
     showsInWidget,
+    toggleFavoriteTheme,
     widgetWindow,
     windowOptions,
   } from "../settings";
@@ -33,6 +35,7 @@
     type ProviderId,
     type Settings,
     type Snapshot,
+    type ThemeLook,
   } from "../types";
   import CommandChip from "./CommandChip.svelte";
   import Glyph from "./Glyph.svelte";
@@ -52,6 +55,8 @@
     selectedTheme,
     commit,
     onTheme,
+    onPreviewLook,
+    onThemeSaved,
     onLaunch,
     onBack,
     onArrange,
@@ -67,6 +72,10 @@
     commit: (next: Settings) => void;
     /** A theme was picked; null is the built-in look. */
     onTheme: (id: string | null) => void;
+    /** Temporary live preview look on the panel (hover or Theme Studio draft). */
+    onPreviewLook: (look: ThemeLook | null) => void;
+    /** Called after Theme Studio saves, duplicates or imports a new theme file. */
+    onThemeSaved: (id: string) => void;
     onLaunch: (on: boolean) => void;
     onBack: () => void;
     onArrange: () => void;
@@ -120,7 +129,18 @@
 
 <div class="settings">
   {#if pickingTheme}
-    <ThemeView theme={snap.theme} selected={selectedTheme} onPick={onTheme} onBack={() => (pickingTheme = false)} />
+    <ThemeView
+      theme={snap.theme}
+      selected={selectedTheme}
+      appearanceMode={s.appearance ?? "system"}
+      favorites={s.favoriteThemes ?? []}
+      onPick={onTheme}
+      onAppearance={(mode) => commit(setAppearance(s, mode))}
+      onToggleFavorite={(id) => commit(toggleFavoriteTheme(s, id))}
+      {onPreviewLook}
+      {onThemeSaved}
+      onBack={() => (pickingTheme = false)}
+    />
   {:else if provider}
     {@const p = provider}
     {@const main = windowOptions(windowsOf(p), cardWindowId(s, p))}
