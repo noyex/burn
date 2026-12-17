@@ -76,7 +76,7 @@ enum PanelLayoutDemo {
             },
         ])
         let system = SystemMonitor()
-        system.pin(systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        system.pin(sampleSystemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
         writeScreenshots(to: shelf)
         let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
@@ -110,7 +110,7 @@ enum PanelLayoutDemo {
                        fetchedAt: now)
     }
 
-    nonisolated static let systemSnapshot = SystemSnapshot(
+    nonisolated static let sampleSystemSnapshot = SystemSnapshot(
         disk: .init(total: 994_000_000_000, free: 412_000_000_000),
         memory: .init(used: 21_400_000_000, total: 36_000_000_000, pressure: .normal),
         cpu: 23,
