@@ -4,12 +4,26 @@
 use super::endpoint::Endpoint;
 use super::model::CliProxyError;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub trait SecretStore: Send + Sync {
     fn management_key(&self, endpoint: &Endpoint) -> Result<Option<String>, CliProxyError>;
     fn set_management_key(&self, key: &str, endpoint: &Endpoint) -> Result<(), CliProxyError>;
     fn remove_management_key(&self, endpoint: &Endpoint) -> Result<(), CliProxyError>;
+}
+
+impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
+    fn management_key(&self, endpoint: &Endpoint) -> Result<Option<String>, CliProxyError> {
+        (**self).management_key(endpoint)
+    }
+
+    fn set_management_key(&self, key: &str, endpoint: &Endpoint) -> Result<(), CliProxyError> {
+        (**self).set_management_key(key, endpoint)
+    }
+
+    fn remove_management_key(&self, endpoint: &Endpoint) -> Result<(), CliProxyError> {
+        (**self).remove_management_key(endpoint)
+    }
 }
 
 /// Trims the key and rejects values that could not be a key or could break the header.

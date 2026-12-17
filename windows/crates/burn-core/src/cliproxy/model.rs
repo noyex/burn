@@ -23,9 +23,9 @@ pub enum CliProxyError {
     InvalidKey,
     /// The proxy rejected the key. It is not sent again until the user stores a new one.
     Unauthorized,
-    /// Banned after repeated failures (or a previous ban is still in effect locally).
+    /// The proxy banned this client's IP after repeated failures, until the time it reported.
     Locked(String),
-    /// `remote-management.secret-key` is empty in the proxy config.
+    /// `management.secret-key` (legacy `remote-management.secret-key`) is empty in the proxy config.
     ManagementKeyNotSet,
     /// Management routes are absent: no key configured, Home mode, or no v8 API.
     ManagementUnavailable,
