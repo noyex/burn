@@ -1,14 +1,15 @@
 <!--
   One provider as a solid block in its card color (UsageBlocks.swift `ProviderBlock`).
   L spans the width with the other windows on the right; M lists them below; S is one row with a
-  bar of what's left.
+  meter of what's left. Scoped as widgetType="provider-card", widgetInstance=provider.
 -->
 <script lang="ts">
   import { clock } from "../clock.svelte";
   import { remaining, reset, resetsSoon } from "../format";
   import { cardSecondaries } from "../layout";
   import { alertColor, level } from "../level";
-  import { theme } from "../theme.svelte";
+  import { isCustomMeters } from "../theme.svelte";
+  import { setThemeScope, useScopedTheme } from "../themeScope.svelte";
   import { tip } from "../tip.svelte";
   import { PROVIDER_NAME, limitsOf, type CardColor, type CardSize, type LimitState, type LimitWindow, type ProviderId } from "../types";
   import BigPercent from "./BigPercent.svelte";
@@ -16,6 +17,7 @@
   import Glyph from "./Glyph.svelte";
   import Icons from "./Icons.svelte";
   import Pulse from "./Pulse.svelte";
+  import UsageMeter from "./UsageMeter.svelte";
 
   let {
     provider,
@@ -26,11 +28,16 @@
     hidden = [],
   }: { provider: ProviderId; state: LimitState; primary: LimitWindow | null; size: CardSize; color: CardColor; hidden?: string[] } = $props();
 
+  setThemeScope(() => ({ widgetType: "provider-card", widgetInstance: provider }));
+  const scoped = useScopedTheme();
+
   const limits = $derived(limitsOf(state));
   const others = $derived(limits && primary ? cardSecondaries(limits.windows, primary, hidden) : []);
   const hero = $derived(size === "l");
   const name = $derived(PROVIDER_NAME[provider]);
   const primaryLevel = $derived(primary ? level(primary.percent) : "normal");
+  const customMeter = $derived(isCustomMeters(scoped.meters));
+  const ringStyle = $derived(scoped.meters.style === "ring");
 
   function caption(w: LimitWindow): string {
     const r = reset(w.resetsAt, clock.now);
@@ -63,7 +70,7 @@
       <span
         class="pill"
         style:background="var(--{color}-ink)"
-        style:color={alertColor(primaryLevel, color, theme.lightInk[color])}
+        style:color={alertColor(primaryLevel, color, scoped.lightInk[color])}
         use:tip={alertTip(primary)}
       >
         {primaryLevel === "full" ? "Empty" : "Low"}
@@ -92,8 +99,7 @@
 
 <div
   class="block card {size}"
-  style:background="var(--{color})"
-  style:color="var(--{color}-ink)"
+  style="{scoped.style ? `${scoped.style}; ` : ''}--block-fill: var(--{color}); color: var(--{color}-ink);"
   role="group"
   aria-label={name}
 >
@@ -104,15 +110,25 @@
         <span class="value-s tabular">{remaining(primary!.percent)}%</span>
       {/snippet}
       {@render header(limits.plan, true, value)}
-      <div class="bar" aria-hidden="true"><div class="fill" style:width="{remaining(primary.percent)}%"></div></div>
-      <div class="caption" aria-label={a11y(primary)}>{caption(primary)}</div>
+      <UsageMeter percent={remaining(primary.percent)} compact />
+      {#if scoped.meters.showLabels}
+        <div class="caption" aria-label={a11y(primary)}>{caption(primary)}</div>
+      {/if}
     {:else if size === "m"}
       {@render header(limits.plan, true)}
       <div class="grow"></div>
-      <div aria-label={a11y(primary)}>
-        <BigPercent value={remaining(primary.percent)} size={38} />
-        <div class="caption">{caption(primary)}</div>
+      <div class="metric-row" aria-label={a11y(primary)}>
+        <div class="metric-main">
+          <BigPercent value={remaining(primary.percent)} size={38} />
+          {#if scoped.meters.showLabels}<div class="caption">{caption(primary)}</div>{/if}
+        </div>
+        {#if customMeter && ringStyle}
+          <UsageMeter percent={remaining(primary.percent)} />
+        {/if}
       </div>
+      {#if customMeter && !ringStyle}
+        <div class="meter-slot"><UsageMeter percent={remaining(primary.percent)} /></div>
+      {/if}
       {#each others as w (w.id)}
         <div class="after-3">{@render small(w)}</div>
       {/each}
@@ -121,10 +137,18 @@
       <div class="grow"></div>
       <div class="hero-row">
         <div class="hero-main">
-          <div aria-label={a11y(primary)}>
-            <BigPercent value={remaining(primary.percent)} size={52} />
-            <div class="caption">{caption(primary)}</div>
+          <div class="metric-row" aria-label={a11y(primary)}>
+            <div class="metric-main">
+              <BigPercent value={remaining(primary.percent)} size={52} />
+              {#if scoped.meters.showLabels}<div class="caption">{caption(primary)}</div>{/if}
+            </div>
+            {#if customMeter && ringStyle}
+              <UsageMeter percent={remaining(primary.percent)} />
+            {/if}
           </div>
+          {#if customMeter && !ringStyle}
+            <div class="meter-slot"><UsageMeter percent={remaining(primary.percent)} /></div>
+          {/if}
           {#each others.filter((w) => w.minor) as w (w.id)}
             <div class="after-4">{@render small(w)}</div>
           {/each}
@@ -168,19 +192,20 @@
     flex-direction: column;
     min-height: 92px;
     height: 100%;
+    background: color-mix(in srgb, var(--block-fill) calc(var(--surface-opacity) * 100%), transparent);
   }
   .card.l {
     min-height: 96px;
   }
   .card.s {
     min-height: 0;
-    padding: 10px;
-    gap: 5px;
+    padding: calc(var(--block-padding) * 0.833);
+    gap: calc(var(--item-gap) * 0.625);
   }
   .header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: calc(var(--item-gap) * 0.75);
     white-space: nowrap;
     min-width: 0;
   }
@@ -192,27 +217,39 @@
     margin-right: auto;
   }
   .name {
-    font-weight: 700;
-    font-size: 12px;
+    font-weight: var(--font-weight-strong);
+    font-size: calc(12px * var(--type-scale));
   }
   .plan {
-    font-size: 10.5px;
+    font-size: calc(10.5px * var(--type-scale));
     opacity: 0.6;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .pill {
-    font-size: 10px;
-    font-weight: 700;
+    font-size: calc(10px * var(--type-scale));
+    font-weight: var(--font-weight-strong);
     padding: 1px 6px;
     border-radius: var(--pill);
   }
   .grow {
     flex: 1;
-    min-height: 10px;
+    min-height: calc(var(--item-gap) * 1.25);
+  }
+  .metric-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--item-gap);
+  }
+  .metric-main {
+    min-width: 0;
+  }
+  .meter-slot {
+    margin-top: calc(var(--item-gap) * 0.65);
   }
   .caption {
-    font-size: 11px;
+    font-size: calc(11px * var(--type-scale));
     opacity: 0.75;
     white-space: nowrap;
     overflow: hidden;
@@ -220,23 +257,23 @@
     margin-top: 1px;
   }
   .after-3 {
-    margin-top: 3px;
+    margin-top: calc(var(--item-gap) * 0.375);
   }
   .after-4 {
-    margin-top: 4px;
+    margin-top: calc(var(--item-gap) * 0.5);
   }
   .small {
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 11px;
+    font-size: calc(11px * var(--type-scale));
     white-space: nowrap;
   }
   .dim {
     opacity: 0.75;
   }
   .bold {
-    font-weight: 700;
+    font-weight: var(--font-weight-strong);
   }
   .label {
     display: inline-flex;
@@ -247,10 +284,11 @@
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--item-gap);
   }
   .hero-main {
     min-width: 0;
+    flex: 1;
   }
   .hero-side {
     display: flex;
@@ -262,32 +300,20 @@
     flex-direction: column;
     align-items: flex-end;
     gap: 1px;
-    font-size: 11px;
+    font-size: calc(11px * var(--type-scale));
     white-space: nowrap;
   }
   .value-l {
     font-family: var(--font-display);
-    font-weight: 800;
-    font-size: 22px;
+    font-weight: var(--font-display-weight);
+    font-size: calc(22px * var(--display-scale));
     line-height: 1.05;
   }
   .value-s {
     font-family: var(--font-display);
-    font-weight: 800;
-    font-size: 20px;
+    font-weight: var(--font-display-weight);
+    font-size: calc(20px * var(--display-scale));
     line-height: 1;
-  }
-  .bar {
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, currentColor 20%, transparent);
-    overflow: hidden;
-  }
-  .fill {
-    height: 100%;
-    border-radius: 2px;
-    background: currentColor;
-    transition: width 300ms var(--ease-out);
   }
   .skel {
     display: block;

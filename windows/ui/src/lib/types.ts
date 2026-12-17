@@ -63,6 +63,7 @@ export type PanelOrder = "manual" | "closestToLimit";
 export type CardSize = "s" | "m" | "l";
 export type CardColor = "coral" | "mono" | "lavender" | "sky";
 export type Tab = "usage" | "shelf";
+export type AppearanceMode = "system" | "light" | "dark";
 
 export interface Settings {
   widgetHidden: ProviderId[];
@@ -81,6 +82,8 @@ export interface Settings {
   shelfExpanded: boolean;
   shelfRetentionDays: number;
   trayOnly: boolean;
+  appearance: AppearanceMode;
+  favoriteThemes: string[];
 }
 
 /** A copied screenshot in the shelf folder; `thumb` is a downscaled PNG that may not exist yet. */
@@ -113,7 +116,130 @@ export interface ThemeBackground {
   };
 }
 
-/** The active theme: only what it changes, laid over the defaults in `theme.css`. */
+export type ThemeFontWeight = "regular" | "medium" | "semibold" | "bold";
+export type ThemeDisplayFontWeight = "medium" | "semibold" | "bold" | "heavy";
+export type ThemeDensity = "compact" | "comfortable" | "spacious";
+export type ThemeBorderStyleKind = "none" | "solid" | "dashed";
+export type ThemeShadowLevel = "none" | "subtle" | "medium" | "strong";
+export type ThemeMaterial = "solid" | "translucent" | "glass";
+export type ThemeMotionPreset = "none" | "subtle" | "standard" | "snappy";
+export type ThemeMeterStyleKind = "bar" | "segmented" | "ring" | "minimal";
+export type ThemeChartStyleKind = "bar" | "line" | "area" | "spark";
+export type ThemePatternKind = "dots" | "grid" | "lines" | "wave" | "level" | "halftone" | "rain";
+export type ThemeBackgroundSlot = "accent" | "coral" | "mono" | "lavender" | "sky" | "neutral" | "surface";
+
+export interface ThemeTypography {
+  scale: number;
+  displayScale: number;
+  weight: ThemeFontWeight;
+  displayWeight: ThemeDisplayFontWeight;
+  tabularNumbers: boolean;
+}
+
+export interface ThemeSpacing {
+  density: ThemeDensity;
+  padding: number;
+  itemGap: number;
+}
+
+export interface ThemeBorders {
+  width: number;
+  style: ThemeBorderStyleKind;
+  color: ThemePaint;
+  opacity: number;
+}
+
+export interface ThemeEffects {
+  shadow: ThemeShadowLevel;
+  shadowRadius: number;
+  shadowY: number;
+  shadowOpacity: number;
+  material: ThemeMaterial;
+  blur: number;
+  opacity: number;
+}
+
+export interface ThemeMotion {
+  preset: ThemeMotionPreset;
+  durationScale: number;
+  animatedPatterns: boolean;
+  respectReduceMotion: boolean;
+}
+
+export interface ThemeMeters {
+  style: ThemeMeterStyleKind;
+  chartStyle: ThemeChartStyleKind;
+  thickness: number;
+  radius: number;
+  trackOpacity: number;
+  showLabels: boolean;
+  fill?: ThemePaint;
+  track?: ThemePaint;
+}
+
+export interface ThemeOverrideLook {
+  resets?: string[];
+  light?: Record<string, string>;
+  dark?: Record<string, string>;
+  radius?: number;
+  gap?: number;
+  pill?: number;
+  textFont?: string;
+  displayFont?: string;
+  backgrounds?: Record<string, ThemeBackground>;
+  typography?: Partial<ThemeTypography>;
+  spacing?: Partial<ThemeSpacing>;
+  borders?: Partial<ThemeBorders>;
+  effects?: Partial<ThemeEffects>;
+  motion?: Partial<ThemeMotion>;
+  meters?: Partial<ThemeMeters>;
+}
+
+export interface ThemeOverrides {
+  screens?: Record<string, ThemeOverrideLook>;
+  widgetTypes?: Record<string, ThemeOverrideLook>;
+  widgetInstances?: Record<string, ThemeOverrideLook>;
+}
+
+export interface ThemeScopeContext {
+  screen?: string;
+  widgetType?: string;
+  widgetInstance?: string;
+}
+
+export interface ThemeDiagnostic {
+  severity: "warning" | "error";
+  code: string;
+  path: string;
+  scope: string;
+  message: string;
+}
+
+export interface ThemePreviewState {
+  look: ThemeLook;
+  swatch: ThemeSwatch;
+  issues: string[];
+  diagnostics: ThemeDiagnostic[];
+}
+
+export interface SavedTheme {
+  id: string;
+  path: string;
+  title: string;
+}
+
+export interface SavedImage {
+  file: string;
+  path: string;
+  version: number;
+}
+
+export interface ThemeStudioMeta {
+  installedFonts: string[];
+  images: string[];
+}
+
+/** The active theme: colors, shape, fonts, backgrounds, extended styling and scoped overrides. */
 export interface ThemeLook {
   /** Token key to color, for each appearance. */
   light: Record<string, string>;
@@ -125,6 +251,13 @@ export interface ThemeLook {
   displayFont: string | null;
   /** By the token of the block's fill. */
   backgrounds: Record<string, ThemeBackground>;
+  typography?: ThemeTypography;
+  spacing?: ThemeSpacing;
+  borders?: ThemeBorders;
+  effects?: ThemeEffects;
+  motion?: ThemeMotion;
+  meters?: ThemeMeters;
+  overrides?: ThemeOverrides;
 }
 
 /** Up to three colors that tell a theme apart, per appearance. */
@@ -150,6 +283,7 @@ export interface ThemeState {
   defaultSwatch: ThemeSwatch;
   /** What's wrong with the selected theme. */
   issues: string[];
+  diagnostics?: ThemeDiagnostic[];
   folder: string;
   /** Prompts the user pastes to a coding agent. */
   agentPrompt: string;

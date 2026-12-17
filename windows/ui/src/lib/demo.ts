@@ -1,7 +1,30 @@
 // Demo data for working on the UI outside the app (same values as docs/screenshot.png).
 
-import type { Period, ProviderId, Settings, ShelfItem, Snapshot, ThemeState, UsageBucket, UsageSummary } from "./types";
+import type {
+  Period,
+  ProviderId,
+  SavedImage,
+  SavedTheme,
+  Settings,
+  ShelfItem,
+  Snapshot,
+  ThemeLook,
+  ThemePreviewState,
+  ThemeState,
+  ThemeStudioMeta,
+  UsageBucket,
+  UsageSummary,
+} from "./types";
 import fixture from "./demo-themes.json";
+import {
+  cloneDoc,
+  compileDraftToLook,
+  computeLookSwatch,
+  lookToDraftDocument,
+  slugifyId,
+  type ImagePreviewEntry,
+  type ThemeDocument,
+} from "./themeStudio";
 
 const h = 3_600_000;
 const d = 24 * h;
@@ -22,16 +45,131 @@ const settings: Settings = {
   shelfExpanded: false,
   shelfRetentionDays: 7,
   trayOnly: false,
+  appearance: "system",
+  favoriteThemes: [],
 };
 
 /** The themes that ship with Burn as the app would report them (kept current by `burn-core/tests/demo_themes.rs`). */
 const themes = fixture as unknown as { state: ThemeState; looks: Record<string, ThemeState["look"]> };
 
+/** In-memory demo store for custom themes and preview images when running outside Tauri. */
+const demoCustomDocs = new Map<string, ThemeDocument>();
+const demoCustomLooks = new Map<string, ThemeLook>();
+const demoImages = new Map<string, ImagePreviewEntry>();
+let demoSelectedId: string | null = null;
+
+function allDemoAvailable(): ThemeState["available"] {
+  const customEntries = [...demoCustomDocs.entries()].map(([id, doc]) => {
+    const look = demoCustomLooks.get(id) ?? compileDraftToLook(doc, Object.fromEntries(demoImages));
+    return {
+      id,
+      title: (doc.name && doc.name.trim()) || id,
+      builtIn: false,
+      swatch: computeLookSwatch(compileDraftToLook(doc, Object.fromEntries(demoImages))),
+      look,
+    };
+  });
+  const customIds = new Set(customEntries.map((e) => e.id.toLowerCase()));
+  const builtIns = themes.state.available.filter((t) => !customIds.has(t.id.toLowerCase()));
+  return [
+    ...builtIns,
+    ...customEntries.map(({ id, title, builtIn, swatch }) => ({ id, title, builtIn, swatch })),
+  ];
+}
+
+/** Look of any built-in or demo-saved theme (for hover preview & editing in browser demo). */
+export function demoLookOf(id: string | null): ThemeLook {
+  if (!id) return themes.state.look;
+  return demoCustomLooks.get(id) ?? themes.looks[id] ?? themes.state.look;
+}
+
 /** The demo state with `id` turned on; null or an unknown name is the built-in look. */
 export function demoTheme(id: string | null): ThemeState {
+  const available = allDemoAvailable();
+  const entry = available.find((t) => t.id === id);
+  if (!entry) {
+    demoSelectedId = null;
+    return { ...themes.state, selected: null, title: "Default", available, look: themes.state.look };
+  }
+  demoSelectedId = entry.id;
+  return { ...themes.state, selected: entry.id, title: entry.title, available, look: demoLookOf(entry.id) };
+}
+
+export function demoReadThemeJson(id: string | null): ThemeDocument {
+  if (!id) return {};
+  const saved = demoCustomDocs.get(id);
+  if (saved) return cloneDoc(saved);
   const entry = themes.state.available.find((t) => t.id === id);
-  if (!entry) return themes.state;
-  return { ...themes.state, selected: entry.id, title: entry.title, look: themes.looks[entry.id] };
+  if (!entry) return {};
+  return lookToDraftDocument(themes.looks[id] ?? themes.state.look, entry.title);
+}
+
+export function demoPreviewThemeJson(doc: ThemeDocument): ThemePreviewState {
+  const look = compileDraftToLook(doc, Object.fromEntries(demoImages));
+  return { look, swatch: computeLookSwatch(look), issues: [], diagnostics: [] };
+}
+
+export function demoSaveThemeNew(desiredId: string, doc: ThemeDocument): SavedTheme {
+  const base = slugifyId(desiredId || doc.name || "custom-theme");
+  const existing = new Set(allDemoAvailable().map((e) => e.id.toLowerCase()));
+  let attempt = 1;
+  let id = base;
+  while (existing.has(id.toLowerCase())) {
+    attempt += 1;
+    id = `${base}-${attempt}`;
+  }
+  const clean = cloneDoc(doc);
+  const title = (clean.name && clean.name.trim()) || id;
+  demoCustomDocs.set(id, clean);
+  demoCustomLooks.set(id, compileDraftToLook(clean, Object.fromEntries(demoImages)));
+  demoSelectedId = id;
+  return { id, path: `${themes.state.folder}\\${id}.json`, title };
+}
+
+export function demoDuplicateTheme(sourceId: string | null, desiredName?: string): SavedTheme {
+  const doc = demoReadThemeJson(sourceId);
+  const baseTitle =
+    (doc.name && doc.name.trim()) ||
+    allDemoAvailable().find((t) => t.id === sourceId)?.title ||
+    "Default";
+  const nextTitle = desiredName?.trim() || `${baseTitle} Copy`;
+  doc.name = nextTitle;
+  const slug = sourceId ? `${sourceId}-copy` : nextTitle;
+  return demoSaveThemeNew(slug, doc);
+}
+
+export function demoSaveThemeImage(fileName: string, dataUrl: string): SavedImage {
+  const stem = slugifyId(fileName.replace(/\.[^.]+$/, "") || "background");
+  const ext = /\.jpe?g$/i.test(fileName) ? "jpg" : "png";
+  let attempt = 1;
+  let file = `${stem}.${ext}`;
+  while (demoImages.has(file)) {
+    attempt += 1;
+    file = `${stem}-${attempt}.${ext}`;
+  }
+  const version = Date.now();
+  demoImages.set(file, { path: dataUrl, version });
+  return { file, path: dataUrl, version };
+}
+
+export function demoStudioMeta(): ThemeStudioMeta {
+  return {
+    installedFonts: [
+      "Segoe UI",
+      "Segoe UI Variable Text",
+      "Cascadia Mono",
+      "Consolas",
+      "Inter",
+      "JetBrains Mono",
+      "IBM Plex Sans",
+      "Georgia",
+    ],
+    images: [...demoImages.keys()].sort(),
+  };
+}
+
+export function demoCurrentThemeState(): ThemeState {
+  return demoTheme(demoSelectedId);
 }
 
 const SHAPES: [number, number][] = [[1920, 1080], [1280, 720], [2560, 1440], [800, 600], [1920, 1080], [1600, 900], [1366, 768], [1920, 1200], [1024, 768]];
