@@ -1,6 +1,7 @@
 //! User preferences, a port of `Settings.swift`. Persisted as `settings.json` in Burn's data dir.
 //! Launch at login is not stored here: the HKCU Run key is the source of truth.
 
+use crate::accounts::AccountSettings;
 use crate::model::{LimitWindow, ProviderId, ProviderLimits};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -93,6 +94,7 @@ pub struct Settings {
     pub appearance: AppearanceMode,
     /// Theme ids pinned as favorites in Theme Studio.
     pub favorite_themes: Vec<String>,
+    pub account_settings: AccountSettings,
 }
 
 impl Default for Settings {
@@ -115,6 +117,7 @@ impl Default for Settings {
             tray_only: false,
             appearance: AppearanceMode::System,
             favorite_themes: Vec::new(),
+            account_settings: AccountSettings::default(),
         }
     }
 }
@@ -140,6 +143,7 @@ impl Settings {
 
     /// Saved order, without duplicates, plus providers it doesn't know yet.
     fn normalize(&mut self) {
+        self.account_settings.normalize();
         let mut order = Vec::new();
         for p in self.provider_order.iter().chain(ProviderId::ALL.iter()) {
             if !order.contains(p) {
@@ -222,6 +226,7 @@ pub fn pick_windows<'a>(choices: &[&str], limits: &'a ProviderLimits) -> Vec<&'a
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::{Account, AccountGroup, AccountGroupLayout, AccountIcon, AccountPreferences};
 
     fn window(id: &str, percent: f64) -> LimitWindow {
         LimitWindow { id: id.into(), label: id.into(), percent, resets_at: None, minor: false }
@@ -246,6 +251,7 @@ mod tests {
         assert_eq!(s.card_window(ProviderId::Codex), HIGHEST);
         assert_eq!(s.appearance, AppearanceMode::System);
         assert!(s.favorite_themes.is_empty());
+        assert_eq!(s.account_settings, AccountSettings::default());
     }
 
     #[test]
@@ -295,8 +301,34 @@ mod tests {
         let path = std::env::temp_dir().join(format!("burn-settings-{}.json", std::process::id()));
         let mut s = Settings::default();
         s.card_sizes.insert(ProviderId::Codex, CardSize::L);
+        let id = Account::local_id(ProviderId::Codex);
+        s.account_settings.preferences.insert(
+            id.clone(),
+            AccountPreferences {
+                label: Some("Work".into()),
+                shows_in_bar: Some(true),
+                color: Some(CardColor::Sky),
+                icon: Some(AccountIcon::Briefcase),
+                ..Default::default()
+            },
+        );
+        s.account_settings.groups = vec![
+            AccountGroup {
+                id: "one".into(),
+                name: "One".into(),
+                account_ids: vec![id.clone(), id.clone(), "offline".into()],
+                layout: AccountGroupLayout::Combined,
+                color: Some(CardColor::Lavender),
+                icon: Some(AccountIcon::Star),
+            },
+            serde_json::from_str(&format!(r#"{{"id":"two","name":"Two","accountIDs":["{id}"]}}"#)).unwrap(),
+        ];
         s.save(&path).unwrap();
+        s.account_settings.normalize();
         assert_eq!(Settings::load(&path), s);
+        assert_eq!(s.account_settings.groups[0].account_ids, [id, "offline".into()]);
+        assert_eq!(s.account_settings.groups[1].layout, AccountGroupLayout::Stacked);
+        assert_eq!(s.account_settings.groups[1].color, None);
         let _ = std::fs::remove_file(&path);
     }
 }

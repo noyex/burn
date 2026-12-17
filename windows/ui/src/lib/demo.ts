@@ -1,6 +1,8 @@
 // Demo data for working on the UI outside the app (same values as docs/screenshot.png).
 
 import type {
+  AccountSnapshot,
+  LimitState,
   Period,
   ProviderId,
   SavedImage,
@@ -47,6 +49,7 @@ const settings: Settings = {
   trayOnly: false,
   appearance: "system",
   favoriteThemes: [],
+  accountSettings: { preferences: {}, groups: [] },
 };
 
 /** The themes that ship with Burn as the app would report them (kept current by `burn-core/tests/demo_themes.rs`). */
@@ -207,8 +210,45 @@ function usage(period: Period): UsageSummary {
 }
 
 export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null): Snapshot {
+  const snap = providerSnapshot(kind, period, theme);
+  const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const accounts: Record<string, AccountSnapshot> = {};
+  function add(provider: ProviderId, sourceID: string, key: string, state: LimitState, label: string | null = null, lastUsedAt?: number) {
+    const id = `${provider}/${hex(sourceID)}/${hex(key)}`;
+    accounts[id] = { account: { id, sourceID, provider, label, lastUsedAt }, state };
+    return id;
+  }
+  for (const provider of snap.connected) {
+    const state = snap.limits[provider];
+    if (!state) continue;
+    add(provider, `local.${provider}`, "default", state);
+  }
+  if (kind !== "accounts") return { ...snap, accounts };
+
   const now = Date.now();
-  const base: Snapshot = {
+  const codex = (percent: number): LimitState => ({ state: "loaded", limits: {
+    provider: "codex", plan: "Plus", fetchedAt: now,
+    windows: [
+      { id: "5h", label: "5h", percent, resetsAt: now + 2 * h, minor: false },
+      { id: "week", label: "Week", percent: 35, resetsAt: now + 4 * d, minor: false },
+    ],
+  } });
+  const work = add("codex", "demo", "work", codex(32), "Workspace", now - 20 * 60_000);
+  const lab = add("codex", "demo", "lab", codex(100), "Sandbox");
+  const claude = Object.values(accounts).find((s) => s.account.provider === "claude")!.account.id;
+  return {
+    ...snap,
+    accounts,
+    settings: { ...snap.settings, showsSpending: false, accountSettings: {
+      preferences: { [claude]: { label: "Studio" } },
+      groups: [{ id: "team", name: "Team accounts", accountIDs: [work, claude, lab], layout: "combined", color: "sky", icon: "briefcase" }],
+    } },
+  };
+}
+
+function providerSnapshot(kind: string | null, period: Period, theme: string | null): Omit<Snapshot, "accounts"> {
+  const now = Date.now();
+  const base: Omit<Snapshot, "accounts"> = {
     connected: ["claude", "codex", "cursor"],
     limits: {
       claude: {

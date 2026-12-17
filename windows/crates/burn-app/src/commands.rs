@@ -4,6 +4,7 @@ use crate::model::{Model, Snapshot};
 use crate::panel::Panel;
 use crate::themes::Themes;
 use burn_core::Period;
+use burn_core::accounts::AccountSettings;
 use burn_core::settings::Settings;
 use burn_core::theme::{LookState, SavedImage, SavedTheme, ThemePreviewState, ThemeStudioMeta};
 use serde_json::Value;
@@ -32,6 +33,11 @@ pub fn set_settings(app: AppHandle, model: State<'_, Arc<Model>>, settings: Sett
     #[cfg(not(windows))]
     let _ = app;
     model.set_settings(settings);
+}
+
+#[tauri::command]
+pub fn set_account_settings(model: State<'_, Arc<Model>>, settings: AccountSettings) -> Result<(), String> {
+    model.set_account_settings(settings).map_err(|error| error.to_string())
 }
 
 /// Turns launch at login on or off; the panel gets the actual state back in the next snapshot.

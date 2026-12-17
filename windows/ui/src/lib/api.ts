@@ -4,6 +4,7 @@
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
+  AccountSettings,
   Period,
   SavedImage,
   SavedTheme,
@@ -72,6 +73,7 @@ export const setPeriod = (period: Period) => call("set_period", { period });
 export const hidePanel = () => call("hide_panel");
 export const contentResized = (width: number, height: number) => call("content_resized", { width, height });
 export const setSettings = (settings: Settings) => call("set_settings", { settings });
+export const setAccountSettings = (settings: AccountSettings) => call("set_account_settings", { settings });
 export const setLaunchAtLogin = (on: boolean) => call("set_launch_at_login", { on });
 /** Turns a theme on by its file name; null is the built-in look. */
 export const setTheme = (name: string | null) => call("set_theme", { name });

@@ -62,6 +62,7 @@ fn main() {
             commands::hide_panel,
             commands::panel_visible,
             commands::set_settings,
+            commands::set_account_settings,
             commands::set_launch_at_login,
             commands::quit,
             commands::shelf_copy,
