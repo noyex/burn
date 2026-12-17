@@ -33,7 +33,7 @@ fn secrets() -> Secrets {
     Secrets::default()
 }
 
-pub struct Proxy(Mutex<Connection>);
+pub struct Proxy(Mutex<Connection>, Arc<Mutex<View>>);
 
 struct Connection {
     settings: PathBuf,
@@ -45,6 +45,7 @@ struct Connection {
     login: Option<(LoginSession, Instant)>,
     process: Option<Child>,
     service: Option<(PathBuf, PathBuf)>,
+    cached: Arc<Mutex<View>>,
 }
 
 struct QuotaRead {
@@ -52,9 +53,9 @@ struct QuotaRead {
     live: Option<Quota>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AccountView {
+pub struct AccountView {
     key: String,
     label: String,
     provider: ProviderId,
@@ -65,7 +66,7 @@ struct AccountView {
     weight: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     endpoint: Option<String>,
@@ -127,7 +128,16 @@ impl Proxy {
     pub fn new(paths: &Paths) -> Arc<Self> {
         let settings = paths.data_dir.join("cliproxy-endpoint");
         let endpoint = std::fs::read_to_string(&settings).ok().and_then(|raw| Endpoint::parse(&raw));
-        Arc::new(Self(Mutex::new(Connection {
+        let cached = Arc::new(Mutex::new(View {
+            endpoint: endpoint.map(|endpoint| endpoint.base_url()),
+            status: "notRunning",
+            version: None,
+            message: None,
+            accounts: Vec::new(),
+            other_accounts: 0,
+            managed: false,
+        }));
+        let connection = Connection {
             settings,
             endpoint,
             clients: HashMap::new(),
@@ -137,7 +147,14 @@ impl Proxy {
             login: None,
             process: None,
             service: None,
-        })))
+            cached: cached.clone(),
+        };
+        Arc::new(Self(Mutex::new(connection), cached))
+    }
+
+    /// Returns the last observed proxy status without sending any network request or probing ports.
+    pub fn cached_view(&self) -> View {
+        self.1.lock().unwrap().clone()
     }
 
     pub fn source(self: &Arc<Self>) -> AccountSource {
@@ -147,7 +164,9 @@ impl Proxy {
 
     fn discover(self: &Arc<Self>) -> std::result::Result<Vec<DiscoveredAccount>, LimitsError> {
         let mut connection = self.0.lock().unwrap();
-        let Some(endpoint) = connection.endpoint else { return Ok(Vec::new()) };
+        let Some(endpoint) = connection.endpoint else {
+            return Ok(Vec::new());
+        };
         connection.update_accounts().map_err(limit_error)?;
         Ok(connection
             .accounts
@@ -196,12 +215,22 @@ impl Connection {
         if !client.has_management_key() {
             self.accounts.clear();
             self.quotas.clear();
+            self.view("needsKey", None, None);
             return Ok(());
         }
-        let accounts = client.accounts()?;
-        self.quotas.retain(|key, _| accounts.iter().any(|account| account_key(account) == key));
-        self.accounts = accounts;
-        Ok(())
+        match client.accounts() {
+            Ok(accounts) => {
+                self.quotas.retain(|key, _| accounts.iter().any(|account| account_key(account) == key));
+                self.accounts = accounts;
+                let version = self.cached.lock().unwrap().version.clone();
+                self.view("connected", version, None);
+                Ok(())
+            }
+            Err(error) => {
+                self.view(status_for_error(&error), None, Some(proxy_error_ref(&error)));
+                Err(error)
+            }
+        }
     }
 
     fn quota(
@@ -266,14 +295,7 @@ impl Connection {
         }) {
             Ok(version) => self.view("connected", version, None),
             Err(error) => {
-                let status = match error {
-                    CliProxyError::MissingKey => "needsKey",
-                    CliProxyError::Unauthorized => "keyRejected",
-                    CliProxyError::Locked(_) => "locked",
-                    CliProxyError::ManagementKeyNotSet | CliProxyError::ManagementUnavailable => "managementOff",
-                    CliProxyError::NotRunning => "notRunning",
-                    _ => "error",
-                };
+                let status = status_for_error(&error);
                 self.view(status, None, Some(proxy_error(error)))
             }
         }
@@ -287,7 +309,7 @@ impl Connection {
         let accounts: Vec<_> =
             if status == "connected" { self.accounts.iter().filter_map(account_view).collect() } else { Vec::new() };
         let other_accounts = if status == "connected" { self.accounts.len() - accounts.len() } else { 0 };
-        View {
+        let view = View {
             endpoint: self.endpoint.map(|endpoint| endpoint.base_url()),
             status,
             message,
@@ -295,7 +317,9 @@ impl Connection {
             accounts,
             other_accounts,
             managed,
-        }
+        };
+        *self.cached.lock().unwrap() = view.clone();
+        view
     }
 
     fn find(&mut self, key: &str) -> Result<Account> {
@@ -499,12 +523,14 @@ pub async fn cli_proxy(
             | Request::StoreKey { .. }
             | Request::ForgetKey
             | Request::Account { .. }
+            | Request::Start { .. }
             | Request::Stop
             | Request::Restart
     );
     tauri::async_runtime::spawn_blocking(move || {
         let result = proxy.0.lock().unwrap().request(request);
         if refresh {
+            model.changed();
             model.refresh_account_source(SOURCE);
         }
         result
@@ -561,7 +587,22 @@ fn routing_view(routing: Routing) -> RoutingView {
     }
 }
 
+fn status_for_error(error: &CliProxyError) -> &'static str {
+    match error {
+        CliProxyError::MissingKey => "needsKey",
+        CliProxyError::Unauthorized => "keyRejected",
+        CliProxyError::Locked(_) => "locked",
+        CliProxyError::ManagementKeyNotSet | CliProxyError::ManagementUnavailable => "managementOff",
+        CliProxyError::NotRunning => "notRunning",
+        _ => "error",
+    }
+}
+
 fn proxy_error(error: CliProxyError) -> String {
+    proxy_error_ref(&error)
+}
+
+fn proxy_error_ref(error: &CliProxyError) -> String {
     match error {
         CliProxyError::Locked(_) => "CLIProxyAPI temporarily locked management access. Wait for the lock to expire before entering a different key.".into(),
         CliProxyError::Forbidden(_) => "CLIProxyAPI refused the request".into(),
@@ -660,5 +701,32 @@ mod tests {
         let source = proxy.source();
         assert_eq!(source.id, SOURCE);
         assert!((source.discover)().unwrap().is_empty());
+        let cached = proxy.cached_view();
+        assert_eq!(cached.status, "notRunning");
+        assert!(cached.endpoint.is_none());
+        assert!(cached.accounts.is_empty());
+    }
+
+    #[test]
+    fn cached_view_surfaces_in_model_snapshot_without_network_io() {
+        let root = std::env::temp_dir().join(format!("burn-proxy-snap-{}", std::process::id()));
+        let paths = Paths::with_home(&root, root.join("data"));
+        let proxy = Proxy::new(&paths);
+        let model = Model::with_account_sources(paths, vec![proxy.source()]);
+        let reader_proxy = proxy.clone();
+        model.set_proxy_reader(Box::new(move || reader_proxy.cached_view()));
+
+        // IPC can hold the connection lock while waiting for the server.
+        let request_in_flight = proxy.0.lock().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let read = std::thread::spawn(move || send.send(model.snapshot()).unwrap());
+        let result = receive.recv_timeout(Duration::from_secs(2));
+        drop(request_in_flight);
+        read.join().unwrap();
+        let snap = result.expect("reading the snapshot should not wait for proxy requests");
+        let value = serde_json::to_value(&snap).unwrap();
+        assert_eq!(value["proxy"]["status"], "notRunning");
+        assert_eq!(value["proxy"]["otherAccounts"], 0);
+        assert_eq!(value["proxy"]["accounts"], json!([]));
     }
 }

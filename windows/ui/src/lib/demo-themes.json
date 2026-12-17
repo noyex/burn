@@ -291,6 +291,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#F2C230",
         "accent-ink": "#1A1814",
@@ -315,6 +321,15 @@
         "text": "#1A1814"
       },
       "displayFont": null,
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 6.0,
       "light": {
         "accent": "#F2C230",
@@ -339,9 +354,35 @@
         "switcher-ink": "#F7F2E8",
         "text": "#1A1814"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 4.0,
       "radius": 4.0,
-      "textFont": null
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": null,
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "circuit": {
       "backgrounds": {
@@ -972,6 +1013,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#FFFFFFC2",
         "accent-ink": "#12142B",
@@ -996,6 +1043,15 @@
         "text": "#12142B"
       },
       "displayFont": "Avenir Next",
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 8.0,
       "light": {
         "accent": "#FFFFFFC2",
@@ -1020,9 +1076,35 @@
         "switcher-ink": "#FFFFFF",
         "text": "#12142B"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 999.0,
       "radius": 22.0,
-      "textFont": "Avenir Next"
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": "Avenir Next",
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "glow-dots": {
       "backgrounds": {
@@ -1272,6 +1354,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#FF5F1F",
         "accent-ink": "#1B0A02",
@@ -1296,6 +1384,15 @@
         "text": "#E9E7E3"
       },
       "displayFont": null,
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 6.0,
       "light": {
         "accent": "#FF5F1F",
@@ -1320,9 +1417,35 @@
         "switcher-ink": "#E9E7E3",
         "text": "#E9E7E3"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 999.0,
       "radius": 10.0,
-      "textFont": null
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": null,
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "midnight": {
       "backgrounds": {
@@ -1414,6 +1537,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#5B3CF0",
         "accent-ink": "#FFFFFF",
@@ -1438,6 +1567,15 @@
         "text": "#EDEBFF"
       },
       "displayFont": null,
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 8.0,
       "light": {
         "accent": "#5B3CF0",
@@ -1462,9 +1600,35 @@
         "switcher-ink": "#EDEBFF",
         "text": "#EDEBFF"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 999.0,
       "radius": 18.0,
-      "textFont": null
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": null,
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "neon": {
       "backgrounds": {
@@ -1986,6 +2150,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#F7F2E6",
         "accent-ink": "#231F1A",
@@ -2010,6 +2180,15 @@
         "text": "#231F1A"
       },
       "displayFont": "Iowan Old Style",
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 6.0,
       "light": {
         "accent": "#F7F2E6",
@@ -2034,9 +2213,35 @@
         "switcher-ink": "#FBF8F1",
         "text": "#231F1A"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 999.0,
       "radius": 8.0,
-      "textFont": "Iowan Old Style"
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": "Iowan Old Style",
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "pastel": {
       "backgrounds": {
@@ -2256,6 +2461,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#1D3B8F",
         "accent-ink": "#FFFFFF",
@@ -2280,6 +2491,15 @@
         "text": "#10214A"
       },
       "displayFont": "Avenir Next",
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 8.0,
       "light": {
         "accent": "#1D3B8F",
@@ -2304,9 +2524,35 @@
         "switcher-ink": "#FFFFFF",
         "text": "#10214A"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 999.0,
       "radius": 18.0,
-      "textFont": "Avenir Next"
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": "Avenir Next",
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "prism": {
       "backgrounds": {
@@ -2858,6 +3104,12 @@
           }
         }
       },
+      "borders": {
+        "color": "var(--hairline)",
+        "opacity": 1.0,
+        "style": "solid",
+        "width": 0.5
+      },
       "dark": {
         "accent": "#0A0F0A",
         "accent-ink": "#7CFF6B",
@@ -2882,6 +3134,15 @@
         "text": "#B8F5B0"
       },
       "displayFont": "Menlo",
+      "effects": {
+        "blur": 0.0,
+        "material": "solid",
+        "opacity": 1.0,
+        "shadow": "medium",
+        "shadowOpacity": 1.0,
+        "shadowRadius": 20.0,
+        "shadowY": 4.0
+      },
       "gap": 6.0,
       "light": {
         "accent": "#0A0F0A",
@@ -2906,9 +3167,35 @@
         "switcher-ink": "#7CFF6B",
         "text": "#B8F5B0"
       },
+      "meters": {
+        "chartStyle": "bar",
+        "radius": 999.0,
+        "showLabels": true,
+        "style": "bar",
+        "thickness": 6.0,
+        "trackOpacity": 0.16
+      },
+      "motion": {
+        "animatedPatterns": true,
+        "durationScale": 1.0,
+        "preset": "standard",
+        "respectReduceMotion": true
+      },
       "pill": 2.0,
       "radius": 2.0,
-      "textFont": "Menlo"
+      "spacing": {
+        "density": "comfortable",
+        "itemGap": 8.0,
+        "padding": 12.0
+      },
+      "textFont": "Menlo",
+      "typography": {
+        "displayScale": 1.0,
+        "displayWeight": "heavy",
+        "scale": 1.0,
+        "tabularNumbers": true,
+        "weight": "medium"
+      }
     },
     "tide": {
       "backgrounds": {

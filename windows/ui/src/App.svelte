@@ -41,6 +41,7 @@
     syncSettingsChangeToDocument,
   } from "./lib/panelHost";
   import { setPatternsActive } from "./lib/patternCanvas";
+  import { resolveProxyStatusReading } from "./lib/proxyMetrics";
   import { setShelfExpanded, setTab } from "./lib/settings";
   import { computeSystemRequest } from "./lib/systemMetrics";
   import { createReactiveSystemMetrics } from "./lib/systemMetricsStore.svelte";
@@ -50,6 +51,7 @@
     AccountSettings,
     Period,
     ProviderId,
+    ProxyView,
     Settings,
     ShelfItem,
     Snapshot,
@@ -67,9 +69,14 @@
   let panelOpen = $state(false);
   /** False while the panel is closed, so the content animates in on every open. */
   let visible = $state(false);
-  /** Shared on-demand Windows system metrics sampler connected via PanelExternalDataProvider. */
+  /** Last cached proxy view updated inside browser demo settings (in Tauri, `snap.proxy` is authoritative). */
+  let demoProxyOverride = $state<ProxyView | null>(null);
+  /** Shared on-demand Windows system metrics sampler + cached CLIProxyAPI status via PanelExternalDataProvider. */
   const systemMetrics = createReactiveSystemMetrics();
-  const hostData = systemMetrics.asProvider();
+  const hostData = systemMetrics.asProvider({
+    resolveProxyStatus: (targetId, scope) =>
+      resolveProxyStatusReading(isTauri ? snap?.proxy : (demoProxyOverride ?? snap?.proxy), targetId, scope),
+  });
   let root: HTMLDivElement | undefined = $state();
   let content: HTMLDivElement | undefined = $state();
   let view = $state<"workspace" | "settings">("workspace");
@@ -343,7 +350,10 @@
 
   function createHostController(initialSnap: Snapshot): LayoutEditorController {
     const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
-    const useMemory = !isTauri && params.has("demo") && params.get("persist") !== "1";
+    const useMemory =
+      !isTauri &&
+      (params.has("demo") || params.has("proxy") || params.has("theme") || params.has("system")) &&
+      params.get("persist") !== "1";
     const adapter = useMemory ? createMemoryLayoutAdapter() : createLocalStorageLayoutAdapter();
     const baseline = createInitialPanelDocument(initialSnap);
 
@@ -499,6 +509,14 @@
                 bind:pickingAccounts
                 bind:showingProxy
                 onProxyLogin={(on) => (proxyLogin = on)}
+                onProxyView={(view) => {
+                  if (!isTauri) {
+                    demoProxyOverride = view;
+                    if (controller && snap) {
+                      controller.setCatalog(buildLivePanelCatalog(snap, controller.document, hostData));
+                    }
+                  }
+                }}
                 {selectedTheme}
                 {scopeCatalog}
                 {commit}
