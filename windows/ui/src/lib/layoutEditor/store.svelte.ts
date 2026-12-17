@@ -41,6 +41,7 @@ import {
   undoLayout,
   ungroup as engineUngroup,
   updateGroup as engineUpdateGroup,
+  updateProfileTheme as engineUpdateProfileTheme,
   updateScreenGrid as engineUpdateScreenGrid,
   updateShelfSemantics as engineUpdateShelfSemantics,
   updateWidget as engineUpdateWidget,
@@ -53,6 +54,7 @@ import {
   type LayoutRowUnit,
   type LayoutScreen,
   type LayoutSourceRef,
+  type LayoutThemeReference,
   type LayoutViewportPreset,
   type LayoutWidget,
   type LegacyLayoutPlatform,
@@ -113,17 +115,21 @@ export interface LayoutEditorControllerOptions {
 
 export interface WidgetConfigPatch {
   title?: string;
+  /** Explicitly mark whether title overrides live source naming (for accounts/groups). */
+  customTitle?: boolean;
   icon?: LayoutIconId | null;
   source?: LayoutSourceRef;
   metric?: string;
   display?: Partial<WidgetDisplayOptions>;
   surfaceToken?: LayoutSurfaceToken | null;
+  /** Explicitly mark whether surfaceToken overrides live account/group color. */
+  customSurfaceToken?: boolean;
   clickAction?: LayoutClickAction;
   locked?: boolean;
 }
 
 export class LayoutEditorController {
-  readonly catalog: LayoutDataCatalog;
+  catalog = $state.raw<LayoutDataCatalog>(createDefaultDataCatalog());
   private readonly persistence: LayoutPersistenceAdapter | null;
   private readonly platform: LegacyLayoutPlatform;
   private readonly onChangeCallback?: (document: LayoutDocument, preferences: LayoutWorkspacePreferences) => void;
@@ -314,6 +320,31 @@ export class LayoutEditorController {
     return true;
   }
 
+  /** Updates the live data catalog (for example when accounts or groups change in Burn). */
+  setCatalog(next: LayoutDataCatalog): void {
+    this.catalog = next;
+  }
+
+  /**
+   * Reconciles the current document with external host state (e.g. account/group updates or
+   * legacy settings changes) without pushing spurious undo entries.
+   */
+  reconcileDocument(transform: (doc: LayoutDocument) => LayoutDocument, options?: { persist?: boolean }): boolean {
+    const current = this.history.current;
+    const next = transform(current);
+    if (next === current || encodeLayoutDocument(next, false) === encodeLayoutDocument(current, false)) {
+      return false;
+    }
+    this.history = { ...this.history, current: next };
+    if (options?.persist ?? true) {
+      this.persistAndNotify();
+    } else {
+      this.preferences = normalizeWorkspacePreferences(this.preferences, next);
+      this.syncSelection();
+    }
+    return true;
+  }
+
   private announce(message: string): void {
     this.statusMessage = message;
   }
@@ -390,6 +421,7 @@ export class LayoutEditorController {
       writeClickActionToOptions(widgetOptions, template.defaultClickAction, this.activeProfile.screens);
     }
 
+    const followSourceStyle = template.source.domain === "account" || template.source.domain === "accountGroup";
     const widget: LayoutWidget = {
       id,
       kind: template.kind,
@@ -398,7 +430,7 @@ export class LayoutEditorController {
       frame: options?.frame ?? { x: 0, y: 0, w: template.defaultSize.w, h: template.defaultSize.h },
       hidden: false,
       locked: false,
-      themeRef: { surfaceToken: template.surfaceToken },
+      ...(followSourceStyle ? {} : { themeRef: { surfaceToken: template.surfaceToken } }),
       ...(Object.keys(widgetOptions).length > 0 ? { options: widgetOptions } : {}),
     };
 
@@ -506,6 +538,16 @@ export class LayoutEditorController {
 
         const nextOptions = { ...(widget.options ?? {}) };
         let touchedOptions = false;
+        if (patch.customTitle !== undefined) {
+          if (patch.customTitle) nextOptions.customTitle = true;
+          else delete nextOptions.customTitle;
+          touchedOptions = true;
+        }
+        if (patch.customSurfaceToken !== undefined) {
+          if (patch.customSurfaceToken) nextOptions.customSurfaceToken = true;
+          else delete nextOptions.customSurfaceToken;
+          touchedOptions = true;
+        }
         if (patch.icon !== undefined) {
           writeDisplayOptions(nextOptions, { icon: patch.icon ?? undefined });
           touchedOptions = true;
@@ -964,6 +1006,14 @@ export class LayoutEditorController {
     this.announce("Updated default profile");
     this.persistAndNotify();
     return true;
+  }
+
+  setProfileTheme(profileId: string, themeRef: LayoutThemeReference | null): boolean {
+    if (!this.document.profiles.some((p) => p.id === profileId)) return false;
+    return this.commit(
+      (doc) => engineUpdateProfileTheme(doc, profileId, themeRef),
+      themeRef?.themeId ? `Linked profile theme ${themeRef.themeId}` : "Profile follows app theme",
+    );
   }
 
   // MARK: - Panel Width

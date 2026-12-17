@@ -25,6 +25,7 @@ const ALLOWED_ACTION_TYPES = new Set<LayoutClickActionType>([
 const ALLOWED_SETTINGS_SECTIONS = new Set<LayoutSettingsSection>([
   "general",
   "providers",
+  "accounts",
   "themes",
   "layout",
 ]);
@@ -53,6 +54,7 @@ export const CLICK_ACTION_OPTIONS: readonly { type: LayoutClickActionType; label
 export const SETTINGS_SECTION_OPTIONS: readonly { id: LayoutSettingsSection; label: string }[] = [
   { id: "general", label: "General" },
   { id: "providers", label: "Providers" },
+  { id: "accounts", label: "Accounts" },
   { id: "themes", label: "Themes" },
   { id: "layout", label: "Layout" },
 ];

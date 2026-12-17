@@ -97,7 +97,7 @@ export type LayoutClickActionType =
   | "toggleExpanded"
   | "openKnownUrl";
 
-export type LayoutSettingsSection = "general" | "providers" | "themes" | "layout";
+export type LayoutSettingsSection = "general" | "providers" | "accounts" | "themes" | "layout";
 
 export type LayoutKnownUrlKey =
   | "claude-console"

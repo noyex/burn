@@ -9,6 +9,7 @@
   import type { LayoutPackingMode, LayoutRowUnit } from "../../layoutEngine";
   import BlockArt from "../../components/BlockArt.svelte";
   import Segmented from "../../components/Segmented.svelte";
+  import Select from "../../components/Select.svelte";
   import { resolveScreenIcon } from "../catalog";
   import { MAX_PANEL_WIDTH, MIN_PANEL_WIDTH, PANEL_WIDTH_PRESETS } from "../geometry";
   import type { LayoutEditorController } from "../store.svelte";
@@ -18,10 +19,12 @@
   let {
     controller,
     initialTab = "screens",
+    availableThemes = [],
     onClose,
   }: {
     controller: LayoutEditorController;
     initialTab?: "screens" | "profiles";
+    availableThemes?: readonly { id: string; title: string }[];
     onClose: () => void;
   } = $props();
 
@@ -42,6 +45,40 @@
 
   const screenIcons: readonly LayoutIconId[] = ["grid", "gauge", "flame", "wallet", "cpu", "server", "star", "layers"];
   const hasShelfScreen = $derived(controller.screens.some((s) => s.kind === "shelf"));
+  const profileThemeOptions = $derived.by(() => {
+    const opts = [
+      { id: "__inherit__", label: "App theme" },
+      { id: "__default__", label: "Built-in Default" },
+      ...availableThemes.map((t) => ({ id: t.id, label: t.title })),
+    ];
+    const current = controller.activeProfile.themeRef?.themeId;
+    if (current && current !== "default" && !opts.some((o) => o.id === current)) {
+      opts.push({ id: current, label: current });
+    }
+    return opts;
+  });
+  const activeProfileThemeValue = $derived.by(() => {
+    const id = controller.activeProfile.themeRef?.themeId;
+    if (!id) return "__inherit__";
+    if (id === "default") return "__default__";
+    return id;
+  });
+
+  function handleProfileThemeChange(value: string) {
+    if (value === "__inherit__") {
+      controller.setProfileTheme(controller.activeProfile.id, null);
+    } else if (value === "__default__") {
+      controller.setProfileTheme(controller.activeProfile.id, {
+        ...controller.activeProfile.themeRef,
+        themeId: "default",
+      });
+    } else {
+      controller.setProfileTheme(controller.activeProfile.id, {
+        ...controller.activeProfile.themeRef,
+        themeId: value,
+      });
+    }
+  }
 
   function createScreen() {
     const name = newScreenName.trim() || `Screen ${controller.screens.length + 1}`;
@@ -391,6 +428,19 @@
           label={(v) => (v === "clone" ? "Current profile" : "Blank + Shelf")}
           onSelect={(v) => (cloneCurrentOnCreate = v === "clone")}
           ariaLabel="New profile template"
+        />
+      </div>
+    </div>
+
+    <!-- Active Profile Theme -->
+    <div class="sub-box">
+      <div class="setting-row">
+        <span class="label">Profile theme ({controller.activeProfile.name})</span>
+        <Select
+          label="Profile theme"
+          value={activeProfileThemeValue}
+          options={profileThemeOptions}
+          onChange={handleProfileThemeChange}
         />
       </div>
     </div>

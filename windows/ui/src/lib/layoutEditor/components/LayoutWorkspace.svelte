@@ -9,9 +9,11 @@
   import { slide } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import BlockArt from "../../components/BlockArt.svelte";
+  import ScopedTheme from "../../components/ScopedTheme.svelte";
   import { reducedMotion } from "../../motion";
   import { tip } from "../../tip.svelte";
-  import type { ShelfItem } from "../../types";
+  import type { LayoutScreen } from "../../layoutEngine";
+  import type { ShelfItem, ThemeScopeContext } from "../../types";
   import { resolveScreenIcon } from "../catalog";
   import type { LayoutEditorController } from "../store.svelte";
   import type {
@@ -37,21 +39,32 @@
     renderWidget,
     renderShelf,
     shelfItems = [],
+    availableThemes = [],
+    resolveScreenScope,
     onWidgetAction,
     onContentResize,
     constrainWidth = true,
     showHeader = true,
+    previewOnly = false,
   }: {
     controller: LayoutEditorController;
     renderWidget?: WidgetContentSnippet;
     renderShelf?: ShelfContentSnippet;
     shelfItems?: readonly ShelfItem[];
+    availableThemes?: readonly { id: string; title: string }[];
+    resolveScreenScope?: (screen: LayoutScreen) => ThemeScopeContext;
     onWidgetAction?: (event: WidgetClickActionEvent) => void;
     onContentResize?: (size: { width: number; height: number }) => void;
     /** When true, sizes the workspace to `controller.panelWidth`; set false if parent owns width. */
     constrainWidth?: boolean;
     showHeader?: boolean;
+    /** Hides editing controls when rendered as a live preview beside Theme Studio. */
+    previewOnly?: boolean;
   } = $props();
+
+  const activeScreenScope = $derived<ThemeScopeContext>(
+    resolveScreenScope ? resolveScreenScope(controller.activeScreen) : { screen: controller.activeScreen.id },
+  );
 
   let rootEl = $state<HTMLDivElement | undefined>();
   let drawer = $state<ActiveDrawer>(null);
@@ -182,7 +195,7 @@
               onclick={() => controller.switchScreen(screen.id)}
             >
               <LayoutGlyph name={resolveScreenIcon(screen)} size={13} />
-              {#if !controller.isNarrow || controller.visibleScreens.length <= 3}
+              {#if !controller.isNarrow || controller.visibleScreens.length <= 3 || active}
                 <span class="tab-label">{screen.name}</span>
               {/if}
             </button>
@@ -205,15 +218,17 @@
             </button>
           {/if}
 
-          <button
-            type="button"
-            class="round-ctl"
-            aria-label="Edit layout"
-            use:tip={"Edit layout"}
-            onclick={() => controller.setEditing(true)}
-          >
-            <LayoutGlyph name="edit" size={13} />
-          </button>
+          {#if !previewOnly}
+            <button
+              type="button"
+              class="round-ctl"
+              aria-label="Edit layout"
+              use:tip={"Edit layout"}
+              onclick={() => controller.setEditing(true)}
+            >
+              <LayoutGlyph name="edit" size={13} />
+            </button>
+          {/if}
         </div>
       {:else}
         <div class="block edit-toolbar">
@@ -400,33 +415,36 @@
       <ScreenProfileDrawer
         {controller}
         initialTab={drawer.tab}
+        {availableThemes}
         onClose={() => (drawer = null)}
       />
     </div>
   {/if}
 
   <main class="stage">
-    {#if controller.isShelfScreen}
-      <ShelfPreservedView
-        screen={controller.activeScreen}
-        panelWidth={controller.panelWidth}
-        editing={controller.editing}
-        items={shelfItems}
-        {renderShelf}
-        onUpdateShelf={(mutate) => controller.updateShelf(controller.activeScreen.id, mutate)}
-      />
-    {:else}
-      <LayoutCanvas
-        {controller}
-        {renderWidget}
-        {onWidgetAction}
-        onOpenInspector={openInspector}
-        onOpenLibrary={() => {
-          controller.setEditing(true);
-          drawer = { kind: "library" };
-        }}
-      />
-    {/if}
+    <ScopedTheme screen={activeScreenScope.screen} screenFallback={activeScreenScope.screenFallback}>
+      {#if controller.isShelfScreen}
+        <ShelfPreservedView
+          screen={controller.activeScreen}
+          panelWidth={controller.panelWidth}
+          editing={controller.editing}
+          items={shelfItems}
+          {renderShelf}
+          onUpdateShelf={(mutate) => controller.updateShelf(controller.activeScreen.id, mutate)}
+        />
+      {:else}
+        <LayoutCanvas
+          {controller}
+          {renderWidget}
+          {onWidgetAction}
+          onOpenInspector={openInspector}
+          onOpenLibrary={() => {
+            controller.setEditing(true);
+            drawer = { kind: "library" };
+          }}
+        />
+      {/if}
+    </ScopedTheme>
   </main>
 
   {#if controller.editing && !controller.isShelfScreen && controller.hiddenWidgets.length > 0}

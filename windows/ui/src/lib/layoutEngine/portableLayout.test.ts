@@ -435,6 +435,9 @@ describe("widget, group, transfer, screen, profile, and history operations", () 
       shelfExpanded: true,
       shelfRetentionDays: 14,
       trayOnly: false,
+      appearance: "system",
+      favoriteThemes: [],
+      accountSettings: { preferences: {}, groups: [] },
     };
     const converted = convertLegacyLayout(
       snapshotFromLegacySettings(legacySettings, { theme: { selected: "frost" } }),

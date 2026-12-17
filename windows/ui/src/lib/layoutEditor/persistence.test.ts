@@ -24,6 +24,9 @@ const legacySettings: Settings = {
   shelfExpanded: false,
   shelfRetentionDays: 14,
   trayOnly: false,
+  appearance: "system",
+  favoriteThemes: [],
+  accountSettings: { preferences: {}, groups: [] },
 };
 
 describe("layout editor persistence and legacy conversion", () => {

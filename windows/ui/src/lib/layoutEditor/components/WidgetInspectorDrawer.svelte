@@ -55,11 +55,22 @@
   const constraints = $derived(effectiveConstraints(widget));
 
   const sourceKey = $derived(`${widget.source.domain}:${widget.source.targetId}`);
-  const sourceOptions = $derived(
-    controller.catalog.sources.map((s) => ({
+  const sourceOptions = $derived.by(() => {
+    const list = controller.catalog.sources.map((s) => ({
       id: `${s.domain}:${s.targetId}`,
       label: `${s.label} (${s.domain})`,
-    })),
+    }));
+    if (!list.some((opt) => opt.id === sourceKey)) {
+      list.unshift({
+        id: sourceKey,
+        label: `${widget.title ?? widget.source.targetId} (${widget.source.domain})`,
+      });
+    }
+    return list;
+  });
+  const isAccountBacked = $derived(widget.source.domain === "account" || widget.source.domain === "accountGroup");
+  const hasCustomSurface = $derived(
+    widget.options?.customSurfaceToken === true || (!isAccountBacked && Boolean(widget.themeRef?.surfaceToken)),
   );
   const currentSourceOption = $derived(
     findSourceOption(controller.catalog, widget.source.domain, widget.source.targetId),
@@ -178,10 +189,19 @@
           class="text-input"
           type="text"
           bind:value={titleDraft}
-          placeholder="Widget title"
-          onblur={() => controller.updateWidgetConfig(widget.id, { title: titleDraft })}
+          placeholder={isAccountBacked ? "Follow account / group name" : "Widget title"}
+          onblur={() =>
+            controller.updateWidgetConfig(widget.id, {
+              title: titleDraft,
+              customTitle: titleDraft.trim().length > 0,
+            })}
           onkeydown={(e) => {
-            if (e.key === "Enter") controller.updateWidgetConfig(widget.id, { title: titleDraft });
+            if (e.key === "Enter") {
+              controller.updateWidgetConfig(widget.id, {
+                title: titleDraft,
+                customTitle: titleDraft.trim().length > 0,
+              });
+            }
           }}
         />
       </label>
@@ -242,14 +262,34 @@
       <div class="field">
         <span class="label">Surface token</span>
         <div class="token-grid" role="radiogroup" aria-label="Styling token">
+          {#if isAccountBacked}
+            <button
+              type="button"
+              class="token-pill"
+              class:selected={!hasCustomSurface}
+              role="radio"
+              aria-checked={!hasCustomSurface}
+              onclick={() =>
+                controller.updateWidgetConfig(widget.id, {
+                  surfaceToken: null,
+                  customSurfaceToken: false,
+                })}
+            >
+              <span>Follow style</span>
+            </button>
+          {/if}
           {#each controller.catalog.surfaceTokens as st (st.token)}
             <button
               type="button"
               class="token-pill"
-              class:selected={surfaceToken === st.token}
+              class:selected={hasCustomSurface && surfaceToken === st.token}
               role="radio"
-              aria-checked={surfaceToken === st.token}
-              onclick={() => controller.updateWidgetConfig(widget.id, { surfaceToken: st.token as LayoutSurfaceToken })}
+              aria-checked={hasCustomSurface && surfaceToken === st.token}
+              onclick={() =>
+                controller.updateWidgetConfig(widget.id, {
+                  surfaceToken: st.token as LayoutSurfaceToken,
+                  customSurfaceToken: true,
+                })}
             >
               <span class="token-dot" style:background="var(--{st.token})"></span>
               <span>{st.label}</span>
