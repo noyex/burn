@@ -5,6 +5,7 @@ import SwiftUI
 struct CommandChip: View {
     let command: String
     @State private var copied = false
+    @PanelTheme private var theme
 
     var body: some View {
         Button {
@@ -25,7 +26,7 @@ struct CommandChip: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .glass(in: Bento.pill, interactive: true)
+            .glass(in: theme.pill, interactive: true)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

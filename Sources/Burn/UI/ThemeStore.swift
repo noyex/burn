@@ -14,7 +14,14 @@ import SwiftUI
 final class ThemeStore {
     static let shared = ThemeStore()
 
-    nonisolated static let directory = URL(fileURLWithPath: UsageStore.supportDir + "/themes", isDirectory: true)
+    nonisolated static let directory: URL = {
+        let args = CommandLine.arguments
+        if args.contains("--preview"), let flag = args.firstIndex(of: "--themes-directory"),
+           let path = args.dropFirst(flag + 1).first {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return URL(fileURLWithPath: UsageStore.supportDir + "/themes", isDirectory: true)
+    }()
     private nonisolated static let activeFile = directory.appendingPathComponent("active.txt")
     private nonisolated static let guideFile = directory.appendingPathComponent("README.md")
 
@@ -47,12 +54,61 @@ final class ThemeStore {
     private(set) var selected: String?
     /// What's wrong with the selected theme, for Settings.
     private(set) var issues: [String] = []
+    private(set) var appearance: ThemeAppearance
+    private(set) var favorites: Set<String>
+    private(set) var hover: ThemePresentation?
+    private(set) var draft: ThemePresentation?
+    /// Day or night for the preview panel only, while Theme Studio is open.
+    var previewAppearance: ThemeAppearance?
+    var preview: ThemePresentation? { hover ?? draft }
+    @ObservationIgnored private var hoverID: String?
+    @ObservationIgnored private var currentDirectory: URL?
+    @ObservationIgnored private let defaults: UserDefaults?
+
+    private init() {
+        // A preview can use an isolated themes folder without touching desktop preferences.
+        let defaults: UserDefaults? = CommandLine.arguments.contains("--themes-directory")
+            && CommandLine.arguments.contains("--preview") ? nil : .standard
+        self.defaults = defaults
+        appearance = ThemeAppearance(rawValue: defaults?.string(forKey: "themeAppearance") ?? "") ?? .system
+        favorites = Set(defaults?.stringArray(forKey: "themeFavorites") ?? [])
+    }
+
+    func setAppearance(_ value: ThemeAppearance) {
+        appearance = value
+        defaults?.set(value.rawValue, forKey: "themeAppearance")
+    }
+
+    func toggleFavorite(_ id: String) {
+        if favorites.remove(id) == nil { favorites.insert(id) }
+        defaults?.set(favorites.sorted(), forKey: "themeFavorites")
+    }
+
+    func previewHover(id: String?, look: ResolvedTheme, active: Bool) {
+        let key = id ?? ""
+        if active {
+            hoverID = key
+            hover = ThemePresentation(look: look, directory: id.map { Self.file(for: $0).deletingLastPathComponent() })
+        } else if hoverID == key {
+            clearHover()
+        }
+    }
+
+    func setDraft(_ draft: ThemePresentation?) {
+        clearHover()
+        self.draft = draft
+    }
+
+    func clearHover() {
+        hoverID = nil
+        hover = nil
+    }
 
     /// The menu bar is drawn outside SwiftUI and has to be told.
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var stream: FSEventStreamRef?
     /// Pictures by file name; nil for one that couldn't be read, so it isn't retried on every draw.
-    @ObservationIgnored private var images: [String: NSImage?] = [:]
+    @ObservationIgnored private var images: [URL: NSImage?] = [:]
     /// Bumped when the pictures may have changed on disk, so blocks showing one redraw.
     private var imageVersion = 0
 
@@ -65,16 +121,19 @@ final class ThemeStore {
     }
 
     func select(_ name: String?) {
+        clearHover()
         try? Data((name ?? "").utf8).write(to: Self.activeFile, options: .atomic)
         reload()
     }
 
     /// A background picture from the themes folder.
-    func image(_ file: String) -> NSImage? {
+    func image(_ file: String, presentation: ThemePresentation? = nil) -> NSImage? {
         _ = imageVersion
-        if let cached = images[file] { return cached }
-        let loaded = Self.picture(at: Self.directory.appendingPathComponent(file))
-        images.updateValue(loaded, forKey: file)
+        let directory = presentation == nil ? currentDirectory : presentation?.directory
+        let url = presentation?.images[file] ?? (directory ?? Self.directory).appendingPathComponent(file)
+        if let cached = images[url] { return cached }
+        let loaded = Self.picture(at: url)
+        images.updateValue(loaded, forKey: url)
         return loaded
     }
 
@@ -87,14 +146,14 @@ final class ThemeStore {
     /// Scaled down on load: a block is never wider than the panel, and the share card at 2x needs
     /// 1200 px. Only plain files up to 25 MB, so a huge photo or a symlink to a device can't stall
     /// the main thread.
-    private static func picture(at url: URL) -> NSImage? {
+    static func picture(at url: URL, maxPixels: Int = 1400) -> NSImage? {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true, let size = values.fileSize, size <= 25_000_000,
               let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1400,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
@@ -129,7 +188,7 @@ final class ThemeStore {
                                    imageExists: { FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent($0).path) })
     }
 
-    private func reload() {
+    func reload() {
         let files = (try? FileManager.default.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: nil)) ?? []
         let families = Set(NSFontManager.shared.availableFontFamilies)
         func list(_ urls: [URL], builtIn: Bool) -> [Entry] {
@@ -155,18 +214,21 @@ final class ThemeStore {
 
         var next = ResolvedTheme.standard
         var problems: [String] = []
+        var source: URL?
         if CommandLine.arguments.contains("--preview"),
            let flag = CommandLine.arguments.firstIndex(of: "--theme-file"),
            let path = CommandLine.arguments.dropFirst(flag + 1).first,
            let loaded = Self.loadFile(URL(fileURLWithPath: path), families: families) {
             // Development aid: a preview window in some theme without touching the user's choice.
             (next, problems) = loaded
+            source = URL(fileURLWithPath: path)
         } else if let name {
             // A name, never a path out of the themes folder.
             if name.contains("/") || name.hasPrefix(".") {
                 problems = ["active.txt must hold a theme's file name, not a path."]
             } else if let loaded = Self.loadFile(Self.file(for: name), families: families) {
                 (next, problems) = loaded
+                source = Self.file(for: name)
             } else {
                 problems = ["Theme \"\(name)\" isn't in the themes folder."]
             }
@@ -174,13 +236,17 @@ final class ThemeStore {
         if available != entries { available = entries }
         if selected != name { selected = name }
         if issues != problems { issues = problems }
+        currentDirectory = source?.deletingLastPathComponent()
         // A picture can change under the same name.
         if !images.isEmpty {
             images = [:]
             imageVersion += 1
         }
         guard next != theme else { return }
-        withAnimation(.easeOut(duration: 0.2)) { theme = next }
+        // A changed file crossfades in, unless the theme or the system turned motion off.
+        let calm = next.motion.preset == .none || next.motion.durationScale == 0
+            || (next.motion.respectReduceMotion && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        withAnimation(calm ? nil : .easeOut(duration: 0.2 * next.motion.durationScale)) { theme = next }
         onChange?()
     }
 

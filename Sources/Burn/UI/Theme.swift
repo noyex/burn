@@ -8,13 +8,25 @@ import SwiftUI
 @MainActor
 struct Theme {
     let scheme: ColorScheme
+    let style: ResolvedTheme
+    let origins: ThemeValueOrigins
+    let presentation: ThemePresentation?
+    let reduceMotion: Bool
 
-    init(_ scheme: ColorScheme) { self.scheme = scheme }
+    init(_ scheme: ColorScheme, context: ThemeScopeContext = .global,
+         presentation: ThemePresentation? = nil, reduceMotion: Bool = false) {
+        self.scheme = scheme
+        self.presentation = presentation
+        self.reduceMotion = reduceMotion
+        let resolution = (presentation?.look ?? ThemeStore.shared.theme).resolution(for: context)
+        style = resolution.theme
+        origins = resolution.origins
+    }
 
     private var dark: Bool { scheme == .dark }
 
     private func rgba(_ token: ThemeToken) -> RGBA {
-        ThemeStore.shared.theme.color(token, dark: dark) ?? RGBA(hex: 0x808080)
+        style.color(token, dark: dark) ?? RGBA(hex: 0x808080)
     }
 
     func color(_ token: ThemeToken) -> Color { Color(rgba(token)) }
@@ -27,7 +39,54 @@ struct Theme {
     }
 
     /// What the theme draws on blocks filled with `slot`, if anything.
-    func background(_ slot: ThemeToken) -> BlockBackground? { ThemeStore.shared.theme.backgrounds[slot] }
+    func background(_ slot: ThemeToken) -> BlockBackground? { style.backgrounds[slot] }
+
+    func image(_ name: String) -> NSImage? {
+        ThemeStore.shared.image(name, presentation: presentation)
+    }
+
+    var gap: CGFloat { style.gap }
+    var blockShape: RoundedRectangle { RoundedRectangle(cornerRadius: style.radius, style: .continuous) }
+    var pill: RoundedRectangle { RoundedRectangle(cornerRadius: style.pill, style: style.pill >= 100 ? .circular : .continuous) }
+    var smallShape: RoundedRectangle { RoundedRectangle(cornerRadius: min(style.radius, 8), style: .continuous) }
+
+    func padding(_ legacy: CGFloat) -> CGFloat {
+        if origins.spacing.padding != .builtIn { return style.spacing.padding }
+        return legacy + densityOffset
+    }
+
+    func itemGap(_ legacy: CGFloat) -> CGFloat {
+        if origins.spacing.itemGap != .builtIn { return style.spacing.itemGap }
+        return max(0, legacy + densityOffset)
+    }
+
+    private var densityOffset: CGFloat {
+        switch style.spacing.density {
+        case .compact: -2
+        case .comfortable: 0
+        case .spacious: 4
+        }
+    }
+
+    var motionEnabled: Bool {
+        !(reduceMotion && style.motion.respectReduceMotion)
+            && style.motion.preset != .none && style.motion.durationScale > 0
+    }
+
+    func animation(_ duration: Double, delay: Double = 0, spring: Bool = false) -> Animation? {
+        guard motionEnabled else { return nil }
+        let seconds = duration * style.motion.durationScale
+        let animation: Animation = switch style.motion.preset {
+        case .none, .standard: spring ? .snappy(duration: seconds) : .easeOut(duration: seconds)
+        case .subtle: .easeOut(duration: seconds * 0.75)
+        case .snappy: .snappy(duration: seconds * 0.8, extraBounce: 0)
+        }
+        return animation.delay(delay * style.motion.durationScale)
+    }
+
+    func font(_ size: CGFloat, _ font: BrandFont = .medium) -> Font {
+        Font.brand(size, font, style: style)
+    }
 
     var base: Color { color(.base) }
     var neutral: Color { color(.neutral) }
@@ -48,7 +107,7 @@ struct Theme {
     var accent: Color { color(.accent) }
     var accentInk: Color { color(.accentInk) }
     /// Selected shelf tiles; the system accent color unless the theme sets one.
-    var selection: Color { ThemeStore.shared.theme.color(.selection, dark: dark).map(Color.init) ?? .accentColor }
+    var selection: Color { style.color(.selection, dark: dark).map(Color.init) ?? .accentColor }
     /// Destructive actions.
     var danger: Color { color(.danger) }
 
@@ -176,11 +235,101 @@ enum BrandFont {
 extension Font {
     @MainActor
     static func brand(_ size: CGFloat, _ font: BrandFont = .medium) -> Font {
-        let theme = ThemeStore.shared.theme
-        if let family = font == .display ? theme.displayFont : theme.textFont {
-            return .custom(family, fixedSize: size).weight(font.fallbackWeight)
+        brand(size, font, style: ThemeStore.shared.theme)
+    }
+
+    @MainActor
+    fileprivate static func brand(_ size: CGFloat, _ font: BrandFont, style: ResolvedTheme) -> Font {
+        let typography = style.typography
+        let size = size * typography.scale * (font == .display ? typography.displayScale : 1)
+        let weight: Font.Weight = switch font {
+        case .bold: .bold
+        case .medium: switch typography.weight {
+            case .regular: .regular
+            case .medium: .medium
+            case .semibold: .semibold
+            case .bold: .bold
         }
-        return BrandFont.isAvailable ? .custom(font.postScriptName, fixedSize: size)
-            : .system(size: size, weight: font.fallbackWeight)
+        case .display: switch typography.displayWeight {
+            case .medium: .medium
+            case .semibold: .semibold
+            case .bold: .bold
+            case .heavy: .heavy
+        }
+        }
+        if let family = font == .display ? style.displayFont : style.textFont {
+            return .custom(family, fixedSize: size).weight(weight)
+        }
+        if BrandFont.isAvailable {
+            if weight == font.fallbackWeight { return .custom(font.postScriptName, fixedSize: size) }
+            return .custom(BrandFont.medium.postScriptName, fixedSize: size).weight(weight)
+        }
+        return .system(size: size, weight: weight)
+    }
+}
+
+enum ThemeAppearance: String, CaseIterable {
+    case system, day, night
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .day: .light
+        case .night: .dark
+        }
+    }
+
+    var title: String { rawValue.capitalized }
+}
+
+/// A temporary look and the locations of its images. Only the preview pane reads it.
+struct ThemePresentation: Equatable {
+    var look: ResolvedTheme
+    var directory: URL?
+    var images: [String: URL] = [:]
+}
+
+extension EnvironmentValues {
+    @Entry var themeContext = ThemeScopeContext.global
+    @Entry var themePresentation: ThemePresentation?
+}
+
+/// Use inside a panel component so its colors, shapes and fonts share the same scope as its blocks.
+@MainActor
+@propertyWrapper
+struct PanelTheme: DynamicProperty {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.themeContext) private var context
+    @Environment(\.themePresentation) private var presentation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var wrappedValue: Theme {
+        Theme(scheme, context: context, presentation: presentation, reduceMotion: reduceMotion)
+    }
+}
+
+extension View {
+    /// Apply to a screen or a grid cell with its stable layout identifiers.
+    func themeScope(_ context: ThemeScopeContext) -> some View {
+        environment(\.themeContext, context)
+    }
+
+    /// Keep the enclosing screen while switching to the widget's type and instance.
+    func themeWidget(_ type: ThemeWidgetTypeID, instance: ThemeWidgetInstanceID? = nil) -> some View {
+        transformEnvironment(\.themeContext) { context in
+            context.widgetType = type
+            context.widgetInstance = instance
+        }
+    }
+
+    func themeDigits(_ theme: Theme) -> some View {
+        monospacedDigit(theme.style.typography.tabularNumbers)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func monospacedDigit(_ on: Bool) -> some View {
+        if on { monospacedDigit() } else { self }
     }
 }

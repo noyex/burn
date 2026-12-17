@@ -8,7 +8,7 @@ struct ShelfView: View {
     let columns: Int
     let maxHeight: CGFloat
     @Binding var selection: Set<URL>
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
     private let spacing: CGFloat = 8
     /// Scroll content reaches past the grid so tile shadows aren't clipped.
@@ -23,15 +23,15 @@ struct ShelfView: View {
                     .font(.system(size: 24, weight: .medium))
                     .padding(.bottom, 4)
                 Text("Screenshots you copy show up here")
-                    .font(.brand(13, .bold))
+                    .font(theme.font(13, .bold))
                 Text("⌃⇧⌘4")
-                    .font(.brand(12))
+                    .font(theme.font(12))
                     .opacity(0.6)
             }
-            .foregroundStyle(Theme(scheme).accentInk)
+            .foregroundStyle(theme.accentInk)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 36)
-            .floating(.accent, in: Bento.blockShape)
+            .floating(.accent, in: theme.blockShape)
         } else {
             let rows = (shelf.items.count + columns - 1) / columns
             let contentHeight = CGFloat(rows) * (tileHeight + spacing) - spacing
@@ -100,11 +100,11 @@ private struct ShelfTile: View {
     @State private var hovering = false
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
     private static let checkbox: CGFloat = 26
     // Computed, so a live theme change reaches the corners.
-    private var shape: RoundedRectangle { Bento.blockShape }
+    private var shape: RoundedRectangle { theme.blockShape }
 
     init(item: ShelfItem, size: CGSize, selected: Bool, selecting: Bool, actions: Actions) {
         self.item = item
@@ -124,14 +124,14 @@ private struct ShelfTile: View {
                     .scaledToFill()
                     .frame(width: size.width, height: size.height)
             } else {
-                Rectangle().fill(Theme(scheme).text.opacity(0.1))
+                Rectangle().fill(theme.text.opacity(0.1))
             }
             if copied {
                 Label("Copied", systemImage: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
                     .padding(.horizontal, 10)
                     .frame(height: 24)
-                    .glass(in: Bento.pill)
+                    .glass(in: theme.pill)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
@@ -140,9 +140,9 @@ private struct ShelfTile: View {
         // A filled thumbnail overflows its tile; the clip is only visual, so without this a
         // wide neighbor swallows clicks meant for this tile's checkbox.
         .allowsHitTesting(false)
-        .floating(Theme(scheme).neutral, in: shape)
+        .floating(theme.neutral, in: shape)
         .overlay {
-            shape.strokeBorder(selected ? Theme(scheme).selection : Theme.photoEdge,
+            shape.strokeBorder(selected ? theme.selection : Theme.photoEdge,
                                lineWidth: selected ? 2.5 : 0.5)
         }
         .overlay(alignment: .topTrailing) {
@@ -151,8 +151,8 @@ private struct ShelfTile: View {
             }
         }
         .scaleEffect(hovering && !selected ? 1.02 : 1)
-        .animation(.snappy(duration: 0.18), value: hovering)
-        .animation(.snappy(duration: 0.18), value: selected)
+        .animation(theme.animation(0.18, spring: true), value: hovering)
+        .animation(theme.animation(0.18, spring: true), value: selected)
         .overlay {
             TileInteraction(handlers: handlers, checkboxSize: Self.checkbox)
         }
@@ -167,7 +167,7 @@ private struct ShelfTile: View {
 
     private var checkmark: some View {
         ZStack {
-            Circle().fill(selected ? Theme(scheme).selection : Theme.photoScrim)
+            Circle().fill(selected ? theme.selection : Theme.photoScrim)
             Circle().strokeBorder(Theme.onPhoto.opacity(selected ? 0 : 0.9), lineWidth: 1.5)
             if selected {
                 Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.onPhoto)

@@ -7,22 +7,21 @@ struct SystemView: View {
     let monitor: SystemMonitor
     let visible: Bool
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
     @State private var hoveringBattery = false
 
-    private var theme: Theme { Theme(scheme) }
     private var snap: SystemSnapshot { monitor.snapshot }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Bento.gap) {
+        VStack(alignment: .leading, spacing: theme.gap) {
             disk.reveal(visible, index: 0)
-            HStack(alignment: .top, spacing: Bento.gap) {
+            HStack(alignment: .top, spacing: theme.gap) {
                 cpu
                 memory
             }
             .fixedSize(horizontal: false, vertical: true)
             .reveal(visible, index: 1)
-            HStack(alignment: .top, spacing: Bento.gap) {
+            HStack(alignment: .top, spacing: theme.gap) {
                 if let battery = snap.battery { self.battery(battery) }
                 network
             }
@@ -43,7 +42,7 @@ struct SystemView: View {
             header("Disk", ink: ink) {
                 if let d {
                     if level != .normal { alertPill(level == .full ? "Full" : "Low", level: level, on: color) }
-                    Text("\(Format.bytes(d.used)) of \(Format.bytes(d.total)) used").font(.brand(11)).opacity(0.65)
+                    Text("\(Format.bytes(d.used)) of \(Format.bytes(d.total)) used").font(theme.font(11)).opacity(0.65)
                 }
             }
             Spacer(minLength: 10)
@@ -108,7 +107,7 @@ struct SystemView: View {
                 let (total, unit) = Format.memoryParts(m.total)
                 BigValue(number: used, unit: "/ \(total) \(unit)", size: 32, color: ink)
                 Meter(fraction: Double(m.used) / Double(max(m.total, 1)), ink: ink).padding(.top, 8)
-                Text(pressureText(m.pressure)).font(.brand(11)).opacity(0.75).padding(.top, 6)
+                Text(pressureText(m.pressure)).font(theme.font(11)).opacity(0.75).padding(.top, 6)
             } else {
                 placeholder(ink: ink, width: 80, height: 28)
                 placeholder(ink: ink, height: 6).padding(.top, 8)
@@ -146,7 +145,7 @@ struct SystemView: View {
             }
             Spacer(minLength: 10)
             BigPercent(value: b.percent, size: 32, color: ink)
-            Text(batteryCaption(b)).font(.brand(11)).opacity(0.75).lineLimit(1).padding(.top, 1)
+            Text(batteryCaption(b)).font(theme.font(11)).opacity(0.75).lineLimit(1).padding(.top, 1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(ink)
@@ -199,10 +198,10 @@ struct SystemView: View {
         HStack(spacing: 4) {
             Image(systemName: symbol).font(.system(size: size * 0.6, weight: .bold))
             Text(text)
-                .font(.brand(size, size > 14 ? .display : .bold))
-                .monospacedDigit()
+                .font(theme.font(size, size > 14 ? .display : .bold))
+                .themeDigits(theme)
                 .contentTransition(.numericText())
-                .animation(.snappy(duration: 0.3), value: text)
+                .animation(theme.animation(0.3, spring: true), value: text)
         }
         .foregroundStyle(ink)
         .lineLimit(1)
@@ -238,12 +237,12 @@ struct SystemView: View {
     private func appRow(_ app: SystemSnapshot.App) -> some View {
         HStack(spacing: 8) {
             AppIcon(bundlePath: app.bundlePath, ink: theme.secondary)
-            Text(app.name).font(.brand(12)).lineLimit(1).truncationMode(.tail)
+            Text(app.name).font(theme.font(12)).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 6)
-            Text(Format.memory(app.memory)).font(.brand(12, .bold)).monospacedDigit()
+            Text(Format.memory(app.memory)).font(theme.font(12, .bold)).themeDigits(theme)
             Text("\(Int(app.cpu.rounded()))%")
-                .font(.brand(11))
-                .monospacedDigit()
+                .font(theme.font(11))
+                .themeDigits(theme)
                 .foregroundStyle(theme.secondary)
                 .frame(minWidth: 30, alignment: .trailing)
                 .hoverTip("CPU")
@@ -258,7 +257,7 @@ struct SystemView: View {
 
     private func header(_ title: String, ink: Color, @ViewBuilder trailing: () -> some View) -> some View {
         HStack(spacing: 5) {
-            Text(title).font(.brand(12, .bold))
+            Text(title).font(theme.font(12, .bold))
             Spacer(minLength: 4)
             trailing()
         }
@@ -267,15 +266,15 @@ struct SystemView: View {
     }
 
     private func alertPill(_ title: String, level: MenuBarImage.Level, on color: CardColor) -> some View {
-        Text(title).font(.brand(10, .bold))
+        Text(title).font(theme.font(10, .bold))
             .foregroundStyle(theme.alert(level, on: color))
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(theme.ink(color), in: Bento.pill)
+            .background(theme.ink(color), in: theme.pill)
     }
 
     private func placeholder(ink: Color, width: CGFloat? = nil, height: CGFloat) -> some View {
-        Pulse { Bento.pill.fill(ink.opacity(0.18)).frame(width: width, height: height) }
+        Pulse { theme.pill.fill(ink.opacity(0.18)).frame(width: width, height: height) }
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
     }
 }
@@ -286,14 +285,15 @@ struct BigValue: View {
     let unit: String
     let size: CGFloat
     let color: Color
+    @PanelTheme private var theme
 
     var body: some View {
-        (Text(number).font(.brand(size, .display)).kerning(-size * 0.03)
-            + Text(" " + unit).font(.brand(size * 0.42, .display)))
-            .monospacedDigit()
+        (Text(number).font(theme.font(size, .display)).kerning(-size * 0.03)
+            + Text(" " + unit).font(theme.font(size * 0.42, .display)))
+            .themeDigits(theme)
             .foregroundStyle(color)
             .contentTransition(.numericText())
-            .animation(.snappy(duration: 0.3), value: number)
+            .animation(theme.animation(0.3, spring: true), value: number)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
     }
@@ -304,17 +304,7 @@ private struct Meter: View {
     let fraction: Double
     let ink: Color
 
-    var body: some View {
-        GeometryReader { geo in
-            Bento.pill.fill(ink.opacity(0.2))
-                .overlay(alignment: .leading) {
-                    Bento.pill.fill(ink).frame(width: geo.size.width * min(max(fraction, 0), 1))
-                }
-        }
-        .frame(height: 6)
-        .animation(.snappy(duration: 0.3), value: fraction)
-        .accessibilityHidden(true)
-    }
+    var body: some View { ThemedMeter(fraction: fraction, ink: ink, legacyThickness: 6) }
 }
 
 /// Recent CPU readings as a line, 0% at the bottom and 100% at the top.
