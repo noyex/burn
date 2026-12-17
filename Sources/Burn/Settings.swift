@@ -82,6 +82,11 @@ final class Settings {
         didSet { defaults.set(shelfExpanded, forKey: "shelf.expanded") }
     }
 
+    /// The user went back to the classic panel; their saved layout stays on disk for later.
+    var classicPanel: Bool {
+        didSet { defaults.set(classicPanel, forKey: "panel.classic") }
+    }
+
     /// Screenshots older than this are deleted; 0 keeps them until cleared.
     var shelfRetentionDays: Int {
         didSet { defaults.set(shelfRetentionDays, forKey: "shelf.retentionDays") }
@@ -110,6 +115,7 @@ final class Settings {
             defaults.set(tab.rawValue, forKey: "popover.tab")
         }
         shelfExpanded = defaults.bool(forKey: "shelf.expanded")
+        classicPanel = defaults.bool(forKey: "panel.classic")
         resourceAlerts = defaults.object(forKey: "menuBar.resourceAlerts") as? Bool ?? true
         shelfRetentionDays = defaults.object(forKey: "shelf.retentionDays") as? Int ?? 7
         providerOrder = PanelArrangement.order(from: defaults.stringArray(forKey: "panel.providerOrder") ?? [])

@@ -194,7 +194,22 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var panelRows: some View {
-        @Bindable var settings = model.settings
+        // Once a layout exists the user can go back to the classic panel and return, both kept as they were.
+        if model.hasSavedLayout {
+            HStack {
+                Text("Panel")
+                Spacer()
+                PillSegmented(options: [true, false], selection: Binding(
+                    get: { model.layout != nil },
+                    set: { useLayout in
+                        withAnimation(.snappy(duration: 0.25)) {
+                            if useLayout { model.useLayoutPanel() } else { model.useClassicPanel() }
+                        }
+                    }), style: .segmented(theme), compact: true, accessibilityLabel: "Panel") { $0 ? "Layout" : "Classic" }
+            }
+            .frame(height: 32)
+            Divider().opacity(0.6)
+        }
         // Card size presets and order belong to the classic panel; a layout places widgets itself.
         if model.layout == nil {
             classicPanelRows

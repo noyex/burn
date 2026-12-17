@@ -28,6 +28,8 @@ final class AppModel {
     /// Cards wiggle and can be dragged, hidden or resized. Ends when the panel closes.
     var editingPanel = false
     private(set) var layout: LayoutEditorModel?
+    /// A saved or loaded layout exists, so the panel can switch between it and the classic one.
+    private(set) var hasSavedLayout = false
     /// An account group opened in full from a layout widget too small to show every account.
     var layoutDetail: AccountTileID?
 
@@ -79,7 +81,10 @@ final class AppModel {
         shelf = ShelfStore(settings: settings, directory: shelfDirectory)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
         // `start()` loads usage once for whichever panel is shown, so this doesn't fetch it too.
-        if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) { loadLayout(loadingUsage: false) }
+        if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) {
+            hasSavedLayout = true
+            if !settings.classicPanel { loadLayout(loadingUsage: false) }
+        }
     }
 
     /// The live panel stays on its existing layout until the user first opens the editor.
@@ -91,14 +96,33 @@ final class AppModel {
         } ?? LayoutEditorModel(document: migratedPanelLayout(), catalog: panelWidgetCatalog)
         model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
         layout = model
+        hasSavedLayout = true
         if loadingUsage, !fixtureMode { Task { await loadLayoutUsage() } }
     }
 
     /// The "Edit layout" entry of the classic panel: converts it to a layout once, then edits it.
     func openLayoutEditor() {
         editingPanel = false
-        loadLayout()
+        useLayoutPanel()
         layout?.beginEditing()
+    }
+
+    /// Back to the classic panel. The layout is saved first and stays on disk, so choosing the
+    /// layout again (or "Edit layout…") reopens it as it was. Classic preferences were never changed.
+    func useClassicPanel() {
+        layoutDetail = nil
+        if let layout {
+            // Flushes a pending save and leaves editing; no-op on an unchanged layout.
+            layout.endEditing()
+        }
+        layout = nil
+        settings.classicPanel = true
+        shelf.prune()
+    }
+
+    func useLayoutPanel() {
+        settings.classicPanel = false
+        loadLayout()
     }
 
     /// Re-reads `layout.json`, e.g. after a `.burn` import replaced it. Edits not yet written are
@@ -106,7 +130,7 @@ final class AppModel {
     func reloadLayout() {
         layout?.detachFromDisk()
         layout = nil
-        loadLayout()
+        useLayoutPanel()
     }
 
     /// Lets later features (proxy, imports) add sources and library entries to the editor.
