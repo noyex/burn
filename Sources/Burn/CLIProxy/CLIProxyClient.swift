@@ -10,21 +10,33 @@ actor CLIProxyClient {
     nonisolated let endpoint: CLIProxyEndpoint
     private let transport: CLIProxyTransport
     private let secrets: CLIProxySecretStore
-    /// SHA-256 of the last key the proxy rejected. The same key is not sent again: five failures
-    /// ban this client for 30 minutes. A different key (the user stored a new one) clears it.
-    private var rejectedKeyDigest: Data?
-    private var lockedMessage: String?
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let date: @Sendable () -> Date
+    /// SHA-256 of every key the proxy rejected. None is sent again: five failures ban this
+    /// client for 30 minutes. A different key (the user stored a new one) is tried once.
+    private var rejectedKeyDigests: Set<Data> = []
+    /// The proxy's IP ban, which covers every key until it runs out.
+    private var ban: (until: ContinuousClock.Instant, message: String)?
+    /// The last key the proxy accepted. Calls with any other key go out one at a time, so a
+    /// wrong key costs one failed attempt instead of one per queued call.
+    private var acceptedKeyDigest: Data?
+    private var sending = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
 
     init(endpoint: CLIProxyEndpoint, transport: CLIProxyTransport = URLSessionCLIProxyTransport(),
-         secrets: CLIProxySecretStore = KeychainCLIProxySecretStore()) {
+         secrets: CLIProxySecretStore = KeychainCLIProxySecretStore(),
+         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+         date: @escaping @Sendable () -> Date = { .now }) {
         self.endpoint = endpoint
         self.transport = transport
         self.secrets = secrets
+        self.now = now
+        self.date = date
     }
 
     // MARK: - Key
 
-    /// Stores a new management key (from the user) and lifts a previous rejection.
+    /// Stores a management key from the user. An IP ban applies to every key.
     func storeManagementKey(_ key: String, action: CLIProxyUserAction) throws {
         try secrets.setManagementKey(CLIProxyManagementKey.validated(key), for: endpoint)
     }
@@ -35,6 +47,12 @@ actor CLIProxyClient {
 
     func hasManagementKey() -> Bool {
         (try? secrets.managementKey(for: endpoint)) != nil
+    }
+
+    /// True while the proxy's IP ban lasts. Nothing is sent until then, whatever the key.
+    func isLocked() -> Bool {
+        guard let ban else { return false }
+        return now() < ban.until
     }
 
     // MARK: - Reads
@@ -74,7 +92,7 @@ actor CLIProxyClient {
     }
 
     /// Reads the account's limits from its provider, through the proxy (see `CLIProxyQuotaReader`).
-    /// Falls back to the headers the proxy last observed when the live read yields nothing.
+    /// The provider rejecting the account's token ends the read: no fallback call, no old values.
     func quota(for account: CLIProxyAccount) async throws -> CLIProxyQuota {
         let calls = CLIProxyQuotaReader.calls(for: account)
         guard !calls.isEmpty, !account.authIndex.isEmpty else { throw CLIProxyError.quotaUnsupported }
@@ -84,19 +102,18 @@ actor CLIProxyClient {
                 "auth_index": account.authIndex, "method": call.method, "url": call.url, "header": call.headers,
             ]
             if let body = call.body { payload["data"] = body }
-            let requestedAt = Date.now
+            let requestedAt = date()
             let wrapper: [String: Any]
             do {
                 wrapper = try object(try await authorized("POST", "/v8/management/requests/api-call", json: payload).body)
             } catch let error as CLIProxyError {
-                // The proxy could not make the call (e.g. 400: no token for this account). Try the
-                // next call or the observed headers; key, connection and lockout errors still throw.
+                // Try the alternate provider route for call failures. Management failures still throw.
                 guard case .http = error else { throw error }
                 lastError = error
                 continue
             }
             let status = jsonDouble(wrapper["status_code"]).map { Int($0) } ?? 0
-            if status == 401 || status == 403 { lastError = .accountUnauthorized; continue }
+            if status == 401 || status == 403 { throw CLIProxyError.accountUnauthorized }
             guard status == 200 else { lastError = .upstream(status); continue }
             guard let text = wrapper["body"] as? String,
                   let inner = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
@@ -106,7 +123,6 @@ actor CLIProxyClient {
             }
             lastError = .badResponse
         }
-        if let observed = CLIProxyQuotaReader.observed(account) { return observed }
         throw lastError ?? CLIProxyError.badResponse
     }
 
@@ -261,11 +277,19 @@ actor CLIProxyClient {
 
     private func authorized(_ method: String, _ path: String, query: [(String, String)] = [],
                             body: Data? = nil, headers extra: [String: String] = [:]) async throws -> CLIProxyHTTPResponse {
-        guard let stored = try secrets.managementKey(for: endpoint) else { throw CLIProxyError.missingKey }
-        let key = try CLIProxyManagementKey.validated(stored)
-        let digest = Data(SHA256.hash(data: Data(key.utf8)))
-        if let rejected = rejectedKeyDigest, rejected == digest {
-            throw lockedMessage.map(CLIProxyError.locked) ?? CLIProxyError.unauthorized
+        let stored = try secrets.managementKey(for: endpoint)
+        let gated = acceptedKeyDigest == nil || stored.map(Self.digest) != acceptedKeyDigest
+        if gated { await enterGate() }
+        defer { if gated { leaveGate() } }
+        try Task.checkCancellation()
+        // Read again: the key may have changed while this call waited for the previous answer.
+        guard let current = try secrets.managementKey(for: endpoint) else { throw CLIProxyError.missingKey }
+        let key = try CLIProxyManagementKey.validated(current)
+        let digest = Self.digest(key)
+        if rejectedKeyDigests.contains(digest) { throw CLIProxyError.unauthorized }
+        if let ban {
+            if now() < ban.until { throw CLIProxyError.locked(ban.message) }
+            self.ban = nil
         }
         var headers = extra
         headers["Authorization"] = "Bearer \(key)"
@@ -274,17 +298,17 @@ actor CLIProxyClient {
         let response = try await transport.send(request)
         switch response.status {
         case 200..<300:
+            acceptedKeyDigest = digest
             return response
         case 401:
-            rejectedKeyDigest = digest
-            lockedMessage = nil
+            rejectedKeyDigests.insert(digest)
+            if acceptedKeyDigest == digest { acceptedKeyDigest = nil }
             throw CLIProxyError.unauthorized
         case 403:
             let message = CLIProxyError.serverMessage(response.body)
             if message.contains("key not set") { throw CLIProxyError.managementKeyNotSet }
-            if message.contains("banned") {
-                rejectedKeyDigest = digest
-                lockedMessage = message
+            if message.hasPrefix("IP banned") {
+                ban = (now() + Self.banDuration(message), message)
                 throw CLIProxyError.locked(message)
             }
             throw CLIProxyError.forbidden(message.isEmpty ? "CLIProxyAPI refused the request" : message)
@@ -297,6 +321,39 @@ actor CLIProxyClient {
         default:
             throw CLIProxyError.http(response.status, CLIProxyError.serverMessage(response.body))
         }
+    }
+
+    private func enterGate() async {
+        if sending {
+            await withCheckedContinuation { waiting.append($0) }
+        } else {
+            sending = true
+        }
+    }
+
+    /// Hands the gate to the next waiting call, which then checks this call's outcome first.
+    private func leaveGate() {
+        if waiting.isEmpty { sending = false } else { waiting.removeFirst().resume() }
+    }
+
+    private static func digest(_ key: String) -> Data {
+        Data(SHA256.hash(data: Data(key.trimmingCharacters(in: .whitespacesAndNewlines).utf8)))
+    }
+
+    /// How long an IP ban lasts. v8.1.28 reports the remaining time as a Go duration rounded to
+    /// whole seconds (`29m59s`, `45s`); anything else counts as the full 30 minutes.
+    static func banDuration(_ message: String) -> Duration {
+        let full = Duration.seconds(1800)
+        guard let suffix = message.components(separatedBy: "Try again in ").dropFirst().first,
+              let match = suffix.wholeMatch(of: /(?:([0-9]{1,2})m)?([0-9]{1,2})s/),
+              let seconds = Int(match.2), seconds < 60
+        else { return full }
+        var minutes = 0
+        if let raw = match.1 {
+            guard let value = Int(raw), value <= 30 else { return full }
+            minutes = value
+        }
+        return .seconds(minutes * 60 + seconds + 1)
     }
 
     private func object(_ data: Data) throws -> [String: Any] {

@@ -18,12 +18,12 @@ struct CLIProxyIntegrationTests {
     final class Opened: @unchecked Sendable { var urls: [URL] = [] }
 
     func environment(secrets: FakeCLIProxySecrets, service: FakeService = FakeService(),
-                     opened: Opened = Opened(), running: Bool = true) -> CLIProxyEnvironment {
+                     opened: Opened = Opened(), running: Bool = true, clock: TestClock = TestClock()) -> CLIProxyEnvironment {
         let transport = fake
         let defaults = UserDefaults(suiteName: "burn.tests.cliproxy.\(UUID().uuidString)")!
         return CLIProxyEnvironment(
             configHint: { nil },
-            probe: { $0 == .standard && running },
+            probe: { $0 == .standard && running && !transport.down },
             makeClient: { CLIProxyClient(endpoint: $0, transport: transport, secrets: secrets) },
             service: service,
             openURL: { opened.urls.append($0) },
@@ -31,7 +31,8 @@ struct CLIProxyIntegrationTests {
             createConfig: { _, _ in },
             defaults: defaults,
             pollInterval: .milliseconds(5),
-            loginTimeout: .seconds(2))
+            loginTimeout: .seconds(2),
+            now: { clock.now })
     }
 
     func serveConnected() {
@@ -39,7 +40,8 @@ struct CLIProxyIntegrationTests {
         fake.on("GET /v8/management/credentials", .init(body: CLIProxyFixtures.credentials))
         fake.on("GET /v8/management/config/routing", .init(headers: ["ETag": "\"v1\""],
                                                            body: ["strategy": "fill-first", "session-affinity": false]))
-        // Live reads fail in the proxy, so limits come from the observed headers.
+        // Live reads fail in the proxy, so limits come from the observed headers while they are
+        // recent (the test clock stands a minute after the Codex observation).
         fake.on("POST /v8/management/requests/api-call", .init(status: 400, body: ["error": "no token"]))
     }
 
@@ -156,7 +158,7 @@ struct CLIProxyIntegrationTests {
         _ = try await cache.quota(for: account, read: read)
         _ = try await cache.quota(for: account, read: read)
         #expect(count.n == 1)
-        await cache.keep(nil)
+        await cache.reset(connection: 1)
         _ = try await cache.quota(for: account, read: read)
         #expect(count.n == 2)
     }

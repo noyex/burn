@@ -57,11 +57,6 @@ struct CLIProxySettingsView: View {
         .onChange(of: controller.routing) { _, _ in
             syncRoutingDraft()
         }
-        .onDisappear {
-            if controller.login?.phase == .starting || controller.login?.phase == .waiting {
-                controller.cancelLogin()
-            }
-        }
     }
 
     private var header: some View {
@@ -305,7 +300,7 @@ struct CLIProxySettingsView: View {
                     .buttonStyle(PillButtonStyle(prominent: true))
                     .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text("Stored in macOS Keychain for this loopback address only.")
+            Text("Stored in macOS Keychain for this loopback address only. Once connected, Burn asks each account's provider for its limits through the proxy, about every 10 minutes.")
                 .font(.brand(10))
                 .foregroundStyle(theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)

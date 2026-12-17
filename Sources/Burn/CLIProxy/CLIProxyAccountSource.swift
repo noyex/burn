@@ -61,35 +61,105 @@ enum CLIProxyAccountError: LocalizedError, Equatable {
     }
 }
 
-/// Keeps live quota reads (which cost the proxy an upstream request) to a slow cadence. Between
-/// reads the last live value stands, or the proxy's observed headers when they are newer.
+/// Keeps live quota reads (each costs the proxy an upstream request) to a slow cadence, for one
+/// connection at a time. Failures are kept too, so a rejected account or a failing provider is
+/// not asked again on every refresh, and a failure surfaces instead of an older value passing
+/// for a current one.
+///
+/// The proxy's observed headers stand in only while they are recent and newer than what Burn
+/// read itself. A rejected token beats every observation made before it.
 actor CLIProxyQuotaCache {
-    private let interval: TimeInterval
-    private let now: @Sendable () -> Date
-    private var live: [String: CLIProxyQuota] = [:]
+    private struct Live {
+        let quota: CLIProxyQuota
+        let at: Date
+    }
 
-    init(interval: TimeInterval = 600, now: @escaping @Sendable () -> Date = { .now }) {
+    private struct Failure {
+        let error: CLIProxyError
+        let at: Date
+    }
+
+    private let interval: TimeInterval
+    private let retryInterval: TimeInterval
+    private let now: @Sendable () -> Date
+    private var live: [String: Live] = [:]
+    private var failures: [String: Failure] = [:]
+    private var connection = 0
+
+    init(interval: TimeInterval = 600, retryInterval: TimeInterval = 60,
+         now: @escaping @Sendable () -> Date = { .now }) {
         self.interval = interval
+        self.retryInterval = retryInterval
         self.now = now
     }
 
-    func quota(for account: CLIProxyAccount,
+    func quota(for account: CLIProxyAccount, connection: Int? = nil,
                read: @Sendable (CLIProxyAccount) async throws -> CLIProxyQuota) async throws -> CLIProxyQuota {
+        let started = connection ?? self.connection
+        // A newer connection may arrive before its reset does; an older one is over.
+        if started > self.connection { reset(connection: started) }
+        guard started == self.connection else { throw CancellationError() }
         let key = CLIProxyAccounts.key(account)
-        if let cached = live[key], now().timeIntervalSince(cached.fetchedAt) < interval {
-            if let observed = CLIProxyQuotaReader.observed(account), observed.fetchedAt > cached.fetchedAt {
-                return observed
-            }
-            return cached
+        let time = now()
+        let observed = CLIProxyQuotaReader.observed(account).flatMap {
+            time.timeIntervalSince($0.fetchedAt) < interval ? $0 : nil
         }
-        let quota = try await read(account)
-        if quota.source == .live { live[key] = quota }
-        return quota
+        if let failure = failures[key], time.timeIntervalSince(failure.at) < wait(after: failure.error) {
+            if let fallback = fallback(observed, after: failure, key: key) { return fallback }
+            throw failure.error
+        }
+        if let cached = live[key], time.timeIntervalSince(cached.at) < interval {
+            if let observed, observed.fetchedAt > cached.quota.fetchedAt { return observed }
+            return cached.quota
+        }
+        do {
+            let quota = try await read(account)
+            guard started == self.connection else { throw CancellationError() }
+            failures[key] = nil
+            if quota.source == .live { live[key] = Live(quota: quota, at: now()) }
+            return quota
+        } catch let error as CLIProxyError {
+            guard started == self.connection else { throw CancellationError() }
+            switch error {
+            case .unauthorized, .locked, .missingKey, .invalidKey:
+                // The management key's problem, not the account's. The controller handles it.
+                throw error
+            default:
+                break
+            }
+            let failure = Failure(error: error, at: now())
+            failures[key] = failure
+            if error == .accountUnauthorized { live[key] = nil }
+            if let fallback = fallback(observed, after: failure, key: key) { return fallback }
+            throw error
+        }
     }
 
-    /// Forgets accounts the proxy no longer lists, and everything after a key or endpoint change.
-    func keep(_ keys: Set<String>?) {
-        guard let keys else { live = [:]; return }
+    private func wait(after error: CLIProxyError) -> TimeInterval {
+        error == .accountUnauthorized ? interval : retryInterval
+    }
+
+    private func fallback(_ observed: CLIProxyQuota?, after failure: Failure, key: String) -> CLIProxyQuota? {
+        guard let observed else { return nil }
+        if failure.error == .accountUnauthorized { return observed.fetchedAt > failure.at ? observed : nil }
+        return observed.fetchedAt > (live[key]?.quota.fetchedAt ?? .distantPast) ? observed : nil
+    }
+
+    /// Forgets accounts the proxy no longer lists.
+    func keep(_ keys: Set<String>) {
         live = live.filter { keys.contains($0.key) }
+        failures = failures.filter { keys.contains($0.key) }
+    }
+
+    /// Starts over for a new endpoint or key; reads still running for the old one are dropped.
+    func reset(connection: Int) {
+        self.connection = max(self.connection, connection)
+        live = [:]
+        failures = [:]
+    }
+
+    /// After a sign-in, an account rejected before is read again right away.
+    func forgetFailures() {
+        failures = [:]
     }
 }
