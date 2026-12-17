@@ -68,15 +68,15 @@ struct PopoverView: View {
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
-                        // The tab the user came from: the dashboard, or the Usage cards.
-                        let onDashboard = model.settings.tab == .dashboard
+                        // The screen Theme Studio edits, else the tab the user came from.
+                        let onDashboard = ThemeStore.shared.previewScreen.map { $0 == .dashboard } ?? (model.settings.tab == .dashboard)
                         VStack(alignment: .leading, spacing: Bento.gap) {
                             IconSwitcher(selection: .constant(onDashboard ? .dashboard : .usage)).padding(.bottom, 2)
                             if onDashboard {
                                 DashboardView(model: model, visible: model.popoverVisible) {}
                                     .themeScope(.init(screen: .dashboard))
                             } else {
-                                VStack(alignment: .leading, spacing: Bento.gap) { usage }
+                                VStack(alignment: .leading, spacing: usageGap) { usage }
                                     .themeScope(.init(screen: .usage))
                             }
                         }
@@ -126,6 +126,7 @@ struct PopoverView: View {
             guard !visible else { return }
             var instant = Transaction()
             instant.disablesAnimations = true
+            ThemeStore.shared.clearHover()
             withTransaction(instant) {
                 showingSettings = false
                 pickingTheme = false
@@ -133,6 +134,12 @@ struct PopoverView: View {
                 confirmingClear = false
             }
         }
+    }
+
+    /// Space between the Usage cards: the draft's while the preview next to Settings shows one.
+    private var usageGap: CGFloat {
+        let look = (previewShown ? ThemeStore.shared.preview?.look : nil) ?? ThemeStore.shared.theme
+        return look.resolved(screen: .usage).gap
     }
 
     /// Day or night when the user picked one for Burn, else the system's.
@@ -232,7 +239,7 @@ struct PopoverView: View {
             SignInBlock().themeWidget(.notice).reveal(visible, index: 0)
         } else {
             if !cards.isEmpty {
-                CardGrid(rows: rows, spacing: Bento.gap) {
+                CardGrid(rows: rows, spacing: usageGap) {
                     ForEach(cards) { p in
                         card(p, size: sizes[p] ?? .m)
                             .reveal(visible, index: rows.firstIndex { $0.contains(p) } ?? 0)
