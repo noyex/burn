@@ -276,25 +276,87 @@ fn antigravity_falls_back_to_model_quotas() {
 }
 
 #[test]
-fn expired_account_token_falls_back_to_observed() {
+fn upstream_rejection_ends_the_read_without_observed_values() {
     let fake = Fake::default();
     let list = accounts(&fake);
     fake.on("POST /v8/management/requests/api-call", vec![ok(json!({"status_code": 401, "body": "{}"}))]);
-    let q = client(&fake).quota(&list[1]).unwrap();
-    assert_eq!(q.source, QuotaSource::Observed);
-    assert!((q.windows[0].percent - 23.0).abs() < 1e-9);
-    assert_eq!(q.windows[0].resets_at, Some(1_797_990_000_000));
+    assert_eq!(client(&fake).quota(&list[1]).unwrap_err(), CliProxyError::AccountUnauthorized);
     assert_eq!(client(&fake).quota(&list[3]).unwrap_err(), CliProxyError::QuotaUnsupported);
 
+    // Antigravity has a second route; a rejected token is not tried on it.
+    let antigravity = Fake::default();
+    antigravity.on("POST /v8/management/requests/api-call", vec![ok(json!({"status_code": 403, "body": "{}"}))]);
+    assert_eq!(client(&antigravity).quota(&list[2]).unwrap_err(), CliProxyError::AccountUnauthorized);
+    assert_eq!(antigravity.requests().len(), 1);
+
+    // The proxy failing the call is a plain failure; the app decides about observed values.
     let other = Fake::default();
     other.on("POST /v8/management/requests/api-call", vec![status(400, json!({"error": "auth token not found"}))]);
-    assert_eq!(client(&other).quota(&list[1]).unwrap().source, QuotaSource::Observed);
+    assert!(matches!(client(&other).quota(&list[1]).unwrap_err(), CliProxyError::Http(400, _)));
 
     let codex = observed_quota(&list[0]).unwrap();
     assert_eq!(codex.plan.as_deref(), Some("Pro"));
     assert_eq!(codex.windows[0].resets_at, Some(list[0].quota_observed_at.unwrap() + 600_000));
     assert_eq!(codex.windows[1].resets_at, Some(1_798_000_000_000));
     assert!(observed_quota(&list[2]).is_none());
+}
+
+#[test]
+fn ip_ban_holds_for_every_key_and_lifts_on_time() {
+    let fake = Fake::default();
+    let msg = "IP banned due to too many failed attempts. Try again in 1m30s";
+    fake.on("GET /v8/management/credentials", vec![status(403, json!({ "error": msg })), ok(json!({"files": []}))]);
+    let start = std::time::Instant::now();
+    let offset = Arc::new(Mutex::new(std::time::Duration::ZERO));
+    let clock = offset.clone();
+    let c = Client::with_clock(
+        Endpoint::default(),
+        fake.clone(),
+        MemorySecretStore::with_key("right", Endpoint::default()),
+        move || start + *clock.lock().unwrap(),
+    );
+    assert_eq!(c.accounts().unwrap_err(), CliProxyError::Locked(msg.into()));
+    assert!(c.is_locked());
+    // A new key does not lift an IP ban.
+    c.store_management_key("another", &action()).unwrap();
+    *offset.lock().unwrap() = std::time::Duration::from_secs(90);
+    assert_eq!(c.accounts().unwrap_err(), CliProxyError::Locked(msg.into()));
+    assert_eq!(fake.requests().len(), 1);
+
+    *offset.lock().unwrap() = std::time::Duration::from_secs(92);
+    assert!(!c.is_locked());
+    assert!(c.accounts().unwrap().is_empty());
+    assert_eq!(fake.requests().len(), 2);
+    assert_eq!(fake.last().header("Authorization"), Some("Bearer another"));
+}
+
+#[test]
+fn refusal_is_not_a_ban_or_a_rejection() {
+    let fake = Fake::default();
+    fake.on("GET /v8/management/credentials", vec![status(403, json!({"error": "remote management disabled"}))]);
+    fake.on("GET /v8/management/server/server-id", vec![ok(json!({"server-id": "x"}))]);
+    let c = client(&fake);
+    assert_eq!(c.accounts().unwrap_err(), CliProxyError::Forbidden("remote management disabled".into()));
+    assert!(!c.is_locked());
+    c.server_info().unwrap();
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[test]
+fn concurrent_calls_with_a_rejected_key_cost_one_attempt() {
+    let fake = Fake::default();
+    fake.on("GET /v8/management/credentials", vec![status(401, json!({"error": "invalid management key"}))]);
+    let c = Arc::new(client(&fake));
+    let threads: Vec<_> = (0..6)
+        .map(|_| {
+            let c = c.clone();
+            std::thread::spawn(move || c.accounts().unwrap_err())
+        })
+        .collect();
+    for thread in threads {
+        assert_eq!(thread.join().unwrap(), CliProxyError::Unauthorized);
+    }
+    assert_eq!(fake.requests().len(), 1);
 }
 
 #[test]

@@ -12,22 +12,84 @@ final class FakeCLIProxyTransport: CLIProxyTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var replies: [String: [Reply]] = [:]
+    private var handler: ((CLIProxyHTTPRequest) -> Reply?)?
     private var _requests: [CLIProxyHTTPRequest] = []
+    private var _down = false
+    private var _refused = 0
+    private var held: Set<String> = []
+    private var parked: [String: [CheckedContinuation<Void, Never>]] = [:]
 
     var requests: [CLIProxyHTTPRequest] { lock.withLock { _requests } }
+    /// Requests that found nothing listening (sent while `down`).
+    var refused: Int { lock.withLock { _refused } }
+
+    /// While down, every request fails as if nothing listened, and none is recorded.
+    var down: Bool {
+        get { lock.withLock { _down } }
+        set { lock.withLock { _down = newValue } }
+    }
 
     /// Queues replies for a route; the last one repeats.
     func on(_ route: String, _ reply: Reply...) {
         lock.withLock { replies[route, default: []].append(contentsOf: reply) }
     }
 
+    /// Answers before the queued replies when it returns one (per account, per port).
+    func handle(_ body: @escaping (CLIProxyHTTPRequest) -> Reply?) {
+        lock.withLock { handler = body }
+    }
+
+    /// Requests whose route starts with `prefix` (`"GET :8317/v8/..."` or `"GET /v8/..."`) wait
+    /// until `release`.
+    func hold(_ prefix: String) { _ = lock.withLock { held.insert(prefix) } }
+
+    func release(_ prefix: String) {
+        let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+            held.remove(prefix)
+            return parked.removeValue(forKey: prefix) ?? []
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    func parkedCount(_ prefix: String) -> Int { lock.withLock { parked[prefix]?.count ?? 0 } }
+
+    /// Waits (bounded) until a held request arrived.
+    func waitUntilParked(_ prefix: String) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while parkedCount(prefix) == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func count(_ route: String) -> Int {
+        requests.filter { "\($0.method) \($0.url.path)" == route }.count
+    }
+
     func send(_ request: CLIProxyHTTPRequest) async throws -> CLIProxyHTTPResponse {
+        let route = "\(request.method) \(request.url.path)"
+        let ported = "\(request.method) :\(request.url.port ?? 0)\(request.url.path)"
+        let isDown = lock.withLock {
+            if _down { _refused += 1 }
+            return _down
+        }
+        if isDown { throw CLIProxyError.notRunning }
+        let prefix = lock.withLock { held.first { route.hasPrefix($0) || ported.hasPrefix($0) } }
+        if let prefix {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let parkedNow = lock.withLock {
+                    guard held.contains(prefix) else { return false }
+                    parked[prefix, default: []].append(continuation)
+                    return true
+                }
+                if !parkedNow { continuation.resume() }
+            }
+        }
         let reply: Reply? = lock.withLock {
             _requests.append(request)
-            let key = "\(request.method) \(request.url.path)"
-            guard var queue = replies[key], !queue.isEmpty else { return nil }
+            if let reply = handler?(request) { return reply }
+            guard var queue = replies[route], !queue.isEmpty else { return nil }
             let next = queue.count > 1 ? queue.removeFirst() : queue[0]
-            replies[key] = queue
+            replies[route] = queue
             return next
         }
         guard let reply else { throw CLIProxyError.notRunning }
@@ -42,6 +104,30 @@ final class FakeCLIProxyTransport: CLIProxyTransport, @unchecked Sendable {
     func lastJSON() -> [String: Any]? {
         guard let body = requests.last?.body else { return nil }
         return (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+    }
+
+    static func json(_ request: CLIProxyHTTPRequest) -> [String: Any]? {
+        request.body.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+    }
+}
+
+/// A clock tests move by hand.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+    private let start = ContinuousClock.now
+    private var offset: Duration = .zero
+
+    init(_ date: Date = Date(timeIntervalSince1970: 1_797_501_600)) { self.date = date }
+
+    var now: Date { lock.withLock { date } }
+    var instant: ContinuousClock.Instant { lock.withLock { start + offset } }
+
+    func advance(_ seconds: TimeInterval) {
+        lock.withLock {
+            date = date.addingTimeInterval(seconds)
+            offset += .milliseconds(Int(seconds * 1000))
+        }
     }
 }
 
@@ -59,6 +145,7 @@ final class FakeCLIProxySecrets: CLIProxySecretStore, @unchecked Sendable {
         lock.withLock { keys[endpoint] = valid }
     }
     func removeManagementKey(for endpoint: CLIProxyEndpoint) throws { _ = lock.withLock { keys.removeValue(forKey: endpoint) } }
+    func set(_ key: String, for endpoint: CLIProxyEndpoint) { lock.withLock { keys[endpoint] = key } }
 }
 
 enum CLIProxyFixtures {

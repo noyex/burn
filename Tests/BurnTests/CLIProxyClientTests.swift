@@ -67,6 +67,78 @@ struct CLIProxyClientTests {
         await #expect(throws: CLIProxyError.managementUnavailable) { try await c2.serverInfo() }
     }
 
+    @Test func concurrentCallsWithAnUntestedKeyCostOneFailedAttempt() async throws {
+        fake.on("GET /v8/management/credentials", .init(status: 401, body: ["error": "invalid management key"]))
+        let c = client(key: "wrong")
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<6 {
+                group.addTask {
+                    await #expect(throws: CLIProxyError.unauthorized) { try await c.accounts() }
+                }
+            }
+        }
+        #expect(fake.requests.count == 1)
+    }
+
+    @Test func acceptedKeyIsNotSerialized() async throws {
+        fake.on("GET /v8/management/server/server-id", .init(body: ["server-id": "x"]))
+        fake.on("GET /v8/management/credentials", .init(body: ["files": []]))
+        let c = client()
+        _ = try await c.serverInfo()
+        fake.hold("GET /v8/management/credentials")
+        let slow = Task { try await c.accounts() }
+        await fake.waitUntilParked("GET /v8/management/credentials")
+        // A verified key does not wait behind a slow call.
+        _ = try await c.serverInfo()
+        fake.release("GET /v8/management/credentials")
+        _ = try await slow.value
+        #expect(fake.count("GET /v8/management/server/server-id") == 2)
+    }
+
+    @Test func ipBanIsHonouredForEveryKeyAndLiftsOnTime() async throws {
+        let clock = TestClock()
+        let secrets = FakeCLIProxySecrets("right")
+        let c = CLIProxyClient(endpoint: .standard, transport: fake, secrets: secrets, now: { clock.instant })
+        let banned = "IP banned due to too many failed attempts. Try again in 1m30s"
+        fake.on("GET /v8/management/credentials", .init(status: 403, body: ["error": banned]), .init(body: ["files": []]))
+        await #expect(throws: CLIProxyError.locked(banned)) { try await c.accounts() }
+        #expect(await c.isLocked())
+
+        // A new key does not lift an IP ban; nothing is sent until it runs out.
+        try await c.storeManagementKey("another", action: CLIProxyUserAction("test"))
+        clock.advance(90)
+        await #expect(throws: CLIProxyError.locked(banned)) { try await c.accounts() }
+        #expect(fake.requests.count == 1)
+
+        clock.advance(2)
+        #expect(await !c.isLocked())
+        #expect(try await c.accounts().isEmpty)
+        #expect(fake.requests.count == 2)
+        #expect(fake.requests.last?.headers["Authorization"] == "Bearer another")
+    }
+
+    @Test func rejectionAndBanAreToldApart() async throws {
+        fake.on("GET /v8/management/credentials",
+                .init(status: 403, body: ["error": "remote management disabled"]))
+        let c = client()
+        await #expect(throws: CLIProxyError.forbidden("remote management disabled")) { try await c.accounts() }
+        #expect(await !c.isLocked())
+        // A refusal that is not a ban leaves the key usable.
+        fake.on("GET /v8/management/server/server-id", .init(body: ["server-id": "x"]))
+        _ = try await c.serverInfo()
+        #expect(fake.requests.count == 2)
+    }
+
+    @Test func banDurationFollowsTheProxyMessage() {
+        let prefix = "IP banned due to too many failed attempts. Try again in "
+        #expect(CLIProxyClient.banDuration(prefix + "29m59s") == .seconds(1800))
+        #expect(CLIProxyClient.banDuration(prefix + "45s") == .seconds(46))
+        #expect(CLIProxyClient.banDuration(prefix + "0s") == .seconds(1))
+        #expect(CLIProxyClient.banDuration(prefix + "31m0s") == .seconds(1800))
+        #expect(CLIProxyClient.banDuration(prefix + "1h0m0s") == .seconds(1800))
+        #expect(CLIProxyClient.banDuration("IP banned") == .seconds(1800))
+    }
+
     // MARK: Accounts and models
 
     @Test func accountsKeepOnlyNonSecretFields() async throws {
@@ -156,20 +228,26 @@ struct CLIProxyClientTests {
         #expect(data.contains("proj-42"))
     }
 
-    @Test func expiredAccountTokenFallsBackToObservedSignals() async throws {
+    @Test func upstreamRejectionEndsTheReadWithoutObservedValues() async throws {
         let account = try await accounts()[1]
         fake.on("POST /v8/management/requests/api-call", .init(body: ["status_code": 401, "body": "{}"]))
-        let quota = try await client().quota(for: account)
-        #expect(quota.source == .observed)
-        #expect(quota.windows.map(\.id) == ["5h", "week"])
-        #expect(abs(quota.windows[0].percent - 23) < 0.001)
-        #expect(quota.windows[0].resetsAt == Date(timeIntervalSince1970: 1_797_990_000))
+        await #expect(throws: CLIProxyError.accountUnauthorized) { try await client().quota(for: account) }
 
+        // Antigravity has a second route; a rejected token must not be tried on it.
+        let antigravity = try await accounts()[2]
+        let before = fake.count("POST /v8/management/requests/api-call")
+        fake.on("POST /v8/management/requests/api-call", .init(body: ["status_code": 403, "body": "{}"]))
+        await #expect(throws: CLIProxyError.accountUnauthorized) { try await client().quota(for: antigravity) }
+        #expect(fake.count("POST /v8/management/requests/api-call") == before + 1)
+
+        // The proxy failing the call is a plain failure too: the cache decides about observed values.
         let other = FakeCLIProxyTransport()
         other.on("GET /v8/management/credentials", .init(body: CLIProxyFixtures.credentials))
         other.on("POST /v8/management/requests/api-call", .init(status: 400, body: ["error": "auth token not found"]))
         let c2 = CLIProxyClient(endpoint: .standard, transport: other, secrets: FakeCLIProxySecrets("k"))
-        #expect(try await c2.quota(for: try await c2.accounts()[1]).source == .observed)
+        await #expect(throws: CLIProxyError.http(400, "auth token not found")) {
+            try await c2.quota(for: try await c2.accounts()[1])
+        }
 
         let unknown = try await accounts()[3]
         await #expect(throws: CLIProxyError.quotaUnsupported) { try await client().quota(for: unknown) }

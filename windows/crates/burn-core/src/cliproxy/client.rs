@@ -8,7 +8,9 @@ use super::transport::{Request, Response, Transport};
 use crate::limits::http::{json_f64, now_ms};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Sign-in hosts per provider, from CLIProxyAPI's OAuth constants. A local process posing as the
 /// proxy cannot make Burn open anything else.
@@ -17,9 +19,11 @@ const LOGIN_HOSTS: &[(&str, &str)] =
 
 #[derive(Default)]
 struct Rejection {
-    /// SHA-256 of the last key the proxy rejected; it is not sent again.
-    digest: Option<[u8; 32]>,
-    locked: Option<String>,
+    /// SHA-256 of every key the proxy rejected. None is sent again: five failures ban this client
+    /// for 30 minutes. A different key (the user stored a new one) is tried once.
+    digests: HashSet<[u8; 32]>,
+    /// The proxy's IP ban, which covers every key until it runs out.
+    ban: Option<(Instant, String)>,
 }
 
 pub struct Client<T: Transport, S: SecretStore> {
@@ -27,16 +31,26 @@ pub struct Client<T: Transport, S: SecretStore> {
     transport: T,
     secrets: S,
     rejection: Mutex<Rejection>,
+    now: Box<dyn Fn() -> Instant + Send + Sync>,
 }
 
 impl<T: Transport, S: SecretStore> Client<T, S> {
     pub fn new(endpoint: Endpoint, transport: T, secrets: S) -> Self {
-        Client { endpoint, transport, secrets, rejection: Mutex::new(Rejection::default()) }
+        Self::with_clock(endpoint, transport, secrets, Instant::now)
+    }
+
+    pub fn with_clock(
+        endpoint: Endpoint,
+        transport: T,
+        secrets: S,
+        now: impl Fn() -> Instant + Send + Sync + 'static,
+    ) -> Self {
+        Client { endpoint, transport, secrets, rejection: Mutex::new(Rejection::default()), now: Box::new(now) }
     }
 
     // Key
 
-    /// Stores a new management key from the user and lifts a previous rejection.
+    /// Stores a management key from the user. An IP ban applies to every key.
     pub fn store_management_key(&self, key: &str, _action: &UserAction) -> Result<(), CliProxyError> {
         self.secrets.set_management_key(&validate_key(key)?, &self.endpoint)?;
         Ok(())
@@ -49,6 +63,11 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
 
     pub fn has_management_key(&self) -> bool {
         matches!(self.secrets.management_key(&self.endpoint), Ok(Some(_)))
+    }
+
+    /// True while the proxy's IP ban lasts. Nothing is sent until then, whatever the key.
+    pub fn is_locked(&self) -> bool {
+        self.rejection.lock().unwrap().ban.as_ref().is_some_and(|(until, _)| (self.now)() < *until)
     }
 
     // Reads
@@ -95,8 +114,7 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
         Ok(list(&j, "models").iter().filter_map(Model::from_json).collect())
     }
 
-    /// Reads the account's limits from its provider through the proxy, falling back to the
-    /// headers the proxy last observed when the live read yields nothing.
+    /// Reads the account's limits from its provider through the proxy.
     pub fn quota(&self, account: &Account) -> Result<Quota, CliProxyError> {
         let calls = quota::quota_calls(account);
         if calls.is_empty() || account.auth_index.is_empty() {
@@ -108,8 +126,7 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
             let wrapper = match self.call_json("POST", "/v8/management/requests/api-call", &[], api_call(account, call))
             {
                 Ok(r) => object(&r)?,
-                // The proxy could not make the call (e.g. 400: no token for this account). Try the
-                // next call or the observed headers; key, connection and lockout errors still return.
+                // Try the alternate provider route for call failures. Management failures still return.
                 Err(e @ CliProxyError::Http(..)) => {
                     last = e;
                     continue;
@@ -118,10 +135,7 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
             };
             match quota::upstream_status(&wrapper) {
                 200 => {}
-                401 | 403 => {
-                    last = CliProxyError::AccountUnauthorized;
-                    continue;
-                }
+                401 | 403 => return Err(CliProxyError::AccountUnauthorized),
                 code => {
                     last = CliProxyError::Upstream(code);
                     continue;
@@ -133,7 +147,7 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
             }
             last = CliProxyError::BadResponse;
         }
-        quota::observed_quota(account).ok_or(last)
+        Err(last)
     }
 
     pub fn routing(&self) -> Result<Routing, CliProxyError> {
@@ -362,14 +376,20 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
         body: Option<Vec<u8>>,
         mut headers: Vec<(String, String)>,
     ) -> Result<Response, CliProxyError> {
+        // Held for the whole call: a queued call sees the previous answer before it sends the
+        // same key, so a wrong key costs one failed attempt instead of one per caller.
+        let mut rejection = self.rejection.lock().unwrap();
         let key = validate_key(&self.secrets.management_key(&self.endpoint)?.ok_or(CliProxyError::MissingKey)?)?;
         let digest: [u8; 32] = Sha256::digest(key.as_bytes()).into();
-        {
-            let rejection = self.rejection.lock().unwrap();
-            if rejection.digest == Some(digest) {
-                return Err(rejection.locked.clone().map(CliProxyError::Locked).unwrap_or(CliProxyError::Unauthorized));
-            }
+        if rejection.digests.contains(&digest) {
+            return Err(CliProxyError::Unauthorized);
         }
+        if let Some((until, message)) = &rejection.ban
+            && (self.now)() < *until
+        {
+            return Err(CliProxyError::Locked(message.clone()));
+        }
+        rejection.ban = None;
         headers.push(("Authorization".into(), format!("Bearer {key}")));
         headers.push(("Accept".into(), "application/json".into()));
         let request = Request { method, url: self.endpoint.url(path, query), headers, body };
@@ -377,7 +397,7 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
         match r.status {
             200..=299 => Ok(r),
             401 => {
-                *self.rejection.lock().unwrap() = Rejection { digest: Some(digest), locked: None };
+                rejection.digests.insert(digest);
                 Err(CliProxyError::Unauthorized)
             }
             403 => {
@@ -385,8 +405,8 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
                 if m.contains("key not set") {
                     return Err(CliProxyError::ManagementKeyNotSet);
                 }
-                if m.contains("banned") {
-                    *self.rejection.lock().unwrap() = Rejection { digest: Some(digest), locked: Some(m.clone()) };
+                if m.starts_with("IP banned") {
+                    rejection.ban = Some(((self.now)() + ban_duration(&m), m.clone()));
                     return Err(CliProxyError::Locked(m));
                 }
                 Err(CliProxyError::Forbidden(if m.is_empty() { "CLIProxyAPI refused the request".into() } else { m }))
@@ -400,6 +420,23 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
             code => Err(CliProxyError::Http(code, server_message(&r.body))),
         }
     }
+}
+
+/// How long an IP ban lasts. v8.1.28 reports the remaining time as a Go duration rounded to whole
+/// seconds (`29m59s`, `45s`); anything else counts as the full 30 minutes.
+fn ban_duration(message: &str) -> Duration {
+    fn number(digits: &str) -> Option<u64> {
+        (!digits.is_empty() && digits.len() <= 2 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse().ok())
+            .flatten()
+    }
+    fn seconds(message: &str) -> Option<u64> {
+        let value = message.split_once("Try again in ")?.1.strip_suffix('s')?;
+        let (minutes, seconds) = value.split_once('m').unwrap_or(("0", value));
+        let (minutes, seconds) = (number(minutes)?, number(seconds)?);
+        (minutes <= 30 && seconds < 60).then_some(minutes * 60 + seconds + 1)
+    }
+    Duration::from_secs(seconds(message).unwrap_or(1800))
 }
 
 fn api_call(account: &Account, call: &UpstreamCall) -> Value {
@@ -492,5 +529,18 @@ mod tests {
         assert!(!is_go_duration("") && !is_go_duration("1 day") && !is_go_duration("h") && !is_go_duration("-1h"));
         assert!(!is_go_duration(".5h") && !is_go_duration("1..5h"));
         assert!(validate_state("s1-AbC_9").is_ok() && validate_state("a b").is_err() && validate_state("").is_err());
+    }
+
+    #[test]
+    fn ban_duration_follows_the_proxy_message() {
+        let banned =
+            |rest: &str| ban_duration(&format!("IP banned due to too many failed attempts. Try again in {rest}"));
+        assert_eq!(banned("29m59s"), Duration::from_secs(1800));
+        assert_eq!(banned("45s"), Duration::from_secs(46));
+        assert_eq!(banned("0s"), Duration::from_secs(1));
+        assert_eq!(banned("31m0s"), Duration::from_secs(1800));
+        assert_eq!(banned("1h0m0s"), Duration::from_secs(1800));
+        assert_eq!(banned("+5s"), Duration::from_secs(1800));
+        assert_eq!(ban_duration("IP banned"), Duration::from_secs(1800));
     }
 }

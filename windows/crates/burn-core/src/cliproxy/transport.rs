@@ -4,6 +4,7 @@ use super::endpoint::is_loopback;
 use super::model::CliProxyError;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -46,6 +47,12 @@ impl Response {
 /// Sends one request to the local proxy. A fake stands in for it in tests.
 pub trait Transport: Send + Sync {
     fn send(&self, request: &Request) -> Result<Response, CliProxyError>;
+}
+
+impl<T: Transport + ?Sized> Transport for Arc<T> {
+    fn send(&self, request: &Request) -> Result<Response, CliProxyError> {
+        (**self).send(request)
+    }
 }
 
 /// ureq transport: proxy environment variables ignored (ureq reads them by default and could

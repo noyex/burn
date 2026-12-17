@@ -57,11 +57,6 @@ struct CLIProxySettingsView: View {
         .onChange(of: controller.routing) { _, _ in
             syncRoutingDraft()
         }
-        .onDisappear {
-            if controller.login?.phase == .starting || controller.login?.phase == .waiting {
-                controller.cancelLogin()
-            }
-        }
     }
 
     private var header: some View {
@@ -305,7 +300,7 @@ struct CLIProxySettingsView: View {
                     .buttonStyle(PillButtonStyle(prominent: true))
                     .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text("Stored in macOS Keychain for this loopback address only.")
+            Text("Stored in macOS Keychain for this loopback address only. Once connected, Burn asks each account's provider for its limits through the proxy, about every 10 minutes.")
                 .font(.brand(10))
                 .foregroundStyle(theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -353,7 +348,7 @@ struct CLIProxySettingsView: View {
         case .failed(.locked(let message)):
             return "\(message). Wait for the lockout to clear, then enter a valid key."
         case .failed(.managementKeyNotSet), .failed(.managementUnavailable):
-            return "Management API is off. Add remote-management.secret-key to your config, restart the proxy, then enter that key below."
+            return "Management API is off. Set secret-key under management in your config, restart the proxy, then enter the same key below. The proxy keeps only a hash of it, so save the key first."
         case .failed(let error):
             return error.localizedDescription
         default:
@@ -446,7 +441,7 @@ struct CLIProxySettingsView: View {
 
             case .manual:
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Install CLIProxyAPI, start it on 127.0.0.1:8317 with remote-management enabled, then connect above.")
+                    Text("Install CLIProxyAPI, set server.host to \"127.0.0.1\" and management.secret-key in its config, start it, then connect above.")
                         .font(.brand(11))
                         .foregroundStyle(theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)

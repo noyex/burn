@@ -30,8 +30,11 @@ local install.
   characters. It never appears in errors, logs or `Debug`/`description` output.
 - **No lockout.** CLIProxyAPI bans a client IP for 30 minutes after 5 failed key checks, and a request
   without a key counts as a failure. So discovery never calls management routes, a call without a stored
-  key is never sent, and a key the proxy rejected (401, or 403 "banned") is not sent again until a
-  different key is stored. Only the SHA-256 of the rejected key is kept, in memory.
+  key is never sent, and a key the proxy rejected (401) is never sent again; a different key is tried
+  once. Calls with a key the proxy has not accepted yet go out one at a time, so a wrong key costs one
+  failed check, not one per queued call. Only SHA-256 digests of rejected keys are kept, in memory.
+  An IP ban (403 `IP banned ... Try again in 29m59s`) blocks every key: nothing is sent until the time
+  the proxy reported has passed (30 minutes when it cannot be read), then requests resume by themselves.
 - **Writes need a user action.** Every call that changes the proxy takes a `CLIProxyUserAction`
   (Swift, constructible only on the main actor) or `UserAction` (Rust). Background refresh only reads.
 - **Provider tokens never reach Burn.** Live quota reads use the proxy's `api-call` with a `$TOKEN$`
@@ -88,9 +91,9 @@ account instead of overwriting it.
 |---|---|
 | connection refused | `notRunning` |
 | 3xx | `redirectRefused` (never followed) |
-| 401 | `unauthorized`, key blocked locally until replaced |
-| 403 `IP banned ...` | `locked(message)`, key blocked locally until replaced |
-| 403 `remote management key not set` | `managementKeyNotSet` |
+| 401 | `unauthorized`, this key is never sent again |
+| 403 `IP banned ...` | `locked(message)`, nothing sent until the reported time has passed |
+| 403 `remote management key not set` | `managementKeyNotSet` (`management.secret-key` is empty) |
 | 404 without JSON `error` | `managementUnavailable` (no secret key configured, Home mode, or no v8 API) |
 | 404 with `error` | `notFound(message)` |
 | 409, 412 | `conflict`: re-read routing and retry |
@@ -140,22 +143,47 @@ Responses are parsed by the same code Burn uses for its own providers, so window
   The user can type another loopback address.
 - **Key entry** is a secure field. The key goes straight to the OS secret store and is never shown again.
   Storing the same key the proxy already rejected does not lift the block: only a different key does.
+  The key is the plaintext `management.secret-key` (v8 layout; legacy `remote-management.secret-key`).
+  CLIProxyAPI replaces it with a bcrypt hash in the file when it starts, so the hash never works as a key.
+  The page says, before the key is entered, that a connected proxy is asked for each account's limits.
 - **Accounts** of Claude, Codex and Antigravity join the shared account cache, keyed by `auth_index`
   (`name` when the proxy has none), so they get the same cards, groups and stale-limit handling as local
   accounts. Other providers are counted on the page and kept off the cards. Accounts that need a sign-in
   show as signed out; disabled ones keep their last limits with the reason.
 - **Quota**: the account list on every limits refresh, a live `api-call` read at most every 10 minutes per
-  account, the proxy's observed headers in between.
+  account. A failed read is retried after a minute, a rejected token (upstream 401/403) after 10 minutes,
+  so neither causes a request per refresh. The proxy's observed headers count only while recent (10
+  minutes) and newer than Burn's own read; after a rejected token, only if observed later. Otherwise the
+  failure shows and the cache keeps the last limits, marked stale. A rejected account shows as signed out
+  with no old values.
+- **Outages.** When the proxy stops answering, is looked for again or is not found, its accounts stay with
+  their last limits, marked stale. Rechecks probe the public routes without the key first. Accounts go
+  only when the proxy stops listing them, the key is forgotten or another proxy is chosen.
+- **Switching proxies.** Reads and actions are scoped to the connection that started them. A late answer
+  from the previous proxy is dropped, and the new proxy's accounts load even if a read from the old one
+  was still running. Settings and the account cache share one credentials read on connect and after an
+  account change (Windows) and routing is read back once per write.
 - **Writes** (sign-in, enable/disable, delete, cooldown, priority and weight, release sessions, routing)
   start only from a button. Destructive ones and every routing change ask for confirmation first; routing
   writes send the last `ETag` and re-read on `conflict`.
 - **Sign-in** opens the provider page in the default browser and polls every 1.5 s for up to five
-  minutes. Leaving the page cancels the session.
+  minutes. macOS keeps polling while Settings is hidden behind the browser; it ends on completion, Cancel,
+  the timeout or a change of proxy or key, and cancels the session on the proxy that started it. On
+  Windows, leaving the page cancels the session.
 - **Local service.** macOS: with the Homebrew formula, Start, Stop (confirmed) and Restart run
   `brew services`; with Homebrew but no formula, Install runs `brew install cliproxyapi` after
   confirmation. Burn can create a loopback-only config with a new management key only where none
   exists (`O_EXCL`), and never edits an existing one. Windows: Burn can start the `.exe` the user picks
   with the config they pick, and stop or restart only a process it started.
+- **Loopback only.** Start and Restart run only when the config the service actually reads binds to
+  `127.0.0.1` or `[::1]`. The Homebrew example (`server.host: ""`) listens on every interface and is
+  refused with guidance. The check reads a restricted YAML subset: one document, block mappings, no
+  anchors, aliases, merge keys, tags or multi-line scalars, `config-version` 8 or absent, TLS off. Anything
+  else is refused rather than guessed. The file is only read. macOS also confirms that the Homebrew
+  binary is v8 and compiled with that config path, and that no `.env` or launchd variable points it at
+  another store. Windows confirms the `.exe` is v8, refuses a config folder with `.env`, clears those
+  variables, and finishes starting only when the public routes answer on the configured port; a process
+  that exits early fails right away, and nothing is saved until it answers.
 - **Connect tools**: copyable base URLs for T3 Code, Claude Code and Codex, using a client key from the
   proxy's `api-keys`.
 - **Previews**: `.build/debug/Burn --preview --proxy --proxy-demo[=needsKey|notFound|off|locked|setup|manual|noConfig]`

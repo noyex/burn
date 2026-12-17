@@ -21,10 +21,10 @@ enum CLIProxyError: LocalizedError, Equatable, Sendable {
     /// The proxy rejected the key. Burn stops sending it until the user stores a new one,
     /// because five failures ban the client for 30 minutes.
     case unauthorized
-    /// The proxy banned this client after repeated failures, or a previous rejection is still
-    /// in effect locally.
+    /// The proxy banned this client's IP after repeated failures, until the time it reported.
     case locked(String)
-    /// `remote-management.secret-key` is empty in the proxy config, so management is off.
+    /// `management.secret-key` (legacy `remote-management.secret-key`) is empty in the proxy
+    /// config, so management is off.
     case managementKeyNotSet
     /// Management routes are absent: no key configured, Home mode, or a build without the v8 API.
     case managementUnavailable
