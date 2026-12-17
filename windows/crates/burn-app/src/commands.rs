@@ -2,11 +2,13 @@
 
 use crate::model::{Model, Snapshot};
 use crate::panel::Panel;
+use crate::system::SystemMetrics;
 use crate::themes::Themes;
 use burn_core::Period;
 use burn_core::accounts::AccountSettings;
 use burn_core::settings::Settings;
 use burn_core::theme::{LookState, SavedImage, SavedTheme, ThemePreviewState, ThemeStudioMeta};
+use burn_system::{SystemRequest, SystemSnapshot};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -250,4 +252,25 @@ pub fn content_resized(app: AppHandle, panel: State<'_, Panel>, width: f64, heig
     if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
         panel.content_resized(&app, width, height);
     }
+}
+
+/// Reads only the system metrics requested by visible widgets while the panel is open.
+/// Runs on a blocking pool thread so Win32 process/battery calls never block the UI thread.
+#[tauri::command]
+pub async fn sample_system(
+    panel: State<'_, Panel>,
+    metrics: State<'_, Arc<SystemMetrics>>,
+    request: SystemRequest,
+) -> Result<SystemSnapshot, String> {
+    if !panel.is_visible() || request.is_empty() {
+        return Ok(SystemSnapshot::default());
+    }
+    let metrics = Arc::clone(metrics.inner());
+    tauri::async_runtime::spawn_blocking(move || metrics.sample(request)).await.map_err(|error| error.to_string())
+}
+
+/// Clears rate-counter baselines when the UI stops sampling.
+#[tauri::command]
+pub fn reset_system_metrics(metrics: State<'_, Arc<SystemMetrics>>) {
+    metrics.mark_reset();
 }

@@ -7,6 +7,7 @@ mod model;
 mod panel;
 #[cfg(windows)]
 mod shell;
+mod system;
 mod themes;
 mod update;
 
@@ -15,6 +16,7 @@ use model::Model;
 use panel::Panel;
 #[cfg(windows)]
 use std::sync::Arc;
+use system::SystemMetrics;
 use tauri::{Emitter, Manager, WindowEvent};
 use themes::Themes;
 
@@ -55,6 +57,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(model.clone())
         .manage(themes.clone())
+        .manage(std::sync::Arc::new(SystemMetrics::new()))
         .manage(Panel::new())
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
@@ -79,6 +82,8 @@ fn main() {
             commands::get_theme_studio_meta,
             commands::resolve_theme_scope,
             commands::open_themes_folder,
+            commands::sample_system,
+            commands::reset_system_metrics,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -15,6 +15,7 @@ tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
 burn-core = { path = "../burn-core" }
+burn-system = { path = "../burn-system" }
 burn-taskbar = { path = "../burn-taskbar" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 notify = "8"

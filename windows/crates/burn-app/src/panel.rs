@@ -2,6 +2,7 @@
 //! from the taskbar, and hides on Esc or a click anywhere else.
 
 use crate::model::Model;
+use crate::system::SystemMetrics;
 use burn_taskbar::layout::{Edge, Rect, panel_rect};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -97,6 +98,9 @@ impl Panel {
             let _ = window.hide();
             #[cfg(windows)]
             self.suspend_later(app);
+        }
+        if let Some(metrics) = app.try_state::<Arc<SystemMetrics>>() {
+            metrics.mark_reset();
         }
         let _ = app.emit_to(LABEL, "panel-hidden", ());
     }
