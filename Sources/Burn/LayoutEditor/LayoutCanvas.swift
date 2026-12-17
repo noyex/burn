@@ -563,16 +563,33 @@ private struct ResizeHandles: View {
 
     var body: some View {
         ZStack {
-            handle(.trailing, alignment: .trailing, size: CGSize(width: 14, height: 34), cursor: .resizeLeftRight)
-            handle(.leading, alignment: .leading, size: CGSize(width: 14, height: 34), cursor: .resizeLeftRight)
-            handle(.bottom, alignment: .bottom, size: CGSize(width: 34, height: 14), cursor: .resizeUpDown)
-            handle([.trailing, .bottom], alignment: .bottomTrailing, size: CGSize(width: 20, height: 20), cursor: .crosshair)
+            ResizeHandleView(widget: widget, model: model, metrics: metrics, theme: theme,
+                             edges: .trailing, alignment: .trailing, size: CGSize(width: 14, height: 34), cursor: .resizeLeftRight)
+            ResizeHandleView(widget: widget, model: model, metrics: metrics, theme: theme,
+                             edges: .leading, alignment: .leading, size: CGSize(width: 14, height: 34), cursor: .resizeLeftRight)
+            ResizeHandleView(widget: widget, model: model, metrics: metrics, theme: theme,
+                             edges: .bottom, alignment: .bottom, size: CGSize(width: 34, height: 14), cursor: .resizeUpDown)
+            ResizeHandleView(widget: widget, model: model, metrics: metrics, theme: theme,
+                             edges: [.trailing, .bottom], alignment: .bottomTrailing, size: CGSize(width: 20, height: 20), cursor: .crosshair)
         }
     }
+}
 
-    private func handle(_ edges: LayoutCanvasMetrics.Edges, alignment: Alignment, size: CGSize, cursor: NSCursor) -> some View {
+private struct ResizeHandleView: View {
+    let widget: LayoutWidget
+    let model: LayoutEditorModel
+    let metrics: LayoutCanvasMetrics
+    let theme: Theme
+    let edges: LayoutCanvasMetrics.Edges
+    let alignment: Alignment
+    let size: CGSize
+    let cursor: NSCursor
+
+    @State private var pushedCursor = false
+
+    var body: some View {
         let corner = edges == [.trailing, .bottom]
-        return Group {
+        Group {
             if corner {
                 Circle().fill(theme.text)
                     .overlay { Circle().strokeBorder(theme.base, lineWidth: 1.5) }
@@ -587,7 +604,8 @@ private struct ResizeHandles: View {
         .contentShape(Rectangle())
         .offset(x: alignment == .trailing || corner ? 7 : alignment == .leading ? -7 : 0,
                 y: alignment == .bottom || corner ? 7 : 0)
-        .onHover { $0 ? cursor.push() : NSCursor.pop() }
+        .onHover { updateCursor($0) }
+        .onDisappear { updateCursor(false) }
         .highPriorityGesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named(LayoutCanvasSpace.name))
                 .onChanged { value in
@@ -600,5 +618,16 @@ private struct ResizeHandles: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         .accessibilityHidden(true)
+    }
+
+    private func updateCursor(_ inside: Bool) {
+        if pushedCursor {
+            NSCursor.pop()
+            pushedCursor = false
+        }
+        if inside {
+            cursor.push()
+            pushedCursor = true
+        }
     }
 }

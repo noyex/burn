@@ -44,6 +44,8 @@ struct LayoutRing: View {
     let ink: Color
     var lineWidth: CGFloat = 5
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ZStack {
             Circle().stroke(ink.opacity(0.2), lineWidth: lineWidth)
@@ -52,7 +54,7 @@ struct LayoutRing: View {
                 .stroke(ink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
-        .animation(.snappy(duration: 0.3), value: fraction)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
         .accessibilityHidden(true)
     }
 }

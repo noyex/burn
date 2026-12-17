@@ -240,4 +240,26 @@ struct LayoutEditorModelPruneTests {
         m.redo()
         #expect(!m.profile.screens.contains { $0.id == "screen-system" })
     }
+
+    @Test func sessionChangesStayFalseAfterNavigationBeforeEditing() {
+        let m = LayoutEditorModel(document: LegacyLayoutConverter.defaultDocument(platform: .macos))
+        m.showScreen("screen-system")
+        m.beginEditing()
+        #expect(!m.hasSessionChanges)
+        m.renameScreen("screen-system", to: "Mac")
+        #expect(m.hasSessionChanges)
+    }
+
+    @Test func updateManyCommitsOneUndoStep() {
+        let m = LayoutEditorModel(document: LegacyLayoutConverter.defaultDocument(platform: .macos))
+        m.beginEditing()
+        m.showScreen("screen-system")
+        m.updateMany(["w-system-cpu", "w-system-memory"]) { $0.setStyle(.coral) }
+        #expect(m.screen.widgets.first { $0.id == "w-system-cpu" }?.style == .coral)
+        #expect(m.screen.widgets.first { $0.id == "w-system-memory" }?.style == .coral)
+        m.undo()
+        #expect(m.screen.widgets.first { $0.id == "w-system-cpu" }?.style == .neutral)
+        #expect(m.screen.widgets.first { $0.id == "w-system-memory" }?.style == .neutral)
+        #expect(!m.canUndo)
+    }
 }

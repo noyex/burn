@@ -260,7 +260,7 @@ final class LayoutEditorModel {
 
     func beginEditing() {
         guard !isEditing else { return }
-        sessionStart = (documentForSaving, preferences)
+        sessionStart = (document, preferences)
         isEditing = true
     }
 
@@ -610,9 +610,17 @@ final class LayoutEditorModel {
 
     /// Edits one widget's fields (title, icon, source, metric, display, style, click action, lock).
     func update(_ id: String, _ message: String? = nil, _ mutate: @escaping (inout LayoutWidget) -> Void) {
+        updateMany([id], message, mutate)
+    }
+
+    /// Edits several widgets as a single undo step.
+    func updateMany(_ ids: [String], _ message: String? = nil, _ mutate: @escaping (inout LayoutWidget) -> Void) {
+        guard !ids.isEmpty else { return }
         let (profileId, screenId) = (profile.id, screen.id)
         apply(message) { doc in
-            try LayoutEngine.updateWidget(in: doc, profileId: profileId, screenId: screenId, widgetId: id, mutate: mutate)
+            try ids.reduce(doc) { current, id in
+                try LayoutEngine.updateWidget(in: current, profileId: profileId, screenId: screenId, widgetId: id, mutate: mutate)
+            }
         }
     }
 

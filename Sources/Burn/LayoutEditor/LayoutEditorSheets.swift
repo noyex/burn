@@ -201,14 +201,14 @@ private struct MenuField<Items: View>: View {
 private struct SwitchRow: View {
     let title: String
     let isOn: Bool
-    let set: (Bool) -> Void
+    let set: @MainActor (Bool) -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack {
             Text(title).font(.brand(12)).foregroundStyle(Theme(scheme).text)
             Spacer()
-            Toggle(title, isOn: Binding(get: { isOn }, set: set))
+            Toggle(title, isOn: Binding(get: { isOn }, set: { set($0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -604,7 +604,7 @@ struct LayoutSelectionSheet: View {
                 Button("Remove") { model.remove() }.buttonStyle(PillButtonStyle(destructive: true))
             }
             StyleSwatches(selection: commonStyle) { token in
-                for id in model.selection { model.update(id) { $0.setStyle(token) } }
+                model.updateMany(model.selection) { $0.setStyle(token) }
             }
         }
     }

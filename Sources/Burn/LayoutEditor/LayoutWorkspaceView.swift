@@ -164,7 +164,8 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
     // MARK: Keyboard
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        guard model.isEditing else { return .ignored }
+        guard model.isEditing, model.renaming == nil else { return .ignored }
+        if NSApp?.keyWindow?.firstResponder is NSTextView { return .ignored }
         let command = press.modifiers.contains(.command)
         let shift = press.modifiers.contains(.shift)
         switch press.key {
