@@ -323,6 +323,7 @@ struct BurnFileIntegrationTests {
         let reloaded = persistence.load(legacy: { LegacyLayoutConverter.defaultDocument(platform: .macos) })
         #expect(reloaded.origin == .stored)
         #expect(reloaded.document.profiles.count == importedCount)
+        #expect(sandbox.model.layout?.document.profiles.first { $0.id == activeId }?.name == "Stale Unsaved Name")
         #expect(reloaded.document.profiles.first { $0.id == activeId }?.name == "Stale Unsaved Name")
         // Backup of prior layout exists too
         #expect(FileManager.default.fileExists(atPath: persistence.backupURL.path))
@@ -527,5 +528,65 @@ struct BurnFileIntegrationTests {
             #expect(coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
             #expect(sandbox.model.portableLayoutDocument.profiles.count > countBefore)
         }
+    }
+
+    @Test func queuesMultipleIncomingURLsPreservingMappingUntilConfirmOrCancel() async throws {
+        let tempDir = try makeTempDir("incoming-queue")
+        let tempThemesDir = try makeTempDir("incoming-queue-themes")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            try? FileManager.default.removeItem(at: tempThemesDir)
+        }
+
+        let file1 = tempDir.appendingPathComponent("first-profile.burn")
+        let file2 = tempDir.appendingPathComponent("second-layout.burn")
+        let file3 = tempDir.appendingPathComponent("third-theme.burn")
+        try loadFixture("profile-with-theme.burn").write(to: file1)
+        try loadFixture("layout-studio.burn").write(to: file2)
+        try loadFixture("theme-midnight.burn").write(to: file3)
+
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+        let initialProfiles = sandbox.model.portableLayoutDocument.profiles.count
+
+        let coordinator = BurnFileCoordinator()
+        coordinator.receiveOpenedURLs([file1, file2])
+        #expect(coordinator.pendingImport?.sourceFileName == "first-profile.burn")
+        #expect(coordinator.queuedURLs.count == 1)
+
+        // User starts mapping file 1; a 3rd incoming URL arrives meanwhile and must NOT clobber mapping.
+        coordinator.setAccountMapping(
+            slot: BurnAccountSlot(kind: .account, id: "account-1"),
+            localId: PanelLayoutDemo.work
+        )
+        coordinator.receiveOpenedURLs([file3])
+        #expect(coordinator.pendingImport?.sourceFileName == "first-profile.burn")
+        #expect(coordinator.pendingImport?.accountMapping.accounts["account-1"] == PanelLayoutDemo.work)
+        #expect(coordinator.queuedURLs.count == 2)
+
+        // Confirm file 1 -> applies profile + theme and automatically advances to file 2.
+        #expect(coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+        let countAfterFirst = sandbox.model.portableLayoutDocument.profiles.count
+        #expect(countAfterFirst == initialProfiles + 1)
+        #expect(coordinator.pendingImport?.sourceFileName == "second-layout.burn")
+        #expect(coordinator.pendingImport?.accountMapping == .empty)
+        #expect(coordinator.queuedURLs.count == 1)
+
+        // Cancel file 2 -> leaves layout unchanged and automatically advances to file 3.
+        coordinator.cancelImport()
+        #expect(sandbox.model.portableLayoutDocument.profiles.count == countAfterFirst)
+        #expect(coordinator.pendingImport?.sourceFileName == "third-theme.burn")
+        #expect(coordinator.queuedURLs.isEmpty)
+
+        // Confirm file 3 -> saves theme and completes the queue cleanly.
+        #expect(coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+        #expect(coordinator.pendingImport == nil)
+        #expect(coordinator.importFailure == nil)
+        #expect(coordinator.queuedURLs.isEmpty)
+
+        let savedThemes = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+            .filter { $0.hasSuffix(".json") }
+        #expect(savedThemes.count == 2)
     }
 }

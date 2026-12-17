@@ -56,22 +56,25 @@ impl BurnFileQueue {
         Self::default()
     }
 
-    /// Scans CLI arguments for a local `.burn` file path, reads it with strict bounds, and enqueues
-    /// the resulting payload (or bounded read error) for preview in the panel.
+    /// Scans CLI arguments for local `.burn` file paths, reads each with strict bounds, and enqueues
+    /// the resulting payloads (or bounded read errors) in FIFO order for preview in the panel.
     pub fn enqueue_from_args(&self, args: &[String]) -> bool {
-        let Some(path) = extract_burn_paths(args).into_iter().next() else {
+        let paths = extract_burn_paths(args);
+        if paths.is_empty() {
             return false;
-        };
-        let payload = match read_bounded_burn_file(&path) {
-            Ok(ok) => ok,
-            Err(err) => BurnFilePayload { file_name: safe_file_name(&path), content: None, error: Some(err) },
-        };
-        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        // Keep queue bounded even under repeated OS open bursts.
-        if guard.len() >= 8 {
-            guard.pop_front();
         }
-        guard.push_back(payload);
+        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        for path in paths {
+            let payload = match read_bounded_burn_file(&path) {
+                Ok(ok) => ok,
+                Err(err) => BurnFilePayload { file_name: safe_file_name(&path), content: None, error: Some(err) },
+            };
+            // Keep queue bounded even under repeated OS open bursts.
+            if guard.len() >= 8 {
+                guard.pop_front();
+            }
+            guard.push_back(payload);
+        }
         true
     }
 
@@ -546,10 +549,16 @@ mod tests {
         let valid = dir.join("demo.burn");
         fs::write(&valid, "{\"format\":\"burn\",\"version\":1}\n").unwrap();
         let missing = dir.join("missing.burn");
+        let third = dir.join("third.burn");
+        fs::write(&third, "{\"format\":\"burn\",\"version\":1}\n").unwrap();
 
         let queue = BurnFileQueue::new();
-        assert!(queue.enqueue_from_args(&["burn.exe".to_owned(), valid.to_string_lossy().into_owned()]));
-        assert!(queue.enqueue_from_args(&["burn.exe".to_owned(), missing.to_string_lossy().into_owned()]));
+        assert!(queue.enqueue_from_args(&[
+            "burn.exe".to_owned(),
+            valid.to_string_lossy().into_owned(),
+            missing.to_string_lossy().into_owned(),
+        ]));
+        assert!(queue.enqueue_from_args(&["burn.exe".to_owned(), third.to_string_lossy().into_owned()]));
 
         let first = queue.take_pending().expect("first queued item");
         assert_eq!(first.file_name, "demo.burn");
@@ -560,6 +569,11 @@ mod tests {
         assert_eq!(second.file_name, "missing.burn");
         assert!(second.content.is_none());
         assert!(second.error.is_some());
+
+        let third_item = queue.take_pending().expect("third queued item");
+        assert_eq!(third_item.file_name, "third.burn");
+        assert!(third_item.content.is_some());
+        assert!(third_item.error.is_none());
 
         assert!(queue.take_pending().is_none());
         let _ = fs::remove_dir_all(&dir);

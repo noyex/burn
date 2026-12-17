@@ -229,6 +229,7 @@ final class BurnFileCoordinator {
 
     private(set) var pendingImport: PendingImport?
     private(set) var importFailure: ImportFailure?
+    private(set) var queuedURLs: [URL] = []
     private(set) var lastNotice: OutcomeNotice?
     private(set) var lastError: String?
 
@@ -240,10 +241,23 @@ final class BurnFileCoordinator {
     // MARK: Intake & Preview (Pure, Never Mutates Local State)
 
     /// Handles URLs delivered by macOS Finder double-click (`application(_:open:)`).
-    /// Only inspects local `.burn` files; ignores other URLs and never applies without user confirmation.
+    /// Only inspects local `.burn` files; queues additional files when a preview is active so
+    /// in-progress account mappings are never overwritten, and never applies without user confirmation.
     func receiveOpenedURLs(_ urls: [URL]) {
-        guard let burnURL = urls.first(where: BurnNativeFileIO.isBurnFileURL) else { return }
-        openFile(at: burnURL)
+        let burnURLs = urls.filter(BurnNativeFileIO.isBurnFileURL)
+        guard !burnURLs.isEmpty else { return }
+        queuedURLs.append(contentsOf: burnURLs)
+        if hasActivePresentation {
+            onRequestPresentation?()
+        } else {
+            advanceQueueIfNeeded()
+        }
+    }
+
+    private func advanceQueueIfNeeded() {
+        guard !hasActivePresentation, !queuedURLs.isEmpty else { return }
+        let nextURL = queuedURLs.removeFirst()
+        openFile(at: nextURL)
     }
 
     /// Inspects a local `.burn` file purely and stages a preview sheet.
@@ -298,10 +312,12 @@ final class BurnFileCoordinator {
         }
     }
 
-    /// Dismisses the preview or error without changing any local state or files.
+    /// Dismisses the preview or error without changing any local state or files, then advances to
+    /// the next queued incoming `.burn` file if any.
     func cancelImport() {
         pendingImport = nil
         importFailure = nil
+        advanceQueueIfNeeded()
     }
 
     func clearNotice() {
@@ -576,6 +592,7 @@ final class BurnFileCoordinator {
             }
             pendingImport = nil
             importFailure = nil
+            advanceQueueIfNeeded()
             return true
         } catch {
             pending.applyError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

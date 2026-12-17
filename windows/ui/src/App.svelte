@@ -30,7 +30,7 @@
   import {
     BurnImportModal,
     applyPendingBurnImport,
-    createPendingBurnImport,
+    createBurnImportQueue,
     prepareLayoutBurnExport,
     prepareProfileBurnExport,
     prepareThemeBurnExport,
@@ -226,38 +226,27 @@
 
   // MARK: - Portable .burn Export & Import
 
+  const burnImportQueue = createBurnImportQueue({
+    takePending: takePendingBurnFile,
+    isBusy: () => burnImportBusy,
+    onChange: (state) => {
+      pendingBurnImport = state.pending;
+      burnImportFailure = state.failure;
+    },
+  });
+
   function openBurnContent(content: string, fileName: string, targetTile: BurnTileTarget | null = null) {
     burnError = null;
-    const result = createPendingBurnImport(content, fileName, targetTile);
-    if (result.pending) {
-      pendingBurnImport = result.pending;
-      burnImportFailure = null;
-    } else if (result.failure) {
-      pendingBurnImport = null;
-      burnImportFailure = result.failure;
-    }
+    burnImportQueue.openContent(content, fileName, targetTile);
   }
 
   function openBurnPayload(payload: { fileName: string; content: string | null; error: string | null }, targetTile: BurnTileTarget | null = null) {
-    if (payload.error || payload.content === null) {
-      pendingBurnImport = null;
-      burnImportFailure = {
-        sourceFileName: payload.fileName,
-        message: payload.error ?? "Could not read .burn file.",
-      };
-      return;
-    }
-    openBurnContent(payload.content, payload.fileName, targetTile);
+    burnError = null;
+    burnImportQueue.openPayload(payload, targetTile);
   }
 
-  async function drainPendingOsBurnFile() {
-    if (pendingBurnImport || burnImportFailure || burnImportBusy) return;
-    try {
-      const payload = await takePendingBurnFile();
-      if (payload) openBurnPayload(payload);
-    } catch {
-      // Ignore IPC errors outside Tauri.
-    }
+  function drainPendingOsBurnFile() {
+    return burnImportQueue.drain();
   }
 
   async function handleImportBurnPicker(targetTile: BurnTileTarget | null = null) {
@@ -283,11 +272,7 @@
     browserImportTargetTile = null;
     if (!file) return;
     if (file.size > BURN_FILE_FORMAT.maxBytes) {
-      pendingBurnImport = null;
-      burnImportFailure = {
-        sourceFileName: file.name,
-        message: `File is larger than ${BURN_FILE_FORMAT.maxBytes} bytes.`,
-      };
+      burnImportQueue.openFailure(file.name, `File is larger than ${BURN_FILE_FORMAT.maxBytes} bytes.`);
       return;
     }
     const text = await file.text();
@@ -367,15 +352,14 @@
 
   function handleCancelBurnImport() {
     if (burnImportBusy) return;
-    pendingBurnImport = null;
-    burnImportFailure = null;
-    void drainPendingOsBurnFile();
+    void burnImportQueue.cancel();
   }
 
   async function handleConfirmBurnImport() {
     const current = pendingBurnImport;
     if (!current || !controller || !snap || burnImportBusy) return;
     burnImportBusy = true;
+    let applied = false;
     try {
       const initialSnap = snap;
       const notice = await applyPendingBurnImport(current, {
@@ -388,18 +372,19 @@
         deleteTheme: deleteCreatedTheme,
         onThemeSaved: handleThemeSaved,
       });
-      pendingBurnImport = null;
-      burnImportFailure = null;
+      applied = true;
       burnNotice = notice;
       flashAction(notice.title);
     } catch (err) {
-      pendingBurnImport = {
+      burnImportQueue.updatePending({
         ...current,
         applyError: err instanceof Error ? err.message : "Could not import .burn file.",
-      };
+      });
     } finally {
       burnImportBusy = false;
-      void drainPendingOsBurnFile();
+      if (applied) {
+        void burnImportQueue.completeCurrent();
+      }
     }
   }
 
@@ -749,7 +734,7 @@
               document={controller.document}
               {snap}
               busy={burnImportBusy}
-              onUpdatePending={(next) => (pendingBurnImport = next)}
+              onUpdatePending={(next) => burnImportQueue.updatePending(next)}
               onConfirm={() => void handleConfirmBurnImport()}
               onCancel={handleCancelBurnImport}
             />

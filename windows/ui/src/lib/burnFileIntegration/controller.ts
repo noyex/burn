@@ -73,6 +73,165 @@ export interface BurnWorkspaceActions {
   importBurnFile: (targetTile?: BurnTileTarget | null) => void;
 }
 
+export interface BurnOsFilePayload {
+  fileName: string;
+  content: string | null;
+  error: string | null;
+}
+
+export interface BurnImportQueueSnapshot {
+  pending: PendingBurnImport | null;
+  failure: BurnImportFailure | null;
+  bufferedCount: number;
+}
+
+export interface BurnImportQueue {
+  readonly pending: PendingBurnImport | null;
+  readonly failure: BurnImportFailure | null;
+  readonly bufferedCount: number;
+  openContent: (content: string, fileName: string, targetTile?: BurnTileTarget | null) => void;
+  openPayload: (payload: BurnOsFilePayload, targetTile?: BurnTileTarget | null) => void;
+  openFailure: (sourceFileName: string, message: string) => void;
+  updatePending: (next: PendingBurnImport | null) => void;
+  cancel: () => Promise<void>;
+  completeCurrent: () => Promise<void>;
+  drain: () => Promise<void>;
+}
+
+/**
+ * Serializes OS `.burn` file queue draining on Windows so concurrent startup/event triggers
+ * never issue overlapping `takePending` calls or overwrite an active preview and its mappings.
+ */
+export function createBurnImportQueue(options: {
+  takePending: () => Promise<BurnOsFilePayload | null>;
+  isBusy?: () => boolean;
+  onChange?: (state: BurnImportQueueSnapshot) => void;
+}): BurnImportQueue {
+  let pending: PendingBurnImport | null = null;
+  let failure: BurnImportFailure | null = null;
+  const buffered: BurnOsFilePayload[] = [];
+  let inFlightDrain: Promise<void> | null = null;
+  let drainRequested = false;
+
+  const isActive = () => pending !== null || failure !== null;
+  const isBusy = () => Boolean(options.isBusy?.());
+  const notify = () => {
+    options.onChange?.({ pending, failure, bufferedCount: buffered.length });
+  };
+
+  const openContent = (
+    content: string,
+    fileName: string,
+    targetTile: BurnTileTarget | null = null,
+  ) => {
+    const result = createPendingBurnImport(content, fileName, targetTile);
+    if (result.pending) {
+      pending = result.pending;
+      failure = null;
+    } else if (result.failure) {
+      pending = null;
+      failure = result.failure;
+    }
+    notify();
+  };
+
+  const openFailure = (sourceFileName: string, message: string) => {
+    pending = null;
+    failure = { sourceFileName, message };
+    notify();
+  };
+
+  const openPayload = (
+    payload: BurnOsFilePayload,
+    targetTile: BurnTileTarget | null = null,
+  ) => {
+    if (payload.error || payload.content === null) {
+      openFailure(payload.fileName, payload.error ?? "Could not read .burn file.");
+      return;
+    }
+    openContent(payload.content, payload.fileName, targetTile);
+  };
+
+  const updatePending = (next: PendingBurnImport | null) => {
+    pending = next;
+    notify();
+  };
+
+  const drain = (): Promise<void> => {
+    if (isActive() || isBusy()) return Promise.resolve();
+    if (buffered.length > 0) {
+      const next = buffered.shift()!;
+      openPayload(next);
+      return Promise.resolve();
+    }
+    if (inFlightDrain) {
+      drainRequested = true;
+      return inFlightDrain;
+    }
+
+    const run = (async () => {
+      try {
+        const payload = await options.takePending();
+        if (!payload) return;
+        // Re-check after await so a picker preview or busy apply is never clobbered.
+        if (isActive() || isBusy()) {
+          buffered.push(payload);
+          notify();
+          return;
+        }
+        openPayload(payload);
+      } catch {
+        // Ignore IPC errors outside Tauri.
+      } finally {
+        inFlightDrain = null;
+        if (drainRequested) {
+          drainRequested = false;
+          if (!isActive() && !isBusy()) {
+            void drain();
+          }
+        }
+      }
+    })();
+
+    inFlightDrain = run;
+    return run;
+  };
+
+  const cancel = async (): Promise<void> => {
+    if (isBusy()) return;
+    pending = null;
+    failure = null;
+    notify();
+    await drain();
+  };
+
+  const completeCurrent = async (): Promise<void> => {
+    pending = null;
+    failure = null;
+    notify();
+    await drain();
+  };
+
+  return {
+    get pending() {
+      return pending;
+    },
+    get failure() {
+      return failure;
+    },
+    get bufferedCount() {
+      return buffered.length;
+    },
+    openContent,
+    openPayload,
+    openFailure,
+    updatePending,
+    cancel,
+    completeCurrent,
+    drain,
+  };
+}
+
 /**
  * Formats sanitizer diagnostics into plain, human-readable omission lines for export and import UIs.
  */

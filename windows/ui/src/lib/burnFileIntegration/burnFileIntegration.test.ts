@@ -18,6 +18,7 @@ import type { SavedTheme, Snapshot } from "../types";
 import {
   applyPendingBurnImport,
   canApplyBurnImport,
+  createBurnImportQueue,
   createPendingBurnImport,
   prepareLayoutBurnExport,
   prepareProfileBurnExport,
@@ -25,6 +26,7 @@ import {
   prepareTileStyleBurnExport,
   suggestedBurnFileName,
   summarizeBurnIssues,
+  type BurnOsFilePayload,
 } from "./controller";
 
 function makeSyntheticSnap(): Snapshot {
@@ -682,5 +684,93 @@ describe("Windows .burn UI & native file integration", () => {
     expect(deletedIds).toEqual(["focus-slate-3"]);
     expect(savedThemes.has("focus-slate-3")).toBe(false);
     expect(savedThemes.has("focus-slate")).toBe(true);
+  });
+
+  it("serializes async OS queue draining for 3 files and preserves active mappings until confirm or cancel", async () => {
+    const incoming: BurnOsFilePayload[] = [
+      { fileName: "first-profile.burn", content: profileWithThemeRaw, error: null },
+      { fileName: "second-layout.burn", content: layoutStudioRaw, error: null },
+      { fileName: "third-theme.burn", content: themeMidnightRaw, error: null },
+    ];
+    let takeCalls = 0;
+    let resolveNextTake: ((payload: BurnOsFilePayload | null) => void) | null = null;
+
+    const queue = createBurnImportQueue({
+      takePending: () => {
+        takeCalls += 1;
+        return new Promise<BurnOsFilePayload | null>((resolve) => {
+          resolveNextTake = resolve;
+        });
+      },
+    });
+
+    // Fire 3 concurrent drain() triggers: must serialize to a single IPC call.
+    const d1 = queue.drain();
+    const d2 = queue.drain();
+    const d3 = queue.drain();
+    expect(takeCalls).toBe(1);
+
+    resolveNextTake!(incoming.shift()!);
+    await Promise.all([d1, d2, d3]);
+    expect(queue.pending?.sourceFileName).toBe("first-profile.burn");
+    expect(takeCalls).toBe(1);
+
+    // User fills in mapping on file 1; another OS open trigger must NOT overwrite it or pop file 2.
+    queue.updatePending({
+      ...queue.pending!,
+      accountMapping: {
+        accounts: { "account-1": "codex/demo/work" },
+        accountGroups: {},
+      },
+    });
+    await queue.drain();
+    expect(takeCalls).toBe(1);
+    expect(queue.pending?.sourceFileName).toBe("first-profile.burn");
+    expect(queue.pending?.accountMapping.accounts["account-1"]).toBe("codex/demo/work");
+
+    // Confirm file 1 -> advances to file 2.
+    const afterConfirm1 = queue.completeCurrent();
+    expect(takeCalls).toBe(2);
+    resolveNextTake!(incoming.shift()!);
+    await afterConfirm1;
+    expect(queue.pending?.sourceFileName).toBe("second-layout.burn");
+    expect(queue.pending?.accountMapping).toEqual({ accounts: {}, accountGroups: {} });
+
+    // Cancel file 2 -> advances to file 3.
+    const afterCancel2 = queue.cancel();
+    expect(takeCalls).toBe(3);
+    resolveNextTake!(incoming.shift()!);
+    await afterCancel2;
+    expect(queue.pending?.sourceFileName).toBe("third-theme.burn");
+
+    // Confirm file 3 -> drains to empty cleanly.
+    const afterConfirm3 = queue.completeCurrent();
+    expect(takeCalls).toBe(4);
+    resolveNextTake!(null);
+    await afterConfirm3;
+    expect(queue.pending).toBeNull();
+    expect(queue.failure).toBeNull();
+
+    // If a manual picker open happens while takePending is mid-flight, the OS payload is buffered
+    // without clobbering the active preview, then presented right after cancel.
+    const midFlight = queue.drain();
+    expect(takeCalls).toBe(5);
+    queue.openContent(profileWithThemeRaw, "manual-pick.burn");
+    queue.updatePending({
+      ...queue.pending!,
+      accountMapping: {
+        accounts: { "account-1": "codex/demo/personal" },
+        accountGroups: {},
+      },
+    });
+    resolveNextTake!({ fileName: "buffered-os.burn", content: themeMidnightRaw, error: null });
+    await midFlight;
+    expect(queue.pending?.sourceFileName).toBe("manual-pick.burn");
+    expect(queue.pending?.accountMapping.accounts["account-1"]).toBe("codex/demo/personal");
+    expect(queue.bufferedCount).toBe(1);
+
+    await queue.cancel();
+    expect(queue.pending?.sourceFileName).toBe("buffered-os.burn");
+    expect(queue.bufferedCount).toBe(0);
   });
 });
