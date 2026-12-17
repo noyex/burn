@@ -98,10 +98,7 @@ pub async fn save_theme_new(
 
 /// Rolls back a newly created user theme from this session if a multi-step import fails.
 #[tauri::command]
-pub async fn delete_created_theme(
-    themes: State<'_, Arc<Themes>>,
-    id: String,
-) -> Result<(), String> {
+pub async fn delete_created_theme(themes: State<'_, Arc<Themes>>, id: String) -> Result<(), String> {
     themes.delete_created_theme(&id)
 }
 
