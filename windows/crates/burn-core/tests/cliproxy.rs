@@ -208,6 +208,11 @@ fn models_per_account_and_catalog() {
     );
     let catalog = client(&fake).model_catalog(&Provider::Antigravity).unwrap();
     assert_eq!(catalog[0].id, "gemini-4-neon");
+    let before = fake.requests().len();
+    for bad in ["..", "a/b", "", "A"] {
+        assert!(client(&fake).model_catalog(&Provider::Other(bad.into())).is_err(), "{bad}");
+    }
+    assert_eq!(fake.requests().len(), before);
 }
 
 #[test]
@@ -280,6 +285,10 @@ fn expired_account_token_falls_back_to_observed() {
     assert!((q.windows[0].percent - 23.0).abs() < 1e-9);
     assert_eq!(q.windows[0].resets_at, Some(1_797_990_000_000));
     assert_eq!(client(&fake).quota(&list[3]).unwrap_err(), CliProxyError::QuotaUnsupported);
+
+    let other = Fake::default();
+    other.on("POST /v8/management/requests/api-call", vec![status(400, json!({"error": "auth token not found"}))]);
+    assert_eq!(client(&other).quota(&list[1]).unwrap().source, QuotaSource::Observed);
 
     let codex = observed_quota(&list[0]).unwrap();
     assert_eq!(codex.plan.as_deref(), Some("Pro"));

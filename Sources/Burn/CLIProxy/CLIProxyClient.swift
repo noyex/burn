@@ -68,8 +68,11 @@ actor CLIProxyClient {
 
     /// The proxy's model catalog for a provider, independent of any account.
     func modelCatalog(for provider: CLIProxyProvider) async throws -> [CLIProxyModel] {
-        let channel = CLIProxyEndpoint.encode(provider.apiName)
-        guard !channel.isEmpty else { throw CLIProxyError.invalidArgument("Unknown provider") }
+        // The name may come from the server (`.other`), so it must not be able to change the path.
+        let channel = provider.apiName
+        guard !channel.isEmpty, channel.count <= 64,
+              channel.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" })
+        else { throw CLIProxyError.invalidArgument("Unknown provider") }
         let json = try object(try await authorized("GET", "/v8/management/routing/model-definitions/\(channel)").body)
         return (json["models"] as? [[String: Any]] ?? []).compactMap(CLIProxyModel.init(json:))
     }
@@ -86,8 +89,16 @@ actor CLIProxyClient {
             ]
             if let body = call.body { payload["data"] = body }
             let requestedAt = Date.now
-            let response = try await authorized("POST", "/v8/management/requests/api-call", json: payload)
-            let wrapper = try object(response.body)
+            let wrapper: [String: Any]
+            do {
+                wrapper = try object(try await authorized("POST", "/v8/management/requests/api-call", json: payload).body)
+            } catch let error as CLIProxyError {
+                // The proxy could not make the call (e.g. 400: no token for this account). Try the
+                // next call or the observed headers; key, connection and lockout errors still throw.
+                guard case .http = error else { throw error }
+                lastError = error
+                continue
+            }
             let status = jsonDouble(wrapper["status_code"]).map { Int($0) } ?? 0
             if status == 401 || status == 403 { lastError = .accountUnauthorized; continue }
             guard status == 200 else { lastError = .upstream(status); continue }

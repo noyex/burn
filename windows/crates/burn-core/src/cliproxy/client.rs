@@ -1,6 +1,6 @@
 //! Management API v8 client. Blocking; call from a worker thread. Mirrors `CLIProxyClient.swift`.
 
-use super::endpoint::{Endpoint, encode};
+use super::endpoint::Endpoint;
 use super::model::*;
 use super::quota::{self, UpstreamCall};
 use super::secret::{SecretStore, validate_key};
@@ -84,8 +84,12 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
 
     /// The proxy's model catalog for a provider, independent of any account.
     pub fn model_catalog(&self, provider: &Provider) -> Result<Vec<Model>, CliProxyError> {
-        let channel = encode(provider.api_name());
-        if channel.is_empty() {
+        // The name may come from the server (`Other`), so it must not be able to change the path.
+        let channel = provider.api_name();
+        if channel.is_empty()
+            || channel.len() > 64
+            || !channel.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
             return Err(CliProxyError::InvalidArgument("Unknown provider".into()));
         }
         let path = format!("/v8/management/routing/model-definitions/{channel}");
@@ -103,8 +107,17 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
         let mut last = CliProxyError::BadResponse;
         for call in &calls {
             let requested_at = now_ms();
-            let wrapper =
-                object(&self.call_json("POST", "/v8/management/requests/api-call", &[], api_call(account, call))?)?;
+            let wrapper = match self.call_json("POST", "/v8/management/requests/api-call", &[], api_call(account, call))
+            {
+                Ok(r) => object(&r)?,
+                // The proxy could not make the call (e.g. 400: no token for this account). Try the
+                // next call or the observed headers; key, connection and lockout errors still return.
+                Err(e @ CliProxyError::Http(..)) => {
+                    last = e;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             match quota::upstream_status(&wrapper) {
                 200 => {}
                 401 | 403 => {

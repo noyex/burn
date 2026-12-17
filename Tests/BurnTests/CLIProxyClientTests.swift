@@ -103,6 +103,11 @@ struct CLIProxyClientTests {
         fake.on("GET /v8/management/routing/model-definitions/antigravity",
                 .init(body: ["channel": "antigravity", "models": [["id": "gemini-4-neon"]]]))
         #expect(try await client().modelCatalog(for: .antigravity).map(\.id) == ["gemini-4-neon"])
+        let before = fake.requests.count
+        for bad in ["..", "a/b", "", "A"] {
+            await #expect(throws: CLIProxyError.self) { try await client().modelCatalog(for: .other(bad)) }
+        }
+        #expect(fake.requests.count == before)
     }
 
     // MARK: Quota
@@ -159,6 +164,12 @@ struct CLIProxyClientTests {
         #expect(quota.windows.map(\.id) == ["5h", "week"])
         #expect(abs(quota.windows[0].percent - 23) < 0.001)
         #expect(quota.windows[0].resetsAt == Date(timeIntervalSince1970: 1_797_990_000))
+
+        let other = FakeCLIProxyTransport()
+        other.on("GET /v8/management/credentials", .init(body: CLIProxyFixtures.credentials))
+        other.on("POST /v8/management/requests/api-call", .init(status: 400, body: ["error": "auth token not found"]))
+        let c2 = CLIProxyClient(endpoint: .standard, transport: other, secrets: FakeCLIProxySecrets("k"))
+        #expect(try await c2.quota(for: try await c2.accounts()[1]).source == .observed)
 
         let unknown = try await accounts()[3]
         await #expect(throws: CLIProxyError.quotaUnsupported) { try await client().quota(for: unknown) }
