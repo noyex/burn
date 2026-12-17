@@ -7,6 +7,8 @@ final class AppModel {
     nonisolated static let warnPercent: Double = 80
 
     let accounts: AccountStore
+    /// The local CLIProxyAPI, if any. Its accounts reach the panel through `accounts`.
+    let proxy: CLIProxyController
     var connected: [ProviderID] { ProviderID.allCases.filter { accounts.snapshots[Account.localID($0)] != nil } }
     var limits: [ProviderID: LimitState] {
         var limits: [ProviderID: LimitState] = [:]
@@ -45,12 +47,17 @@ final class AppModel {
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
 
-    init(additionalAccountSources: [AccountSource] = []) {
+    init(additionalAccountSources: [AccountSource] = [], proxyEnvironment: CLIProxyEnvironment = .live()) {
         let fetchers: [any LimitsFetcher] = [
             ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
         ]
-        accounts = AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources)
+        let proxy = CLIProxyController(environment: proxyEnvironment)
+        self.proxy = proxy
+        accounts = AccountStore(sources: fetchers.map(AccountSource.local) + [proxy.accountSource()] + additionalAccountSources)
         shelf = ShelfStore(settings: settings)
+        proxy.onAccountsChanged = { [weak self] in
+            Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
+        }
     }
 
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
@@ -59,6 +66,8 @@ final class AppModel {
         system.watchAlerts(settings.resourceAlerts)
         self.importingUsage = importingUsage
         Task { await refreshLimits() }
+        // Looks for a local CLIProxyAPI without a key; once connected it refreshes its accounts.
+        Task { await proxy.refresh() }
         Task {
             await loadUsage()
             if importingUsage { await sync() }
@@ -170,8 +179,8 @@ final class AppModel {
 
     // MARK: Loading
 
-    private func refreshLimits(staleAfter: Duration = .zero) async {
-        await accounts.refresh(staleAfter: staleAfter) { [weak self] in self?.onMenuBarChange?() }
+    private func refreshLimits(staleAfter: Duration = .zero, sourceIDs: Set<String>? = nil) async {
+        await accounts.refresh(staleAfter: staleAfter, sourceIDs: sourceIDs) { [weak self] in self?.onMenuBarChange?() }
     }
 
     private func sync() async {

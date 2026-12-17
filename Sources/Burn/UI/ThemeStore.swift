@@ -64,6 +64,14 @@ final class ThemeStore {
         watch()
     }
 
+    func loadPreview() {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--theme-file"),
+              let path = CommandLine.arguments.dropFirst(flag + 1).first,
+              let loaded = Self.loadFile(URL(fileURLWithPath: path)) else { return }
+        theme = loaded.theme
+        issues = loaded.issues
+    }
+
     func select(_ name: String?) {
         try? Data((name ?? "").utf8).write(to: Self.activeFile, options: .atomic)
         reload()

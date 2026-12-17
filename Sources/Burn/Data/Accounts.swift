@@ -98,10 +98,13 @@ final class AccountStore {
         self.sources = sources.filter { !$0.id.isEmpty && ids.insert($0.id).inserted }
     }
 
-    func refresh(staleAfter: Duration = .zero, onChange: @escaping @MainActor @Sendable () -> Void = {}) async {
+    /// Refreshes every source, or only those in `sourceIDs`.
+    func refresh(staleAfter: Duration = .zero, sourceIDs: Set<String>? = nil,
+                 onChange: @escaping @MainActor @Sendable () -> Void = {}) async {
         await withTaskGroup(of: Void.self) { group in
             for source in sources {
-                guard !discovering.contains(source.id),
+                guard sourceIDs?.contains(source.id) ?? true,
+                      !discovering.contains(source.id),
                       attemptedAt[source.id].map({ $0.duration(to: .now) >= staleAfter }) ?? true
                 else { continue }
                 discovering.insert(source.id)

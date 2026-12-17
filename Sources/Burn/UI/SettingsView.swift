@@ -7,6 +7,7 @@ struct SettingsView: View {
     let onArrange: () -> Void
     /// The theme page is open; the popover shows the panel next to it while it is.
     @Binding var pickingTheme: Bool
+    @State private var showingProxy = CommandLine.arguments.contains("--proxy")
     @State private var provider: ProviderID?
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
@@ -23,6 +24,11 @@ struct SettingsView: View {
             if pickingTheme {
                 ThemeSettingsView {
                     withAnimation(.snappy(duration: 0.25)) { pickingTheme = false }
+                }
+                .transition(pageTransition)
+            } else if showingProxy {
+                CLIProxySettingsView(controller: model.proxy) {
+                    withAnimation(.snappy(duration: 0.25)) { showingProxy = false }
                 }
                 .transition(pageTransition)
             } else if let provider {
@@ -102,6 +108,22 @@ struct SettingsView: View {
                 }
                 .frame(height: 32)
                 .hoverTip("Shows in the menu bar when under 10 GB is free or memory runs out")
+            }
+
+            SettingsGroup {
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { showingProxy = true }
+                } label: {
+                    HStack {
+                        Text("CLIProxyAPI")
+                        Spacer()
+                        Text(model.proxy.summary).foregroundStyle(theme.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
 
             SettingsGroup {

@@ -46,10 +46,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var previewWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let model = AppModel()
-        ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
-        ThemeStore.shared.start()
         let preview = CommandLine.arguments.contains("--preview")
+        let proxyDemo = preview && (CLIProxyDemo.requested != nil || CommandLine.arguments.contains("--proxy"))
+        let proxyEnvironment = proxyDemo ? CLIProxyDemo.environment(CLIProxyDemo.requested ?? "connected") : .live()
+        let model = AppModel(proxyEnvironment: proxyEnvironment)
+        ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
+        if proxyDemo {
+            ThemeStore.shared.loadPreview()
+        } else {
+            ThemeStore.shared.start()
+        }
         if preview {
             previewWindow = Self.makePreviewWindow(model: model)
         } else {
@@ -57,7 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A preview next to the installed app would save every copied image twice,
         // rewrite usage.sqlite with a different branch's schema, and updating it would replace the build it runs from.
-        model.start(capturingClipboard: !preview, checkingUpdates: !preview, importingUsage: !preview)
+        if !proxyDemo {
+            model.start(capturingClipboard: !preview, checkingUpdates: !preview, importingUsage: !preview)
+        }
     }
 
     /// Development aid: the popover content in a plain off-screen window that stays open,
