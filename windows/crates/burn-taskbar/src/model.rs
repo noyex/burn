@@ -20,6 +20,41 @@ impl Provider {
     }
 }
 
+/// What an entry draws between its name and its number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gauge {
+    #[default]
+    None,
+    Bar,
+    Ring,
+}
+
+/// The theme token an entry is colored with; `System` keeps the taskbar's own text color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    System,
+    Accent,
+    Coral,
+    Mono,
+    Lavender,
+    Sky,
+}
+
+impl Tone {
+    /// Its slot in `LevelColors::tones`; `System` has none.
+    pub fn index(self) -> Option<usize> {
+        match self {
+            Tone::System => None,
+            Tone::Accent => Some(0),
+            Tone::Coral => Some(1),
+            Tone::Mono => Some(2),
+            Tone::Lavender => Some(3),
+            Tone::Sky => Some(4),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub provider: Provider,
@@ -27,8 +62,53 @@ pub struct Entry {
     pub used: f64,
     /// Seconds until the limit resets.
     pub resets_in: Option<u64>,
-    /// Drawn with the provider's logo; false for a provider's further windows.
+    /// Drawn with the provider's logo.
     pub logo: bool,
+    /// Follows the previous entry as "/ 53%": a provider's further windows.
+    pub sub: bool,
+    /// The account's name, before the number.
+    pub name: Option<String>,
+    /// Shows the share left as a number.
+    pub percent: bool,
+    pub gauge: Gauge,
+    pub tone: Tone,
+    /// The number is from an earlier read: drawn faded.
+    pub stale: bool,
+    /// A divider goes before it.
+    pub divider: bool,
+}
+
+impl Entry {
+    /// A provider's entry as the widget has always drawn it: logo and number.
+    pub fn new(provider: Provider, used: f64, resets_in: Option<u64>) -> Entry {
+        Entry {
+            provider,
+            used,
+            resets_in,
+            logo: true,
+            sub: false,
+            name: None,
+            percent: true,
+            gauge: Gauge::None,
+            tone: Tone::System,
+            stale: false,
+            divider: false,
+        }
+    }
+
+    /// Share left, 0–1, for the gauge.
+    pub fn fraction_left(&self) -> f32 {
+        ((100.0 - self.used).clamp(0.0, 100.0).round() / 100.0) as f32
+    }
+
+    /// The text after the gauge: "58%", "/ 58%" for a further window, or nothing.
+    pub fn text(&self) -> String {
+        match (self.percent, self.sub) {
+            (false, _) => String::new(),
+            (true, false) => label(self),
+            (true, true) => format!("/ {}", label(self)),
+        }
+    }
 }
 
 /// Colors (`0xRRGGBB`) a theme puts on the percentage in place of the built-in orange and red.
@@ -37,6 +117,8 @@ pub struct Entry {
 pub struct LevelColors {
     pub warn: Option<u32>,
     pub full: Option<u32>,
+    /// `accent`, `coral`, `mono`, `lavender` and `sky`, for entries the user colored (`Tone::index`).
+    pub tones: [Option<u32>; 5],
 }
 
 /// `LevelColors` for the light and the dark taskbar, which are themed separately.
@@ -124,10 +206,13 @@ mod tests {
 
     #[test]
     fn labels() {
-        let full = Entry { provider: Provider::Claude, used: 100.0, resets_in: Some(7_800), logo: true };
+        let full = Entry::new(Provider::Claude, 100.0, Some(7_800));
         assert_eq!(label(&full), "0% · 2h");
-        let normal = Entry { provider: Provider::Codex, used: 42.4, resets_in: Some(60), logo: true };
+        let normal = Entry::new(Provider::Codex, 42.4, Some(60));
         assert_eq!(label(&normal), "58%");
+        assert_eq!(Entry { sub: true, ..normal.clone() }.text(), "/ 58%");
+        assert_eq!(Entry { percent: false, ..normal.clone() }.text(), "");
+        assert_eq!(normal.fraction_left(), 0.58);
         assert_eq!(short_reset(59), "1m");
         assert_eq!(reset(7_800), "2h 10m");
         assert_eq!(reset(7_200), "2h");

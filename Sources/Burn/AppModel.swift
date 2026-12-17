@@ -45,13 +45,15 @@ final class AppModel {
 
     let settings: Settings
     let shelf: ShelfStore
-    let updater = Updater()
+    let updater: Updater
     let system: SystemMonitor
+    /// True in previews/demos: blocks background timers, live network/system polling, clipboard and external actions.
+    let isIsolated: Bool
 
     /// Called whenever something shown in the menu bar changes.
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
 
-    @ObservationIgnored private let db = UsageDatabase()
+    @ObservationIgnored private let db: UsageDatabase?
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
@@ -75,17 +77,20 @@ final class AppModel {
     init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
          persistence: LayoutPersistence? = nil,
          system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
-         shelfDirectory: URL = ShelfStore.directory) {
+         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false) {
         self.accounts = accounts
         self.settings = settings
         let proxy = proxy ?? CLIProxyController(environment: .offline)
         self.proxy = proxy
         self.system = system
+        self.isIsolated = isolated
+        db = isolated ? nil : UsageDatabase()
+        self.updater = Updater(disabled: isolated)
         layoutPersistence = persistence
         fixtureMode = fixtureUsage != nil
         layoutUsage = fixtureUsage ?? [:]
         usage = fixtureUsage?[.all]
-        shelf = ShelfStore(settings: settings, directory: shelfDirectory)
+        shelf = ShelfStore(settings: settings, directory: shelfDirectory, isolated: isolated)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
         proxy.onAccountsChanged = { [weak self] in
             Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
@@ -166,7 +171,7 @@ final class AppModel {
     }
 
     func refreshPanelData() {
-        guard !fixtureMode else { return }
+        guard !fixtureMode, !isIsolated else { return }
         Task { await refreshLimits() }
         if proxy.phase == .connected || proxy.phase == .idle || proxy.phase == .notFound || proxy.phase == .failed(.notRunning) {
             Task { await proxy.refresh() }
@@ -176,6 +181,7 @@ final class AppModel {
     }
 
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
+        guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
         system.watchAlerts(settings.resourceAlerts)
@@ -214,6 +220,7 @@ final class AppModel {
     }
 
     func popoverOpened() {
+        guard !isIsolated else { return }
         Task { await refreshLimits(staleAfter: .seconds(30)) }
         if importingUsage, (lastSync.map { Date.now.timeIntervalSince($0) > 60 }) ?? true {
             Task { await sync() }
@@ -228,19 +235,68 @@ final class AppModel {
         let provider: ProviderID
         let percent: Double
         let resetsAt: Date?
+        var name: String?
+        var look = BarLook()
+        var stale = false
+        var startsGroup = false
     }
 
     var menuBarEntries: [MenuBarEntry] {
-        connected.compactMap { p in
+        let bar = settings.barConfig
+        if bar.customized {
+            return barReadings.map {
+                MenuBarEntry(provider: $0.provider, percent: $0.percent, resetsAt: $0.resetsAt,
+                             name: $0.name, look: $0.look, stale: $0.stale, startsGroup: $0.startsGroup)
+            }
+        }
+        return connected.compactMap { p in
             guard settings.showsInMenuBar(p), let l = limits[p]?.limits,
                   let w = menuBarWindow(for: l) else { return nil }
             return MenuBarEntry(provider: p, percent: w.percent, resetsAt: w.resetsAt)
         }
     }
 
+    /// The custom bar resolved against the cached accounts; never starts a read.
+    var barReadings: [BarReading] {
+        BarResolver.resolve(settings.barConfig, snapshots: accounts.snapshots, accounts: settings.accountSettings)
+    }
+
     func menuBarWindow(for limits: ProviderLimits) -> LimitWindow? {
         Self.window(settings.menuBarWindow(limits.provider), in: limits)
     }
+
+    func setBarConfig(_ config: BarConfig) {
+        settings.setBarConfig(config)
+        onMenuBarChange?()
+    }
+
+    /// Saves account labels, visibility and groups, and redraws the menu bar right away.
+    func setAccountSettings(_ value: AccountSettings) {
+        settings.setAccountSettings(value)
+        onMenuBarChange?()
+    }
+
+    /// The window a new entry for `account` starts on: the account's own bar choice, else the provider's.
+    func defaultBarWindow(for account: Account) -> String {
+        if let window = settings.accountSettings.preferences[account.id]?.barWindow, !window.isEmpty { return window }
+        return account.id == Account.localID(account.provider) ? settings.menuBarWindow(account.provider) : BarItem.highest
+    }
+
+    /// Turns the custom bar on. The first time it starts from what the bar shows now, so nothing moves.
+    func customizeBar(_ on: Bool = true) {
+        var bar = settings.barConfig
+        guard bar.customized != on else { return }
+        if on, bar.items.isEmpty {
+            bar.items = connected.filter(settings.showsInMenuBar).map { p in
+                BarItem(account: Account.localID(p), provider: p, window: settings.menuBarWindow(p))
+            }
+        }
+        bar.customized = on
+        setBarConfig(bar)
+    }
+
+    /// Back to one entry per signed-in provider, dropping the custom ones.
+    func resetBar() { setBarConfig(BarConfig()) }
 
     func settingsChanged() { onMenuBarChange?() }
 
@@ -254,10 +310,7 @@ final class AppModel {
     }
 
     private static func window(_ choice: String, in limits: ProviderLimits) -> LimitWindow? {
-        if choice != Settings.highest, let w = limits.windows.first(where: { $0.id == choice }) {
-            return w
-        }
-        return limits.windows.max { $0.percent < $1.percent }
+        BarResolver.window(choice, in: limits)
     }
 
     /// Every provider in the panel's order, hidden and signed out ones included.
@@ -291,7 +344,7 @@ final class AppModel {
     }
 
     private func sync() async {
-        guard !syncing, !fixtureMode else { return }
+        guard !syncing, !fixtureMode, !isIsolated else { return }
         syncing = true
         do {
             _ = try await UsageImporter.shared.run { [weak self] p in
@@ -313,12 +366,11 @@ final class AppModel {
     }
 
     private func loadLayoutUsage() async {
-        guard !fixtureMode else { return }
+        guard !fixtureMode, let db else { return }
         if let layoutUsageTask {
             await layoutUsageTask.value
             return
         }
-        let db = db
         let task = Task {
             let result = await Task.detached {
                 Result {
@@ -343,9 +395,8 @@ final class AppModel {
     }
 
     private func loadUsage() async {
-        guard !fixtureMode else { return }
+        guard !fixtureMode, let db else { return }
         let period = period
-        let db = db
         let (result, any) = await Task.detached {
             (Result { try db.summary(for: period) }, (try? db.hasAnyUsage()) ?? false)
         }.value

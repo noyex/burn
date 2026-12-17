@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultBar } from "../bar";
 import { createDefaultLayoutDocument, encodeLayoutDocument } from "../layoutEngine";
 import type { Settings } from "../types";
 import {
@@ -27,6 +28,7 @@ const legacySettings: Settings = {
   appearance: "system",
   favoriteThemes: [],
   accountSettings: { preferences: {}, groups: [] },
+  bar: defaultBar(),
 };
 
 describe("layout editor persistence and legacy conversion", () => {

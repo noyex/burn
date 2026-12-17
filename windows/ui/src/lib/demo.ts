@@ -1,22 +1,29 @@
 // Demo data for working on the UI outside the app (same values as docs/screenshot.png).
 
-import type {
-  AccountSnapshot,
-  LimitState,
-  Period,
-  ProviderId,
-  ProxyView,
-  SavedImage,
-  SavedTheme,
-  Settings,
-  ShelfItem,
-  Snapshot,
-  ThemeLook,
-  ThemePreviewState,
-  ThemeState,
-  ThemeStudioMeta,
-  UsageBucket,
-  UsageSummary,
+import { HIGHEST, defaultWindow, pickWindow } from "./layout";
+import { barOf, candidates, isLowOnly, lookOf, thresholdOf } from "./bar";
+import { remaining } from "./format";
+import {
+  limitsOf,
+  type AccountSnapshot,
+  type BarConfig,
+  type BarPreview,
+  type LimitState,
+  type Period,
+  type ProviderId,
+  type ProxyView,
+  type SavedImage,
+  type SavedTheme,
+  type Settings,
+  type ShelfItem,
+  type Snapshot,
+  type ThemeLook,
+  type ThemePreviewState,
+  type ThemeState,
+  type ThemeStudioMeta,
+  type UsageBucket,
+  type UsageSummary,
+  type WidgetEntry,
 } from "./types";
 import fixture from "./demo-themes.json";
 import loudFixture from "./layoutEditor/preview-loud-theme.json";
@@ -52,6 +59,14 @@ const settings: Settings = {
   appearance: "system",
   favoriteThemes: [],
   accountSettings: { preferences: {}, groups: [] },
+  bar: {
+    customized: false,
+    items: [],
+    look: { icon: true, name: false, percent: true, gauge: "none", tone: "system" },
+    lowOnly: false,
+    lowThreshold: 20,
+    sortsByUsage: false,
+  },
 };
 
 /** The themes that ship with Burn as the app would report them (kept current by `burn-core/tests/demo_themes.rs`). */
@@ -217,6 +232,9 @@ function usage(period: Period): UsageSummary {
   return { period, cost, tokens: Math.round(cost * 2_200_000), byProvider, buckets, unit };
 }
 
+const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const accountId = (provider: ProviderId, source: string, key: string) => `${provider}/${hex(source)}/${hex(key)}`;
+
 export function demoProxyView(status: ProxyView["status"]): ProxyView {
   const connected = status === "connected";
   return {
@@ -239,12 +257,11 @@ export function demoProxyStatus(mode: string | null): ProxyView["status"] {
   return mode === "key" ? "needsKey" : "connected";
 }
 
-export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null): Snapshot {
+export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null, proxyMode: string | null = null): Snapshot {
   const snap = providerSnapshot(kind, period, theme);
-  const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const accounts: Record<string, AccountSnapshot> = {};
   function add(provider: ProviderId, sourceID: string, key: string, state: LimitState, label: string | null = null, lastUsedAt?: number) {
-    const id = `${provider}/${hex(sourceID)}/${hex(key)}`;
+    const id = accountId(provider, sourceID, key);
     accounts[id] = { account: { id, sourceID, provider, label, lastUsedAt }, state };
     return id;
   }
@@ -253,10 +270,15 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
     if (!state) continue;
     add(provider, `local.${provider}`, "default", state);
   }
-  const proxyParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("proxy") : null;
-  const proxyView = proxyParam ? demoProxyView(demoProxyStatus(proxyParam)) : undefined;
+  const result: Snapshot = {
+    ...snap,
+    accounts,
+    widget: defaultDemoWidget(snap),
+    barPreview: {},
+    ...(proxyMode ? { proxy: demoProxyView(demoProxyStatus(proxyMode)) } : {}),
+  };
 
-  if (proxyParam === "codex-group" || proxyParam === "offline") {
+  if (proxyMode === "codex-group" || proxyMode === "offline") {
     const now = Date.now();
     const codex = (plan: string, percent: number): LimitState => ({
       state: "loaded",
@@ -270,18 +292,16 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
         ],
       },
     });
-    const workId = `codex/${hex("cliproxy")}/${hex("demo-codex-1")}`;
-    const sideId = `codex/${hex("cliproxy")}/${hex("demo-codex-2")}`;
-    if (proxyParam === "codex-group") {
+    const workId = accountId("codex", "cliproxy", "demo-codex-1");
+    const sideId = accountId("codex", "cliproxy", "demo-codex-2");
+    if (proxyMode === "codex-group") {
       add("codex", "cliproxy", "demo-codex-1", codex("Pro", 24), "Work Codex");
       add("codex", "cliproxy", "demo-codex-2", codex("Plus", 100), "Side Codex");
     }
-    return {
-      ...snap,
-      accounts,
-      proxy: proxyView,
+    const withProxyGroup: Snapshot = {
+      ...result,
       settings: {
-        ...snap.settings,
+        ...result.settings,
         accountSettings: {
           preferences: {
             [workId]: { label: "Work Codex", color: "sky", icon: "briefcase" },
@@ -300,8 +320,10 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
         },
       },
     };
+    return kind === "bar" ? customBar(withProxyGroup) : withProxyGroup;
   }
-  if (kind !== "accounts") return { ...snap, accounts, ...(proxyView ? { proxy: proxyView } : {}) };
+  if (kind === "bar") return customBar(result);
+  if (kind !== "accounts") return result;
 
   const now = Date.now();
   const codex = (percent: number): LimitState => ({ state: "loaded", limits: {
@@ -313,20 +335,116 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
   } });
   const work = add("codex", "demo", "work", codex(32), "Workspace", now - 20 * 60_000);
   const lab = add("codex", "demo", "lab", codex(100), "Sandbox");
-  const claude = Object.values(accounts).find((s) => s.account.provider === "claude")!.account.id;
+  const claude = accountId("claude", "local.claude", "default");
   return {
-    ...snap,
+    ...result,
     accounts,
-    settings: { ...snap.settings, showsSpending: false, accountSettings: {
+    settings: { ...result.settings, showsSpending: false, accountSettings: {
       preferences: { [claude]: { label: "Studio" } },
       groups: [{ id: "team", name: "Team accounts", accountIDs: [work, claude, lab], layout: "combined", color: "sky", icon: "briefcase" }],
     } },
   };
 }
 
-function providerSnapshot(kind: string | null, period: Period, theme: string | null): Omit<Snapshot, "accounts"> {
+/** `?demo=bar`: two Codex accounts with different windows (one read two hours ago), one offline, an
+    account group, and a custom widget, as the app would report them. */
+function customBar(snap: Snapshot): Snapshot {
   const now = Date.now();
-  const base: Omit<Snapshot, "accounts"> = {
+  const codex = (key: string, label: string, state: AccountSnapshot["state"]): AccountSnapshot => {
+    const id = accountId("codex", "proxy", key);
+    return { account: { id, sourceID: "proxy", provider: "codex", label }, state };
+  };
+  const window = (id: string, percent: number) => ({ id, label: id === "5h" ? "5h" : "Week", percent, resetsAt: now + 3 * h, minor: false });
+  const team = codex("team", "Team", { state: "loaded", limits: { provider: "codex", plan: "Plus", fetchedAt: now, windows: [window("5h", 22), window("week", 47)] } });
+  const side = codex("side", "Side", { state: "loaded", limits: { provider: "codex", plan: "Pro", fetchedAt: now - 2 * h, windows: [window("week", 86)] } });
+  const old = codex("old", "Old", { state: "failed", message: "Offline", last: null });
+  const claude = accountId("claude", "local.claude", "default");
+  const accounts = { ...snap.accounts, [team.account.id]: team, [side.account.id]: side, [old.account.id]: old };
+  const look = { icon: true, name: false, percent: true, gauge: "none", tone: "system" } as const;
+  const bar: BarConfig = {
+    customized: true,
+    look,
+    lowOnly: false,
+    lowThreshold: 20,
+    sortsByUsage: false,
+    items: [
+      { id: "claude", account: claude, provider: "claude", window: "5h", startsGroup: false, look: { ...look, gauge: "ring", tone: "coral" } },
+      { id: "team", account: team.account.id, provider: "codex", window: "5h", startsGroup: true, look: { ...look, name: true, gauge: "bar" } },
+      { id: "side", account: side.account.id, provider: "codex", window: "5h", startsGroup: false, look: { ...look, name: true }, nickname: "Side" },
+      { id: "old", account: old.account.id, provider: "codex", window: HIGHEST, startsGroup: false },
+      { id: "work", group: "work", window: HIGHEST, startsGroup: true, look: { ...look, gauge: "ring" } },
+      { id: "cursor", account: accountId("cursor", "local.cursor", "default"), provider: "cursor", window: HIGHEST, startsGroup: true, lowOnly: true },
+    ],
+  };
+  const settings: Settings = {
+    ...snap.settings,
+    bar,
+    accountSettings: {
+      preferences: { ...snap.settings.accountSettings.preferences, [side.account.id]: { label: "Side gig" } },
+      groups: [{ id: "work", name: "Work", accountIDs: [claude, team.account.id] }, ...snap.settings.accountSettings.groups],
+    },
+  };
+  return refreshDemoBar({ ...snap, accounts, settings }, now);
+}
+
+function defaultDemoWidget(snap: Pick<Snapshot, "connected" | "limits">): WidgetEntry[] {
+  return snap.connected.flatMap((provider) => {
+    const limits = limitsOf(snap.limits[provider]);
+    const window = limits && pickWindow(defaultWindow(provider), limits);
+    if (!window) return [];
+    return [{ provider, used: window.percent, resetsAt: window.resetsAt, logo: true, sub: false, name: null,
+      percent: true, gauge: "none", tone: "system", stale: false, divider: false }];
+  });
+}
+
+/** Redraws the browser preview from its synthetic accounts after a settings edit. */
+export function refreshDemoBar(snap: Snapshot, now = Date.now()): Snapshot {
+  const bar = barOf(snap);
+  const barPreview: Snapshot["barPreview"] = {};
+  const segments: WidgetEntry[][] = [[]];
+  let segment = segments[0];
+  let pendingBreak = false;
+  for (const item of bar.items) {
+    pendingBreak ||= item.startsGroup;
+    let best: (BarPreview & { resetsAt: number | null }) | undefined;
+    for (const { account, state } of candidates(item, snap)) {
+      const limits = limitsOf(state);
+      const window = limits && pickWindow(item.window, limits);
+      if (!limits || !window) continue;
+      const stale = state.state === "failed" || now - limits.fetchedAt > 15 * 60_000;
+      if (best && (stale === best.stale ? window.percent <= best.percent : stale)) continue;
+      const label = snap.settings.accountSettings.preferences[account.id]?.label;
+      const name = [item.nickname, label, account.label].find((value) => value?.trim())?.trim() ?? null;
+      best = { accountId: account.id, provider: account.provider, name, windowLabel: window.label,
+        percent: window.percent, resetsAt: window.resetsAt, stale };
+    }
+    if (!best) continue;
+    barPreview[item.id] = best;
+    if (isLowOnly(bar, item) && remaining(best.percent) > thresholdOf(bar, item)) continue;
+    if (pendingBreak && segment.length > 0) {
+      segment = [];
+      segments.push(segment);
+    }
+    pendingBreak = false;
+    const look = lookOf(bar, item);
+    segment.push({ provider: best.provider, used: best.percent, resetsAt: best.resetsAt, sub: false,
+      logo: look.icon, name: look.name ? best.name : null, percent: look.percent || (!look.icon && look.gauge === "none"),
+      gauge: look.gauge, tone: look.tone, stale: best.stale, divider: false });
+  }
+  const widget = bar.customized ? segments.flatMap((entries, i) => {
+    if (bar.sortsByUsage) entries.sort((a, b) => b.used - a.used);
+    if (i > 0) entries[0].divider = true;
+    return entries;
+  }) : defaultDemoWidget(snap);
+  return { ...snap, barPreview, widget };
+}
+
+/** What the app reports apart from what it derives: the accounts and what the widget shows. */
+type Base = Omit<Snapshot, "accounts" | "widget" | "barPreview">;
+
+function providerSnapshot(kind: string | null, period: Period, theme: string | null): Base {
+  const now = Date.now();
+  const base: Base = {
     connected: ["claude", "codex", "cursor"],
     limits: {
       claude: {

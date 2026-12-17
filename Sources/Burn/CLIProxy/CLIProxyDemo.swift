@@ -4,17 +4,11 @@ import Foundation
 /// a real proxy, real accounts, the Keychain or Homebrew. States: `connected` (default),
 /// `needsKey`, `notFound`, `off` (management key not set in the proxy).
 enum CLIProxyDemo {
-    static var requested: String? {
-        guard let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--proxy-demo") }) else { return nil }
-        let parts = flag.split(separator: "=", maxSplits: 1)
-        return parts.count == 2 ? String(parts[1]) : "connected"
-    }
-
     @MainActor
-    static func environment(_ state: String) -> CLIProxyEnvironment {
+    static func environment(_ state: String, defaults: UserDefaults) -> CLIProxyEnvironment {
         let transport = DemoTransport(state: state)
         let secrets = DemoSecrets(key: state == "connected" || state == "off" || state == "locked" ? "demo" : nil)
-        let defaults = UserDefaults(suiteName: "burn.proxy-demo.\(state)") ?? .standard
+        precondition(defaults !== UserDefaults.standard, "A demo proxy requires an isolated defaults suite")
         defaults.removeObject(forKey: CLIProxyController.endpointKey)
         return CLIProxyEnvironment(
             configHint: { nil },
@@ -132,10 +126,21 @@ enum CLIProxyDemo {
 extension CLIProxyEnvironment {
     /// Never finds a proxy and never reaches Keychain, Homebrew, the network or the user's
     /// defaults. What sandboxes and tests get unless they pass a demo proxy.
-    @MainActor static var offline: CLIProxyEnvironment {
-        var environment = CLIProxyDemo.environment("manual")
-        environment.defaults = UserDefaults(suiteName: "Burn.ProxyOffline") ?? environment.defaults
-        environment.defaults.removeObject(forKey: CLIProxyController.endpointKey)
-        return environment
+    @MainActor static func offline(defaults: UserDefaults? = nil) -> CLIProxyEnvironment {
+        let isolatedDefaults: UserDefaults
+        if let defaults {
+            precondition(defaults !== UserDefaults.standard, "Offline CLIProxyEnvironment must never use UserDefaults.standard")
+            isolatedDefaults = defaults
+        } else {
+            let suite = "Burn.ProxyOffline.\(UUID().uuidString)"
+            guard let created = UserDefaults(suiteName: suite), created !== UserDefaults.standard else {
+                preconditionFailure("Could not create isolated UserDefaults suite '\(suite)'")
+            }
+            isolatedDefaults = created
+        }
+        isolatedDefaults.removeObject(forKey: CLIProxyController.endpointKey)
+        return CLIProxyDemo.environment("manual", defaults: isolatedDefaults)
     }
+
+    @MainActor static var offline: CLIProxyEnvironment { offline(defaults: nil) }
 }

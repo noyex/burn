@@ -32,6 +32,9 @@ final class SystemMonitor {
     /// Shows fixed readings and stops sampling, for previews and tests on synthetic data.
     func pin(_ fixture: SystemSnapshot, history: [Double] = []) {
         setLive(false)
+        alertTimer?.invalidate()
+        alertTimer = nil
+        alert = nil
         pinned = true
         snapshot = fixture
         cpuHistory = history
@@ -82,7 +85,7 @@ final class SystemMonitor {
     func watchAlerts(_ enabled: Bool) {
         alertTimer?.invalidate()
         alertTimer = nil
-        guard enabled else { setAlert(nil); return }
+        guard !pinned, enabled else { setAlert(nil); return }
         Task { await checkAlert() }
         let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.checkAlert() }
@@ -93,6 +96,7 @@ final class SystemMonitor {
     }
 
     private func checkAlert() async {
+        guard !pinned else { return }
         let reading = await sampler.alertReading()
         guard alertTimer != nil else { return }
         setAlert(SystemAlert(disk: reading.disk ?? snapshot.disk, pressure: reading.pressure, margin: diskMargin))

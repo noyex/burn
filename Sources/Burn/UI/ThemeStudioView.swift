@@ -636,8 +636,12 @@ struct ThemeStudioView: View {
         }
     }
 
+    static func exportName(for draft: ThemeDraft, in store: ThemeStore) -> String {
+        ThemeStore.freeName(for: draft.name, in: store.directory)
+    }
+
     private func export() {
-        guard let url = StudioFiles.exportLocation(name: ThemeStore.freeName(for: draft.name)) else { return }
+        guard let url = StudioFiles.exportLocation(name: Self.exportName(for: draft, in: store)) else { return }
         do { try store.export(draft, to: url) } catch { message = error.localizedDescription }
     }
 

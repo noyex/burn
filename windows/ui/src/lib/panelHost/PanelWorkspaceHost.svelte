@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { usageAccountTiles } from "../accountTiles";
+  import { isTauri } from "../api";
   import AccountGroupTile from "../components/AccountGroupTile.svelte";
   import BlockArt from "../components/BlockArt.svelte";
   import CommandChip from "../components/CommandChip.svelte";
@@ -97,6 +98,7 @@
         return;
       }
       case "copySummary": {
+        if (!isTauri || previewOnly) return;
         const text = summarizeWidgetForClipboard(event.widget, snap, hostData);
         try {
           await navigator.clipboard.writeText(text);
@@ -112,7 +114,7 @@
         return;
       }
       case "openKnownUrl": {
-        if (!event.resolvedUrl) return;
+        if (!isTauri || previewOnly || !event.resolvedUrl) return;
         if (hostData?.onOpenExternalUrl) {
           await hostData.onOpenExternalUrl(event.resolvedUrl);
         } else if (typeof window !== "undefined") {

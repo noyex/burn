@@ -28,7 +28,9 @@ final class ShelfStore {
     @ObservationIgnored private let settings: Settings
     /// Where screenshots are kept; previews and tests pass a temporary folder.
     @ObservationIgnored let directory: URL
-    @ObservationIgnored private let pasteboard = NSPasteboard.general
+    /// True in previews/demos: never reads or writes the real clipboard and never starts background timers.
+    @ObservationIgnored let isIsolated: Bool
+    @ObservationIgnored private let pasteboard: NSPasteboard?
     @ObservationIgnored private var changeCount: Int
     /// Hash of the newest capture, to skip copying the same image twice in a row.
     @ObservationIgnored private var newest: (url: URL, hash: String)?
@@ -37,10 +39,18 @@ final class ShelfStore {
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored var layoutPolicy: (() -> ShelfSemantics?)?
 
-    init(settings: Settings, directory: URL = ShelfStore.directory) {
+    init(settings: Settings, directory: URL = ShelfStore.directory, isolated: Bool = false) {
+        if isolated {
+            precondition(
+                directory.resolvingSymlinksInPath().standardizedFileURL != Self.directory.resolvingSymlinksInPath().standardizedFileURL,
+                "Isolated ShelfStore must never use the default user Shelf directory"
+            )
+        }
         self.settings = settings
         self.directory = directory
-        changeCount = pasteboard.changeCount
+        self.isIsolated = isolated
+        self.pasteboard = isolated ? nil : .general
+        changeCount = pasteboard?.changeCount ?? 0
     }
 
     /// `capturing: false` only shows what's saved, without watching the clipboard.
@@ -48,6 +58,7 @@ final class ShelfStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         items = Self.loadItems(in: directory)
         prune()
+        guard !isIsolated else { return }
         if capturing { schedule(every: 0.5) { [weak self] in self?.poll() } }
         schedule(every: 3600) { [weak self] in self?.prune() }
     }
@@ -63,6 +74,7 @@ final class ShelfStore {
 
     /// Puts the items on the clipboard as images plus file URLs, so both image and file targets accept them.
     func copy(_ items: [ShelfItem]) {
+        guard !isIsolated, let pasteboard else { return }
         let entries: [NSPasteboardItem] = items.compactMap { item in
             guard let data = try? Data(contentsOf: item.url) else { return nil }
             let entry = NSPasteboardItem()
@@ -96,6 +108,7 @@ final class ShelfStore {
     // MARK: Capture
 
     private func poll() {
+        guard !isIsolated, let pasteboard else { return }
         let count = pasteboard.changeCount
         guard count != changeCount else { return }
         changeCount = count

@@ -139,7 +139,7 @@ extension ThemeStore {
             return ThemePresentation(look: .standard)
         }
         if let entry = available.first(where: { $0.id.caseInsensitiveCompare(raw) == .orderedSame }) {
-            return ThemePresentation(look: entry.look, directory: Self.file(for: entry.id).deletingLastPathComponent())
+            return ThemePresentation(look: entry.look, directory: file(for: entry.id).deletingLastPathComponent())
         }
         return nil
     }

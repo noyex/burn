@@ -62,7 +62,9 @@ until the description has an image or video. If you only refactored UI code and 
 say so in the description and a maintainer will add the `no-ui` label.
 
 `.build/debug/Burn --preview` opens the popover in a plain window, which is the easiest way to capture it.
-Add `--dark` or `--light` to force an appearance `--settings` to open it on Settings and `--themes` on the theme page.
+Add `--dark` or `--light` to force an appearance, `--settings` to open it on Settings, `--themes` on the theme page and `--menu-bar` on the menu bar page. `--demo-accounts` adds multiple synthetic accounts and `--demo-bar` seeds a custom bar. `--render-bar <prefix>` writes light and dark menu bar PNGs and exits.
+
+All preview modes require `--preview` and use synthetic accounts, usage and system readings with temporary settings, themes, layout and Shelf. `--theme-file <path>` reads an explicit theme. `--themes-directory <path>` copies theme files into the sandbox so edits stay temporary. Bar PNGs and manual exports are written to the destinations you choose.
 
 ### Network and privacy
 

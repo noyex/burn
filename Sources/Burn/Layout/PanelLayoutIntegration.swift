@@ -116,12 +116,12 @@ extension AppModel {
     func handleLayoutEvent(_ event: LayoutWidgetEvent) {
         switch event.action {
         case .openLink(let url):
-            guard LayoutClickAction.safeLink(url.absoluteString) != nil else { return }
+            guard !isIsolated, LayoutClickAction.safeLink(url.absoluteString) != nil else { return }
             NSWorkspace.shared.open(url)
         case .refresh:
             refreshPanelData()
         case .copyValue:
-            guard let value = layoutCopyValue(for: event.widget) else { return }
+            guard !isIsolated, let value = layoutCopyValue(for: event.widget) else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
         case .showDetails:

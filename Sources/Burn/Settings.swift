@@ -46,6 +46,9 @@ final class Settings {
     static let highest = "highest"
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let managesLoginItem: Bool
+    /// True when backed by a non-standard UserDefaults suite (previews and tests).
+    var isIsolatedDefaults: Bool { defaults !== UserDefaults.standard }
     private var hidden: Set<String>
     private var windows: [String: String]
     /// Providers left off the dashboard. The old "hidden from the panel" choice, so it carries over.
@@ -59,6 +62,8 @@ final class Settings {
     /// Every provider, in the manual order of the panel.
     private(set) var providerOrder: [ProviderID]
     private(set) var accountSettings: AccountSettings
+    /// The user's own menu bar; the per-provider choices above apply until it is customized.
+    private(set) var barConfig: BarConfig
 
     var panelLayout: PanelLayout {
         didSet { defaults.set(panelLayout.rawValue, forKey: "panel.layout") }
@@ -92,24 +97,24 @@ final class Settings {
         didSet { defaults.set(shelfRetentionDays, forKey: "shelf.retentionDays") }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, managesLoginItem: Bool = true, initialTabOverride: PopoverTab? = nil) {
         self.defaults = defaults
+        self.managesLoginItem = managesLoginItem
         var accounts = defaults.data(forKey: "accounts.settings")
             .flatMap { try? JSONDecoder().decode(AccountSettings.self, from: $0) } ?? AccountSettings()
         accounts.normalize()
         accountSettings = accounts
+        barConfig = defaults.data(forKey: "menuBar.config")
+            .flatMap { try? JSONDecoder().decode(BarConfig.self, from: $0) } ?? BarConfig()
         hidden = Set(defaults.stringArray(forKey: "menuBar.hidden") ?? [])
         let menuBarWindows = defaults.dictionary(forKey: "menuBar.windows") as? [String: String] ?? [:]
         windows = menuBarWindows
-        launchAtLogin = SMAppService.mainApp.status == .enabled
-        // `--tab system` opens the preview window on a tab without saving it, for screenshots.
-        let args = CommandLine.arguments
-        let flag = args.contains("--preview") ? args.firstIndex(of: "--tab").flatMap { args.dropFirst($0 + 1).first } : nil
+        launchAtLogin = managesLoginItem ? SMAppService.mainApp.status == .enabled : false
         // The dashboard is the main tab: everyone lands on it once, then the last tab sticks.
         let saved = defaults.bool(forKey: "popover.dashboardIntroduced") ? defaults.string(forKey: "popover.tab") : nil
-        let tab = (flag ?? saved).flatMap(PopoverTab.init) ?? .dashboard
+        let tab = initialTabOverride ?? saved.flatMap(PopoverTab.init) ?? .dashboard
         self.tab = tab
-        if flag == nil {
+        if initialTabOverride == nil {
             defaults.set(true, forKey: "popover.dashboardIntroduced")
             // `didSet` doesn't run in `init`; save it so the next launch keeps the dashboard.
             defaults.set(tab.rawValue, forKey: "popover.tab")
@@ -141,6 +146,12 @@ final class Settings {
         guard value != accountSettings, let data = try? JSONEncoder().encode(value) else { return }
         defaults.set(data, forKey: "accounts.settings")
         accountSettings = value
+    }
+
+    func setBarConfig(_ value: BarConfig) {
+        guard value != barConfig, let data = try? JSONEncoder().encode(value) else { return }
+        defaults.set(data, forKey: "menuBar.config")
+        barConfig = value
     }
 
     func showsInMenuBar(_ p: ProviderID) -> Bool { !hidden.contains(p.rawValue) }
@@ -245,6 +256,10 @@ final class Settings {
     }
 
     func setLaunchAtLogin(_ on: Bool) {
+        guard managesLoginItem else {
+            launchAtLogin = on
+            return
+        }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {

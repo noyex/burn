@@ -14,13 +14,11 @@ final class PanelCanvas {
 struct PopoverView: View {
     let model: AppModel
     let canvas: PanelCanvas
-    /// `--settings` opens the preview window on Settings, for screenshots.
-    @State private var showingSettings = CommandLine.arguments.contains("--settings")
-        || CommandLine.arguments.contains("--themes")
-        || CommandLine.arguments.contains("--proxy")
-    /// `--themes` opens it on the theme page.
-    @State private var pickingTheme = CommandLine.arguments.contains("--themes")
+    @State private var showingSettings: Bool
+    @State private var pickingTheme: Bool
     @State private var managingAccounts = false
+    @State private var showingProxy: Bool
+    @State private var customizingBar: Bool
     @State private var selection: Set<URL> = []
     @State private var confirmingClear = false
     @State private var copiedSelection = false
@@ -35,6 +33,16 @@ struct PopoverView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @PanelTheme private var theme
+
+    init(model: AppModel, canvas: PanelCanvas, previewConfig: PreviewConfiguration? = nil) {
+        self.model = model
+        self.canvas = canvas
+        let page = previewConfig?.initialSettingsPage
+        _showingSettings = State(initialValue: page != nil)
+        _pickingTheme = State(initialValue: page == .themes)
+        _showingProxy = State(initialValue: page == .proxy)
+        _customizingBar = State(initialValue: page == .menuBar)
+    }
     private static let usageWidth: CGFloat = 304
     static let expandedWidth: CGFloat = 644
     /// Settings beside the widest layout panel.
@@ -103,9 +111,12 @@ struct PopoverView: View {
                         withAnimation(.snappy(duration: 0.25)) {
                             showingSettings = false
                             pickingTheme = false
+                            showingProxy = false
+                            customizingBar = false
                             model.openLayoutEditor()
                         }
-                    }, pickingTheme: $pickingTheme, managingAccounts: $managingAccounts)
+                    }, pickingTheme: $pickingTheme, managingAccounts: $managingAccounts,
+                       showingProxy: $showingProxy, customizingBar: $customizingBar)
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
@@ -194,6 +205,8 @@ struct PopoverView: View {
                 showingSettings = false
                 pickingTheme = false
                 managingAccounts = false
+                showingProxy = false
+                customizingBar = false
                 selection = []
                 confirmingClear = false
                 if model.layout?.isEditing == true { model.layout?.endEditing() }
@@ -629,6 +642,7 @@ struct PopoverView: View {
     }
 
     private func openActivityMonitor() {
+        guard !model.isIsolated else { return }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: .init())
     }
@@ -662,7 +676,7 @@ struct PopoverView: View {
     /// Copies an image of the period's spend; morphs into "Copied" for a moment.
     private func shareButton(_ usage: UsageSummary) -> some View {
         Button {
-            guard ShareCard.copy(usage) else { return }
+            guard !model.isIsolated, ShareCard.copy(usage) else { return }
             withAnimation(.snappy(duration: 0.25)) { copiedShare = true }
             resetLater("share", after: 1.4) {
                 withAnimation(.easeOut(duration: 0.25)) { copiedShare = false }

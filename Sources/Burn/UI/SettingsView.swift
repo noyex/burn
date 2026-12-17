@@ -8,7 +8,8 @@ struct SettingsView: View {
     /// The theme page is open; the popover shows the panel next to it while it is.
     @Binding var pickingTheme: Bool
     @Binding var managingAccounts: Bool
-    @State private var showingProxy = CommandLine.arguments.contains("--proxy")
+    @Binding var showingProxy: Bool
+    @Binding var customizingBar: Bool
     @State private var provider: ProviderID?
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
@@ -35,6 +36,11 @@ struct SettingsView: View {
             } else if showingProxy {
                 CLIProxySettingsView(controller: model.proxy) {
                     withAnimation(.snappy(duration: 0.25)) { showingProxy = false }
+                }
+                .transition(pageTransition)
+            } else if customizingBar {
+                MenuBarSettingsView(model: model) {
+                    withAnimation(.snappy(duration: 0.25)) { customizingBar = false }
                 }
                 .transition(pageTransition)
             } else if let provider {
@@ -109,11 +115,25 @@ struct SettingsView: View {
                 }
             }
 
-            if !model.connected.isEmpty {
-                SettingsSectionTitle("MENU BAR")
-                SettingsGroup {
-                    ForEach(Array(model.connected.enumerated()), id: \.element) { i, p in
-                        if i > 0 { Divider().opacity(0.6) }
+            SettingsSectionTitle("MENU BAR")
+            SettingsGroup {
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { customizingBar = true }
+                } label: {
+                    HStack {
+                        Text("Layout and style")
+                        Spacer()
+                        Text(model.settings.barConfig.customized ? "Custom" : "Default").foregroundStyle(theme.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // The per-provider choices only apply until the bar is customized.
+                if !model.settings.barConfig.customized {
+                    ForEach(model.connected, id: \.self) { p in
+                        Divider().opacity(0.6)
                         menuBarRow(p)
                     }
                 }

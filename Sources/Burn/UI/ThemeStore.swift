@@ -14,16 +14,21 @@ import SwiftUI
 final class ThemeStore {
     static let shared = ThemeStore()
 
-    nonisolated static let directory: URL = {
-        let args = CommandLine.arguments
-        if args.contains("--preview"), let flag = args.firstIndex(of: "--themes-directory"),
-           let path = args.dropFirst(flag + 1).first {
-            return URL(fileURLWithPath: path, isDirectory: true)
-        }
-        return URL(fileURLWithPath: UsageStore.supportDir + "/themes", isDirectory: true)
-    }()
-    private nonisolated static let activeFile = directory.appendingPathComponent("active.txt")
-    private nonisolated static let guideFile = directory.appendingPathComponent("README.md")
+    nonisolated static var defaultDirectory: URL {
+        URL(fileURLWithPath: UsageStore.supportDir + "/themes", isDirectory: true)
+    }
+
+    /// Active themes directory; in isolated previews points to the temporary sandbox folder.
+    static var directory: URL { shared.directory }
+
+    private(set) var directory: URL
+    private(set) var isIsolated: Bool
+    private var activeFile: URL { directory.appendingPathComponent("active.txt") }
+    private var guideFile: URL { directory.appendingPathComponent("README.md") }
+    /// True when theme preferences are isolated from `UserDefaults.standard`.
+    var isIsolatedDefaults: Bool { defaults == nil || defaults !== UserDefaults.standard }
+    /// Explicit `--theme-file` loaded in isolated preview mode (read-only).
+    @ObservationIgnored private var previewThemeFile: URL?
 
     private(set) var theme = ResolvedTheme.standard
     struct Entry: Equatable, Identifiable {
@@ -41,12 +46,16 @@ final class ThemeStore {
     nonisolated static let builtInDirectory = Bundle.main.resourceURL?.appendingPathComponent("Themes", isDirectory: true)
 
     /// The file a theme name stands for: the user's own, else the built-in one.
-    nonisolated static func file(for name: String) -> URL {
+    nonisolated static func file(for name: String, in directory: URL) -> URL {
         let own = directory.appendingPathComponent(name + ".json")
         if !FileManager.default.fileExists(atPath: own.path),
            let builtIn = builtInDirectory?.appendingPathComponent(name + ".json"),
            FileManager.default.fileExists(atPath: builtIn.path) { return builtIn }
         return own
+    }
+
+    func file(for name: String) -> URL {
+        Self.file(for: name, in: directory)
     }
 
     private(set) var available: [Entry] = []
@@ -72,15 +81,45 @@ final class ThemeStore {
     private(set) var registeredScopes: [String: [ThemeStudioScope]] = [:]
     @ObservationIgnored private var hoverID: String?
     @ObservationIgnored private var currentDirectory: URL?
-    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private var defaults: UserDefaults?
 
-    private init() {
-        // A preview can use an isolated themes folder without touching desktop preferences.
-        let defaults: UserDefaults? = CommandLine.arguments.contains("--themes-directory")
-            && CommandLine.arguments.contains("--preview") ? nil : .standard
+    init(isolated preview: Bool = PreviewRuntime.isIsolated) {
+        self.isIsolated = preview
+        self.directory = preview
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("burn-themes-unconfigured", isDirectory: true)
+            : Self.defaultDirectory
+        let defaults: UserDefaults? = preview ? nil : .standard
         self.defaults = defaults
         appearance = ThemeAppearance(rawValue: defaults?.string(forKey: "themeAppearance") ?? "") ?? .system
         favorites = Set(defaults?.stringArray(forKey: "themeFavorites") ?? [])
+    }
+
+    /// Routes this store through a throwaway themes directory and defaults suite, with no FSEvent
+    /// watcher and no external folder open. When `themeFile` is set, validates and reads it
+    /// explicitly (failing closed if unreadable).
+    func configureIsolated(directory: URL, defaults: UserDefaults, themeFile: URL? = nil) throws {
+        precondition(defaults !== UserDefaults.standard, "Isolated ThemeStore must never use UserDefaults.standard")
+        precondition(
+            directory.resolvingSymlinksInPath().standardizedFileURL != Self.defaultDirectory.resolvingSymlinksInPath().standardizedFileURL,
+            "Isolated ThemeStore must never use the default user themes directory"
+        )
+        stopWatching()
+        isIsolated = true
+        self.directory = directory
+        self.defaults = defaults
+        previewThemeFile = themeFile
+        clearHover()
+        closeStudio()
+        images = [:]
+        imageVersion += 1
+        appearance = ThemeAppearance(rawValue: defaults.string(forKey: "themeAppearance") ?? "") ?? .system
+        favorites = Set(defaults.stringArray(forKey: "themeFavorites") ?? [])
+        if let themeFile {
+            guard Self.loadFile(themeFile) != nil else {
+                throw FileError.unreadable(themeFile.lastPathComponent)
+            }
+        }
+        reload()
     }
 
     func setAppearance(_ value: ThemeAppearance) {
@@ -97,7 +136,7 @@ final class ThemeStore {
         let key = id ?? ""
         if active {
             hoverID = key
-            hover = ThemePresentation(look: look, directory: id.map { Self.file(for: $0).deletingLastPathComponent() })
+            hover = ThemePresentation(look: look, directory: id.map { file(for: $0).deletingLastPathComponent() })
         } else if hoverID == key {
             clearHover()
         }
@@ -106,7 +145,7 @@ final class ThemeStore {
     /// Opens Theme Studio on a theme; nil starts from the built-in look.
     func edit(_ id: String?) {
         clearHover()
-        let source = id.map(Self.file(for:))
+        let source = id.map(file(for:))
         let data = source.flatMap { try? Data(contentsOf: $0) }
         let title = id.flatMap { id in available.first { $0.id == id }?.title }
         studio = ThemeDraft(sourceID: id, data: data, directory: source?.deletingLastPathComponent(),
@@ -142,32 +181,30 @@ final class ThemeStore {
     private var imageVersion = 0
 
     func start() {
+        if isIsolated {
+            reload()
+            return
+        }
         let fm = FileManager.default
-        try? fm.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         writeGuide()
         reload()
         watch()
     }
 
-    func loadPreview() {
-        guard let flag = CommandLine.arguments.firstIndex(of: "--theme-file"),
-              let path = CommandLine.arguments.dropFirst(flag + 1).first,
-              let loaded = Self.loadFile(URL(fileURLWithPath: path)) else { return }
-        theme = loaded.theme
-        issues = loaded.issues
-    }
-
     func select(_ name: String?) {
         clearHover()
-        try? Data((name ?? "").utf8).write(to: Self.activeFile, options: .atomic)
+        previewThemeFile = nil
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? Data((name ?? "").utf8).write(to: activeFile, options: .atomic)
         reload()
     }
 
     /// A background picture from the themes folder.
     func image(_ file: String, presentation: ThemePresentation? = nil) -> NSImage? {
         _ = imageVersion
-        let directory = presentation == nil ? currentDirectory : presentation?.directory
-        let url = presentation?.images[file] ?? (directory ?? Self.directory).appendingPathComponent(file)
+        let dir = presentation == nil ? currentDirectory : presentation?.directory
+        let url = presentation?.images[file] ?? (dir ?? directory).appendingPathComponent(file)
         if let cached = images[url] { return cached }
         let loaded = Self.picture(at: url)
         images.updateValue(loaded, forKey: url)
@@ -197,19 +234,20 @@ final class ThemeStore {
     }
 
     func openFolder() {
-        NSWorkspace.shared.open(Self.directory)
+        guard !isIsolated else { return }
+        NSWorkspace.shared.open(directory)
     }
 
     /// What a user pastes to their coding agent to have a theme made.
     static var agentPrompt: String {
-        "Make me a theme for Burn, my menu bar app. First read \"\(guideFile.path)\": it explains the "
+        "Make me a theme for Burn, my menu bar app. First read \"\(shared.guideFile.path)\": it explains the "
             + "format, how to turn the theme on and how to check it. What I want: "
     }
 
     /// For a user with no idea yet: the agent comes up with a few designs to pick from.
     static var ideasPrompt: String {
         "Design 4 themes for Burn, my menu bar app, each in a clearly different style. First read "
-            + "\"\(guideFile.path)\": it explains the format and how to check a theme. Write each one as a new "
+            + "\"\(shared.guideFile.path)\": it explains the format and how to check a theme. Write each one as a new "
             + "file in the themes folder, never over an existing one. Use colors, block backgrounds, shape and "
             + "fonts, and check every file. "
             + "Then describe each theme in one line and turn on the one you like best. I'll try the rest in "
@@ -226,7 +264,7 @@ final class ThemeStore {
     }
 
     func reload() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let families = Set(NSFontManager.shared.availableFontFamilies)
         func list(_ urls: [URL], builtIn: Bool) -> [Entry] {
             urls.filter { $0.pathExtension == "json" }
@@ -242,7 +280,7 @@ final class ThemeStore {
         let entries = list(shipped, builtIn: true).filter { theme in
             !own.contains { $0.id.caseInsensitiveCompare(theme.id) == .orderedSame }
         } + own
-        var name = (try? String(contentsOf: Self.activeFile, encoding: .utf8))?
+        var name = (try? String(contentsOf: activeFile, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if name?.hasSuffix(".json") == true { name = name.map { String($0.dropLast(5)) } }
         if name == "" { name = nil }
@@ -252,20 +290,18 @@ final class ThemeStore {
         var next = ResolvedTheme.standard
         var problems: [String] = []
         var source: URL?
-        if CommandLine.arguments.contains("--preview"),
-           let flag = CommandLine.arguments.firstIndex(of: "--theme-file"),
-           let path = CommandLine.arguments.dropFirst(flag + 1).first,
-           let loaded = Self.loadFile(URL(fileURLWithPath: path), families: families) {
-            // Development aid: a preview window in some theme without touching the user's choice.
+        if let themeFile = previewThemeFile,
+           let loaded = Self.loadFile(themeFile, families: families) {
+            // Explicit read-only theme file for isolated preview runs.
             (next, problems) = loaded
-            source = URL(fileURLWithPath: path)
+            source = themeFile
         } else if let name {
             // A name, never a path out of the themes folder.
             if name.contains("/") || name.hasPrefix(".") {
                 problems = ["active.txt must hold a theme's file name, not a path."]
-            } else if let loaded = Self.loadFile(Self.file(for: name), families: families) {
+            } else if let loaded = Self.loadFile(file(for: name), families: families) {
                 (next, problems) = loaded
-                source = Self.file(for: name)
+                source = file(for: name)
             } else {
                 problems = ["Theme \"\(name)\" isn't in the themes folder."]
             }
@@ -297,7 +333,7 @@ final class ThemeStore {
     }
 
     /// A file name for `title` that no file in the themes folder has yet: lowercase, no spaces.
-    nonisolated static func freeName(for title: String, in directory: URL = directory) -> String {
+    nonisolated static func freeName(for title: String, in directory: URL) -> String {
         let slug = title.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
             .split(separator: "-").joined(separator: "-")
         let base = slug.isEmpty ? "theme" : String(slug.prefix(40))
@@ -309,6 +345,10 @@ final class ThemeStore {
             n += 1
         }
         return name
+    }
+
+    func freeName(for title: String) -> String {
+        Self.freeName(for: title, in: directory)
     }
 
     /// Writes a new file and never replaces one: a taken name gets a number.
@@ -384,7 +424,7 @@ final class ThemeStore {
     /// Saves the draft as a new theme and selects it. Returns its name.
     @discardableResult
     func saveNew(_ draft: ThemeDraft) throws -> String {
-        let name = try Self.write(draft, into: Self.directory)
+        let name = try Self.write(draft, into: directory)
         select(name)
         return name
     }
@@ -413,7 +453,7 @@ final class ThemeStore {
 
     /// The theme as Studio would open it, for exporting or duplicating without editing.
     func draft(of id: String?) -> ThemeDraft {
-        let source = id.map(Self.file(for:))
+        let source = id.map(file(for:))
         let title = id.flatMap { id in available.first { $0.id == id }?.title } ?? "Default"
         return ThemeDraft(sourceID: id, data: source.flatMap { try? Data(contentsOf: $0) },
                           directory: source?.deletingLastPathComponent(), fallbackName: title)
@@ -454,20 +494,31 @@ final class ThemeStore {
 
     /// The guide ships in the app, so it always describes the tokens of the version installed.
     private func writeGuide() {
+        guard !isIsolated else { return }
         guard let source = Bundle.main.url(forResource: "themes", withExtension: "md"),
               let guide = try? Data(contentsOf: source) else { return }
         let note = "<!-- Burn rewrites this file on every launch. Your themes are the .json files next to it. -->\n\n"
         let data = Data(note.utf8) + guide
-        if (try? Data(contentsOf: Self.guideFile)) != data { try? data.write(to: Self.guideFile, options: .atomic) }
+        if (try? Data(contentsOf: guideFile)) != data { try? data.write(to: guideFile, options: .atomic) }
+    }
+
+    private func stopWatching() {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+        self.stream = nil
     }
 
     private func watch() {
+        guard !isIsolated else { return }
+        stopWatching()
         let callback: FSEventStreamCallback = { _, _, _, _, _, _ in
             // Scheduled on the main queue below.
             MainActor.assumeIsolated { ThemeStore.shared.reload() }
         }
         guard let stream = FSEventStreamCreate(
-            nil, callback, nil, [Self.directory.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            nil, callback, nil, [directory.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             0.15, FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer))
         else { return }
         FSEventStreamSetDispatchQueue(stream, .main)
@@ -485,10 +536,10 @@ func runCheckTheme(_ argument: String?) -> Int32 {
     }
     var url = argument.contains("/") || argument.hasSuffix(".json")
         ? URL(fileURLWithPath: argument)
-        : ThemeStore.file(for: argument)
+        : ThemeStore.file(for: argument, in: ThemeStore.defaultDirectory)
     // `midnight.json` is a file here, or else the theme of that name, as in `active.txt`.
     if !argument.contains("/"), argument.hasSuffix(".json"), !FileManager.default.fileExists(atPath: url.path) {
-        url = ThemeStore.file(for: String(argument.dropLast(5)))
+        url = ThemeStore.file(for: String(argument.dropLast(5)), in: ThemeStore.defaultDirectory)
     }
     guard let (theme, issues) = ThemeStore.loadFile(url) else {
         print("Can't read \(url.path)")

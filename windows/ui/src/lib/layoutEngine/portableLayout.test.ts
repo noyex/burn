@@ -438,6 +438,14 @@ describe("widget, group, transfer, screen, profile, and history operations", () 
       appearance: "system",
       favoriteThemes: [],
       accountSettings: { preferences: {}, groups: [] },
+      bar: {
+        customized: false,
+        items: [],
+        look: { icon: true, name: false, percent: true, gauge: "none", tone: "system" },
+        lowOnly: false,
+        lowThreshold: 20,
+        sortsByUsage: false,
+      },
     };
     const converted = convertLegacyLayout(
       snapshotFromLegacySettings(legacySettings, { theme: { selected: "frost" } }),

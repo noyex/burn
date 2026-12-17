@@ -198,6 +198,7 @@ struct ThemeSettingsView: View {
     }
 
     private func copy(_ prompt: String) {
+        guard !store.isIsolated else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(prompt, forType: .string)
         withAnimation(.easeOut(duration: 0.15)) { copiedPrompt = prompt }

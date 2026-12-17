@@ -128,10 +128,10 @@ struct Theme {
     }
 
     /// Color of a menu bar entry, for the menu bar's own appearance. System colors unless the theme sets one.
-    static func menuBar(_ level: MenuBarImage.Level, dark: Bool) -> NSColor {
+    static func menuBar(_ level: MenuBarImage.Level, tone: BarTone = .system, dark: Bool) -> NSColor {
         func themed(_ token: ThemeToken) -> NSColor? { ThemeStore.shared.theme.color(token, dark: dark).map(NSColor.init) }
         switch level {
-        case .normal: return .labelColor
+        case .normal: return tone.token.flatMap(themed) ?? .labelColor
         case .warn: return themed(.menuBarWarn) ?? .systemOrange
         case .full: return themed(.menuBarFull) ?? .systemRed
         }
@@ -154,6 +154,20 @@ struct Theme {
     static let mask = Color.black
     /// Nearly invisible fill that still catches clicks.
     static let hitArea = Color.black.opacity(0.001)
+}
+
+extension BarTone {
+    /// The theme token an entry takes its color from; nil keeps the menu bar's own text color.
+    var token: ThemeToken? {
+        switch self {
+        case .system: nil
+        case .accent: .accent
+        case .coral: .coral
+        case .mono: .mono
+        case .lavender: .lavender
+        case .sky: .sky
+        }
+    }
 }
 
 /// Fill a provider card can take: the three brand colors and one extra.

@@ -9,6 +9,7 @@ struct CommandChip: View {
 
     var body: some View {
         Button {
+            guard !PreviewRuntime.isIsolated else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(command, forType: .string)
             copied = true
