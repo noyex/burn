@@ -37,6 +37,7 @@
     type Settings,
     type Snapshot,
     type ThemeLook,
+    type ThemeStudioScopeCatalog,
   } from "../types";
   import CommandChip from "./CommandChip.svelte";
   import AccountSettingsView from "./AccountSettingsView.svelte";
@@ -56,10 +57,12 @@
     pickingTheme = $bindable(false),
     pickingAccounts = $bindable(false),
     selectedTheme,
+    scopeCatalog,
     commit,
     onAccountSettings,
     onTheme,
     onPreviewLook,
+    onScopeFocus,
     onThemeSaved,
     onLaunch,
     onBack,
@@ -74,12 +77,16 @@
     pickingAccounts: boolean;
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
+    /** Friendly screen/widget options from the live layout for Theme Studio scopes. */
+    scopeCatalog?: ThemeStudioScopeCatalog;
     commit: (next: Settings) => void;
     onAccountSettings: (next: AccountSettings) => Promise<void>;
     /** A theme was picked; null is the built-in look. */
     onTheme: (id: string | null) => void;
     /** Temporary live preview look on the panel (hover or Theme Studio draft). */
     onPreviewLook: (look: ThemeLook | null) => void;
+    /** Focuses the live preview panel on the screen selected in Theme Studio. */
+    onScopeFocus?: (focus: { screenId?: string; widgetInstanceId?: string }) => void;
     /** Called after Theme Studio saves, duplicates or imports a new theme file. */
     onThemeSaved: (id: string) => void;
     onLaunch: (on: boolean) => void;
@@ -140,10 +147,12 @@
       selected={selectedTheme}
       appearanceMode={s.appearance ?? "system"}
       favorites={s.favoriteThemes ?? []}
+      {scopeCatalog}
       onPick={onTheme}
       onAppearance={(mode) => commit(setAppearance(s, mode))}
       onToggleFavorite={(id) => commit(toggleFavoriteTheme(s, id))}
       {onPreviewLook}
+      {onScopeFocus}
       {onThemeSaved}
       onBack={() => (pickingTheme = false)}
     />
@@ -231,7 +240,7 @@
       <div class="item"><ToggleRow label="Show spending" checked={s.showsSpending} onChange={(on) => commit(setShowsSpending(s, on))} /></div>
       <div class="item">
         <button class="row link" onclick={onArrange}>
-          <span class="label">Arrange panel</span>
+          <span class="label">Edit layout</span>
           <span class="secondary"><Icons name="chevron-right" size={10} /></span>
         </button>
       </div>
