@@ -26,6 +26,7 @@
     LOGIN_COMMAND,
     PROVIDER_NAME,
     limitsOf,
+    type AccountSettings,
     type CardColor,
     type CardSize,
     type PanelLayout,
@@ -35,6 +36,7 @@
     type Snapshot,
   } from "../types";
   import CommandChip from "./CommandChip.svelte";
+  import AccountSettingsView from "./AccountSettingsView.svelte";
   import Glyph from "./Glyph.svelte";
   import { BRAND } from "../level";
   import Icons from "./Icons.svelte";
@@ -49,8 +51,10 @@
     snap,
     provider = $bindable(null),
     pickingTheme = $bindable(false),
+    pickingAccounts = $bindable(false),
     selectedTheme,
     commit,
+    onAccountSettings,
     onTheme,
     onLaunch,
     onBack,
@@ -62,9 +66,11 @@
     provider: ProviderId | null;
     /** The theme page is open. */
     pickingTheme: boolean;
+    pickingAccounts: boolean;
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
     commit: (next: Settings) => void;
+    onAccountSettings: (next: AccountSettings) => Promise<void>;
     /** A theme was picked; null is the built-in look. */
     onTheme: (id: string | null) => void;
     onLaunch: (on: boolean) => void;
@@ -121,6 +127,8 @@
 <div class="settings">
   {#if pickingTheme}
     <ThemeView theme={snap.theme} selected={selectedTheme} onPick={onTheme} onBack={() => (pickingTheme = false)} />
+  {:else if pickingAccounts}
+    <AccountSettingsView {snap} onSave={onAccountSettings} onBack={() => (pickingAccounts = false)} />
   {:else if provider}
     {@const p = provider}
     {@const main = windowOptions(windowsOf(p), cardWindowId(s, p))}
@@ -211,6 +219,12 @@
 
     {@render title("Providers")}
     <div class="group">
+      <div class="item">
+        <button class="row link" onclick={() => (pickingAccounts = true)}>
+          <span class="label">Manage accounts</span>
+          <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+        </button>
+      </div>
       {#each orderedProviders(snap) as p (p)}
         <div class="item row tight">
           <button class="row link open" onclick={() => (provider = p)} aria-label="{PROVIDER_NAME[p]} settings">

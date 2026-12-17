@@ -1,6 +1,7 @@
 <!-- The panel (PopoverView.swift): provider cards, spend, and a footer, floating over the desktop. -->
 <script lang="ts">
   import { onMount } from "svelte";
+  import { usageAccountTiles } from "./lib/accountTiles";
   import { setPatternsActive } from "./lib/patternCanvas";
   import { contentResized, getState, hidePanel, onPanel, onState, setPeriod, setTheme, shelfCopy, shelfDelete } from "./lib/api";
   import { appearance } from "./lib/appearance.svelte";
@@ -14,7 +15,9 @@
   import { holdToEdit } from "./lib/press";
   import { applyTheme } from "./lib/theme.svelte";
   import { reorder, setCardSize, setShelfExpanded, setShowsInPanel, setShowsSpending, setTab } from "./lib/settings";
-  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab } from "./lib/types";
+  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type AccountSettings, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab } from "./lib/types";
+  import AccountGroupTile from "./lib/components/AccountGroupTile.svelte";
+  import AccountTile from "./lib/components/AccountTile.svelte";
   import BlockArt from "./lib/components/BlockArt.svelte";
   import CardGrid from "./lib/components/CardGrid.svelte";
   import CommandChip from "./lib/components/CommandChip.svelte";
@@ -30,17 +33,19 @@
   import TabSwitcher from "./lib/components/TabSwitcher.svelte";
   import Tip from "./lib/components/Tip.svelte";
   import { tip } from "./lib/tip.svelte";
-  import { installUpdate, isTauri, quit, setLaunchAtLogin, setSettings } from "./lib/api";
+  import { installUpdate, isTauri, quit, setAccountSettings, setLaunchAtLogin, setSettings } from "./lib/api";
 
   let snap = $state<Snapshot | null>(null);
   /** False while the panel is closed, so the content animates in on every open. */
   let visible = $state(false);
   let root: HTMLDivElement | undefined = $state();
+  let content: HTMLDivElement | undefined = $state();
   let view = $state<"usage" | "settings">("usage");
   /** The provider page open in settings. */
   let settingsProvider = $state<ProviderId | null>(null);
   /** The theme page is open; the panel stands next to it as a live preview. */
   let pickingTheme = $state(false);
+  let pickingAccounts = $state(false);
   let editing = $state(false);
   /** Paths of the selected screenshots. */
   let selection = $state<string[]>([]);
@@ -65,7 +70,8 @@
   const editRow = $derived(tab === "usage" && editing);
   const selectedItems = $derived<ShelfItem[]>(snap ? snap.shelf.filter((i) => selection.includes(i.path)) : []);
 
-  const shown = $derived(snap ? panelProviders(snap) : []);
+  const accountUsage = $derived(snap ? usageAccountTiles(snap) : null);
+  const shown = $derived(snap ? panelProviders(snap).filter((p) => !accountUsage?.replacedProviders.has(p)) : []);
   const cards = $derived(snap ? shown.filter((p) => hasCard(snap!, p)) : []);
   const issues = $derived(shown.filter((p) => !cards.includes(p)));
   const sizeOf = $derived(snap ? sizes(snap.settings.panelLayout, cards, (p) => customSize(snap!, p)) : new Map());
@@ -73,14 +79,27 @@
   const spendShown = $derived(snap != null && snap.settings.showsSpending && (snap.hasUsage || snap.importPercent != null));
 
   /** Hidden providers that are signed in, and whether the Spent block is hidden: what "+" brings back. */
-  const hiddenProviders = $derived(snap ? order(snap.settings.providerOrder).filter((p) => snap!.connected.includes(p) && snap!.settings.panelHidden.includes(p)) : []);
-  const panelEmpty = $derived(snap != null && snap.connected.length > 0 && shown.length === 0 && !spendShown);
+  const hiddenProviders = $derived(snap ? order(snap.settings.providerOrder).filter((p) => snap!.connected.includes(p) && snap!.settings.panelHidden.includes(p) && !accountUsage?.replacedProviders.has(p)) : []);
+  const hasProviders = $derived(Boolean(snap?.connected.length || accountUsage?.hasAccounts));
+  const hasAccountTiles = $derived(Boolean(accountUsage?.tiles.length));
+  const panelEmpty = $derived(hasProviders && shown.length === 0 && !hasAccountTiles && !spendShown);
 
   /** Shows the change right away, then hands the whole settings object to the app. */
   function commit(next: Settings) {
     if (!snap) return;
     snap.settings = next;
     setSettings(next);
+  }
+
+  async function commitAccountSettings(next: AccountSettings) {
+    await setAccountSettings(next);
+    if (snap) snap.settings.accountSettings = next;
+  }
+
+  function manageAccounts() {
+    editing = false;
+    view = "settings";
+    pickingAccounts = true;
   }
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
@@ -199,6 +218,7 @@
           view = "usage";
           settingsProvider = null;
           pickingTheme = false;
+          pickingAccounts = false;
           selection = [];
           confirmingClear = false;
         },
@@ -208,6 +228,7 @@
       if (start === "settings") {
         view = "settings";
         if (page === "theme") pickingTheme = true;
+        else if (page === "accounts") pickingAccounts = true;
         else settingsProvider = (page as ProviderId) || null;
       } else if (start === "edit") editing = true;
       else if (start === "shelf") snap.settings = setTab(snap.settings, "shelf");
@@ -232,17 +253,18 @@
 
   // The window is sized to the content, so it never covers more of the desktop than it shows.
   $effect(() => {
-    if (!root) return;
+    if (!root || !content) return;
     const el = root;
-    const observer = new ResizeObserver(() => contentResized(el.offsetWidth, el.offsetHeight));
+    const observer = new ResizeObserver(() => contentResized(el.offsetWidth, el.scrollHeight));
     observer.observe(el);
+    observer.observe(content);
     return () => observer.disconnect();
   });
 </script>
 
 {#snippet usageBlocks()}
   {#if snap}
-    {#if snap.connected.length === 0}
+    {#if !hasProviders}
       <div class="block neutral reveal" style:--i={0}>
         <BlockArt fill="neutral" />
         <p class="hint">Sign in to a provider in a terminal:</p>
@@ -250,7 +272,7 @@
           <div class="signin-row"><Glyph provider={p} size={12} /><CommandChip command={LOGIN_COMMAND[p]} /></div>
         {/each}
       </div>
-    {:else}
+    {:else if cards.length || issues.length}
       <CardGrid
         {snap}
         {cards}
@@ -271,6 +293,14 @@
       {/each}
     {/if}
 
+    {#each accountUsage?.tiles ?? [] as tile (tile.id)}
+      {#if tile.kind === "group"}
+        <AccountGroupTile group={tile.group} members={tile.members} />
+      {:else}
+        <AccountTile account={tile.account} />
+      {/if}
+    {/each}
+
     {#if spendShown}
       <div class="reveal" style:--i={cardRows.length + 1} use:holdToEdit={editing ? null : startEditing}>
         <EditChrome {editing} title="Spent" seed={5.3} onHide={() => commit(setShowsSpending(snap!.settings, false))}>
@@ -287,8 +317,11 @@
       </div>
     {/if}
 
-    {#if editing && (hiddenProviders.length > 0 || !snap.settings.showsSpending)}
+    {#if editing && (hiddenProviders.length > 0 || !snap.settings.showsSpending || hasAccountTiles || accountUsage?.replacedProviders.size)}
       <div class="hidden-list">
+        {#if hasAccountTiles || accountUsage?.replacedProviders.size}
+          <button class="add" onclick={manageAccounts}>Manage accounts</button>
+        {/if}
         {#each hiddenProviders as p (p)}
           <button class="add" aria-label="Show {PROVIDER_NAME[p]}" onclick={() => commit(setShowsInPanel(snap!.settings, p, true))}>
             <Icons name="plus" size={9} />{PROVIDER_NAME[p]}
@@ -304,15 +337,19 @@
       <div class="block neutral empty reveal" style:--i={0}>
         <BlockArt fill="neutral" />
         <p class="hint">Everything is hidden from the panel</p>
-        <button class="pill-button prominent" onclick={startEditing}>Edit panel</button>
+        {#if accountUsage?.hasAccounts && (!snap.connected.length || accountUsage.replacedProviders.size)}
+          <button class="pill-button prominent" onclick={manageAccounts}>Manage accounts</button>
+        {:else}
+          <button class="pill-button prominent" onclick={startEditing}>Edit panel</button>
+        {/if}
       </div>
     {/if}
   {/if}
 {/snippet}
 
-<div class="root" bind:this={root}>
+<div class="root" class:account-scroll={pickingAccounts || (tab === "usage" && hasAccountTiles)} bind:this={root}>
   {#if snap}
-    <div class="content" class:visible style:width="{contentWidth}px">
+    <div class="content" class:visible style:width="{contentWidth}px" bind:this={content}>
       <div class="stage">
         {#if view === "settings"}
           <div class="page beside" in:pageIn out:pageOut>
@@ -322,8 +359,10 @@
                 {snap}
                 bind:provider={settingsProvider}
                 bind:pickingTheme
+                bind:pickingAccounts
                 {selectedTheme}
                 {commit}
+                onAccountSettings={commitAccountSettings}
                 onTheme={pickTheme}
                 onLaunch={launchAtLogin}
                 onBack={() => (view = "usage")}
@@ -403,7 +442,7 @@
                 {@render trailing(selection.length === 0)}
               </div>
               <div class="row-in" class:off={!editRow} inert={!editRow}>
-                <span class="status grow">Drag to reorder</span>
+                <span class="status grow">{cards.length > 1 ? "Drag to reorder" : ""}</span>
                 <button class="pill-button prominent" onclick={stopEditing}>Done</button>
               </div>
             </footer>
@@ -421,6 +460,11 @@
     width: fit-content;
     min-width: 332px;
     padding: 12px 14px 18px;
+  }
+  .account-scroll {
+    max-height: 100vh;
+    overflow: hidden auto;
+    scrollbar-width: thin;
   }
   .content {
     display: flex;
