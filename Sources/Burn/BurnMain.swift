@@ -46,10 +46,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var previewWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let model = AppModel()
+        let model = DemoAccounts.makeModel()
         ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
         ThemeStore.shared.start()
         let preview = CommandLine.arguments.contains("--preview")
+        let args = CommandLine.arguments
+        if preview, let flag = args.firstIndex(of: "--render-bar"), let prefix = args.dropFirst(flag + 1).first {
+            Task {
+                await BarSnapshot.render(model: model, prefix: prefix)
+                exit(0)
+            }
+            return
+        }
         if preview {
             previewWindow = Self.makePreviewWindow(model: model)
         } else {
