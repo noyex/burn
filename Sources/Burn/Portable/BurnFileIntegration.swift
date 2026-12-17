@@ -127,8 +127,8 @@ enum BurnIssueSummary {
             let noun = n == 1 ? "1 unrecognized or personal key was" : "\(n) unrecognized or personal keys were"
             lines.append("\(noun) skipped.")
         }
-        let adjustments = (counts[.invalidValue] ?? 0) + (counts[.clamped] ?? 0)
-            + (counts[.replacedName] ?? 0) + (counts[.renamedId] ?? 0) + (counts[.unusedAccount] ?? 0)
+        let adjustmentCodes: [BurnFileIssue.Code] = [.invalidValue, .clamped, .replacedName, .renamedId, .unusedAccount]
+        let adjustments = adjustmentCodes.reduce(0) { total, code in total + counts[code, default: 0] }
         if adjustments > 0 {
             let noun = adjustments == 1 ? "1 value was" : "\(adjustments) values were"
             lines.append("\(noun) sanitized to fit portable limits.")
