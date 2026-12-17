@@ -236,6 +236,9 @@ describe("Portable .burn files (Windows UI TypeScript)", () => {
     const importedProfile = plan.document.profiles.find((p) => p.id === plan.importedProfileId)!;
     expect(importedProfile.themeRef?.themeId).toBe("focus-slate-2");
     expect(importedProfile.screens[0].widgets[0].source.targetId).toBe("codex/work");
+    // Explicit imported surfaceToken on an account tile marks customSurfaceToken so Windows renders it.
+    expect(importedProfile.screens[0].widgets[0].themeRef?.surfaceToken).toBe("mono");
+    expect(importedProfile.screens[0].widgets[0].options?.customSurfaceToken).toBe(true);
 
     const themeNamedNyx = exportThemeBurnFile({ shape: { radius: 10 } }, { name: "Nyx" });
     const nyxPlan = materializeThemeImport(inspectBurnFile(themeNamedNyx.text), {
@@ -259,7 +262,41 @@ describe("Portable .burn files (Windows UI TypeScript)", () => {
     const updated = plan.document.profiles[0].screens[0].widgets.find((w) => w.id === widget.id)!;
     expect(updated.themeRef?.surfaceToken).toBe("coral");
     expect(updated.themeRef?.appearance).toBe("dark");
+    expect(updated.options?.customSurfaceToken).toBe(true);
     expect(plan.widgetInstanceOverride).toEqual(decoded.document.tileStyle?.layer);
+
+    // Account and accountGroup tiles also receive customSurfaceToken=true when importing an explicit surfaceToken.
+    const accountDoc = structuredClone(existing);
+    accountDoc.profiles[0].screens[0].widgets.push(
+      {
+        id: "w-acc-target",
+        kind: "accountCard",
+        source: { domain: "account", targetId: "codex/work", scope: "5h" },
+        frame: { x: 0, y: 10, w: 6, h: 2 },
+        hidden: false,
+        locked: false,
+      },
+      {
+        id: "w-grp-target",
+        kind: "accountGroupSummary",
+        source: { domain: "accountGroup", targetId: "grp-team", scope: "stacked" },
+        frame: { x: 6, y: 10, w: 6, h: 2 },
+        hidden: false,
+        locked: false,
+      },
+    );
+    for (const targetWidgetId of ["w-acc-target", "w-grp-target"]) {
+      const styled = materializeTileStyleImport(
+        decoded,
+        { profileId: profile.id, screenId: screen.id, widgetId: targetWidgetId },
+        accountDoc,
+      );
+      const resultWidget = styled.document.profiles[0].screens[0].widgets.find(
+        (w) => w.id === targetWidgetId,
+      )!;
+      expect(resultWidget.themeRef?.surfaceToken).toBe("coral");
+      expect(resultWidget.options?.customSurfaceToken).toBe(true);
+    }
 
     const reexported = exportTileStyleBurnFile({
       surfaceToken: "coral",

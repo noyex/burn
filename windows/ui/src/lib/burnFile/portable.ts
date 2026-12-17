@@ -786,7 +786,10 @@ export function materializeTileStyleImport(
 
   if (payload.surfaceToken !== undefined || payload.appearance !== undefined) {
     const nextRef = { ...(widget.themeRef ?? {}) };
-    if (payload.surfaceToken !== undefined) nextRef.surfaceToken = payload.surfaceToken;
+    if (payload.surfaceToken !== undefined) {
+      nextRef.surfaceToken = payload.surfaceToken;
+      widget.options = { ...(widget.options ?? {}), customSurfaceToken: true };
+    }
     if (payload.appearance !== undefined) nextRef.appearance = payload.appearance;
     widget.themeRef = nextRef;
   }
@@ -1211,6 +1214,18 @@ function applyRemappingAndLocalShelf(
           if (mapped !== undefined) source.targetId = mapped;
         }
         widgetObj.source = source;
+        if (
+          (source.domain === "account" || source.domain === "accountGroup") &&
+          isBurnJsonObject(widgetObj.themeRef) &&
+          typeof widgetObj.themeRef.surfaceToken === "string" &&
+          widgetObj.themeRef.surfaceToken.length > 0
+        ) {
+          const nextOptions = isBurnJsonObject(widgetObj.options) ? { ...widgetObj.options } : {};
+          if (nextOptions.customSurfaceToken !== false) {
+            nextOptions.customSurfaceToken = true;
+            widgetObj.options = nextOptions;
+          }
+        }
       }
       return widgetObj;
     });
