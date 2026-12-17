@@ -383,7 +383,9 @@ private struct BarItemEditor: View {
                 TextField("Account name", text: $nickname)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 140)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: 140, minHeight: 24)
+                    .background(theme.text.opacity(0.06), in: Bento.pill)
                     .onSubmit(saveNickname)
                     .onChange(of: nickname) { _, value in
                         // Saved as typed, capped to what fits in the bar.

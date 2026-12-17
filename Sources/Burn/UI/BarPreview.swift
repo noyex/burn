@@ -100,19 +100,19 @@ enum DemoAccounts {
     static var config: BarConfig {
         var config = BarConfig()
         config.customized = true
-        var work = BarItem(account: id(.claude, "work"), provider: .claude, window: "5h")
+        var work = BarItem(id: "work", account: id(.claude, "work"), provider: .claude, window: "5h")
         work.look = BarLook(); work.look?.name = true; work.look?.gauge = .ring; work.look?.tone = .coral
-        var personal = BarItem(account: id(.claude, "personal"), provider: .claude, window: "5h")
+        var personal = BarItem(id: "personal", account: id(.claude, "personal"), provider: .claude, window: "5h")
         personal.look = BarLook(); personal.look?.name = true; personal.look?.gauge = .bar; personal.look?.tone = .coral
-        var team = BarItem(account: id(.codex, "team"), provider: .codex, window: "5h")
+        var team = BarItem(id: "team", account: id(.codex, "team"), provider: .codex, window: "5h")
         team.startsGroup = true
         team.look = BarLook(); team.look?.name = true; team.look?.gauge = .ring
-        var side = BarItem(account: id(.codex, "side"), provider: .codex, window: "5h")
+        var side = BarItem(id: "side", account: id(.codex, "side"), provider: .codex, window: "5h")
         side.look = BarLook(); side.look?.name = true; side.nickname = "Side"
-        var group = BarItem(group: "work")
+        var group = BarItem(id: "group", group: "work")
         group.startsGroup = true
         group.look = BarLook(); group.look?.gauge = .bar
-        var low = BarItem(account: id(.antigravity, "studio"), provider: .antigravity, window: "5h")
+        var low = BarItem(id: "studio", account: id(.antigravity, "studio"), provider: .antigravity, window: "5h")
         low.startsGroup = true
         low.lowOnly = true
         config.items = [work, personal, team, side, group, low]
