@@ -346,6 +346,62 @@ final class BurnFileCoordinator {
 
     // MARK: Validation
 
+    /// Returns `(accountId, groupId)` placeholder pairs for every group-member widget in a decoded import.
+    static func memberGroupRequirements(in decoded: BurnDecodedImport) -> [(accountId: String, groupId: String)] {
+        let profiles: [BurnJSON]
+        if let layoutProfiles = decoded.document.layout?.objectValue?["profiles"]?.arrayValue {
+            profiles = layoutProfiles
+        } else if let profile = decoded.document.profile {
+            profiles = [profile]
+        } else {
+            return []
+        }
+
+        var pairs: [(accountId: String, groupId: String)] = []
+        var seen = Set<String>()
+        for profile in profiles {
+            for screen in profile.objectValue?["screens"]?.arrayValue ?? [] {
+                for widget in screen.objectValue?["widgets"]?.arrayValue ?? [] {
+                    guard let source = widget.objectValue?["source"]?.objectValue,
+                          source["domain"]?.stringValue == LayoutSourceDomain.account.rawValue,
+                          let accountId = source["targetId"]?.stringValue, !accountId.isEmpty,
+                          let groupId = source["qualifier"]?.stringValue, !groupId.isEmpty else {
+                        continue
+                    }
+                    let key = "\(accountId)\u{0}\(groupId)"
+                    if seen.insert(key).inserted {
+                        pairs.append((accountId: accountId, groupId: groupId))
+                    }
+                }
+            }
+        }
+        return pairs
+    }
+
+    /// Returns a validation error when any mapped member account does not belong to its mapped local group.
+    static func memberGroupMappingError(
+        for pending: PendingImport,
+        in model: AppModel
+    ) -> String? {
+        let requirements = memberGroupRequirements(in: pending.decoded)
+        guard !requirements.isEmpty else { return nil }
+        let groupsById = Dictionary(
+            uniqueKeysWithValues: model.settings.accountSettings.groups.map { ($0.id, $0) }
+        )
+        for req in requirements {
+            guard let localAccountId = pending.accountMapping.localId(for: BurnAccountSlot(kind: .account, id: req.accountId)),
+                  let localGroupId = pending.accountMapping.localId(for: BurnAccountSlot(kind: .accountGroup, id: req.groupId)) else {
+                continue
+            }
+            guard let group = groupsById[localGroupId],
+                  group.accountIDs.contains(localAccountId) else {
+                let groupName = groupsById[localGroupId]?.name ?? localGroupId
+                return "Selected account for \(req.accountId) must belong to group \"\(groupName)\" (\(req.groupId))."
+            }
+        }
+        return nil
+    }
+
     func canApplyPendingImport(in model: AppModel) -> Bool {
         guard let pending = pendingImport else { return false }
         let choices = Self.localAccountChoices(from: model)
@@ -355,6 +411,9 @@ final class BurnFileCoordinator {
                   localSlots.contains(BurnAccountSlot(kind: descriptor.kind, id: localId)) else {
                 return false
             }
+        }
+        if Self.memberGroupMappingError(for: pending, in: model) != nil {
+            return false
         }
         if pending.decoded.document.kind == .tileStyle {
             guard let target = pending.targetTile else { return false }
@@ -408,6 +467,9 @@ final class BurnFileCoordinator {
                 )
 
             case .layout:
+                if let membershipError = Self.memberGroupMappingError(for: pending, in: model) {
+                    throw BurnFileError(.unknownLocalAccount, path: "accounts", message: membershipError)
+                }
                 let baseDoc = Self.currentDocument(from: model)
                 let plan = try BurnPortableImporter.materializeLayout(
                     pending.decoded,
@@ -430,6 +492,9 @@ final class BurnFileCoordinator {
                 )
 
             case .profile:
+                if let membershipError = Self.memberGroupMappingError(for: pending, in: model) {
+                    throw BurnFileError(.unknownLocalAccount, path: "accounts", message: membershipError)
+                }
                 let baseDoc = Self.currentDocument(from: model)
                 let plan = try BurnPortableImporter.materializeProfile(
                     pending.decoded,

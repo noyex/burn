@@ -305,6 +305,13 @@ struct BurnImportPreviewView: View {
                     if index > 0 { Divider().opacity(0.6) }
                     mappingRow(descriptor, pending: pending, choices: choices)
                 }
+
+                if let membershipError = BurnFileCoordinator.memberGroupMappingError(for: pending, in: model) {
+                    Text(membershipError)
+                        .font(.brand(11))
+                        .foregroundStyle(theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)

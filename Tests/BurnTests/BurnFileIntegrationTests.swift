@@ -476,4 +476,56 @@ struct BurnFileIntegrationTests {
             #expect(resolution.theme.borders.width == 1)
         }
     }
+
+    @Test func memberAccountMappingMustBelongToMappedGroupAtPreviewAndApply() async throws {
+        let tempThemesDir = try makeTempDir("member-group-check")
+        defer { try? FileManager.default.removeItem(at: tempThemesDir) }
+
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+
+        // Both profile and layout fixtures contain a group-member tile (`account-1` in `account-group-1`).
+        // In PanelLayoutDemo, group "team" contains only [work, personal], NOT research; "everyone" contains research.
+        for fixtureName in ["expected-messy-profile-export.burn", "layout-studio.burn"] {
+            let countBefore = sandbox.model.portableLayoutDocument.profiles.count
+            let themesBefore = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+                .filter { $0.hasSuffix(".json") }.count
+            let data = try loadFixture(fixtureName)
+            let coordinator = BurnFileCoordinator()
+            coordinator.openData(data, fileName: fixtureName)
+
+            // Map account-1 to research (NOT a member of "team") and account-group-1 to "team".
+            coordinator.setAccountMapping(
+                slot: BurnAccountSlot(kind: .account, id: "account-1"),
+                localId: PanelLayoutDemo.research
+            )
+            coordinator.setAccountMapping(
+                slot: BurnAccountSlot(kind: .accountGroup, id: "account-group-1"),
+                localId: "team"
+            )
+
+            // Blocked at preview AND rejected at apply without mutating layout or writing themes.
+            #expect(!coordinator.canApplyPendingImport(in: sandbox.model))
+            let previewPending = try #require(coordinator.pendingImport)
+            #expect(BurnFileCoordinator.memberGroupMappingError(for: previewPending, in: sandbox.model) != nil)
+            #expect(!coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+            #expect(coordinator.pendingImport?.applyError != nil)
+            #expect(sandbox.model.portableLayoutDocument.profiles.count == countBefore)
+            let themesAfterRejected = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+                .filter { $0.hasSuffix(".json") }.count
+            #expect(themesAfterRejected == themesBefore)
+
+            // Remapping group to "everyone" (which contains research) unblocks preview and apply.
+            coordinator.setAccountMapping(
+                slot: BurnAccountSlot(kind: .accountGroup, id: "account-group-1"),
+                localId: "everyone"
+            )
+            #expect(coordinator.canApplyPendingImport(in: sandbox.model))
+            let validPending = try #require(coordinator.pendingImport)
+            #expect(BurnFileCoordinator.memberGroupMappingError(for: validPending, in: sandbox.model) == nil)
+            #expect(coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+            #expect(sandbox.model.portableLayoutDocument.profiles.count > countBefore)
+        }
+    }
 }
