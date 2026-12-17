@@ -59,7 +59,7 @@ struct CLIProxyDiscoveryTests {
 
         #expect(CLIProxyConfigHint.parse("upstream:\n  port: 5555\n").port == nil)
         #expect(CLIProxyConfigHint.parse("server:\n  port: 99999\n").port == nil)
-        #expect(CLIProxyConfigHint.parse("server:\n  port: 8317\n---\nport: 1\n").port == 8317)
+        #expect(CLIProxyConfigHint.parse("port: 8317\n---\nport: 1\n").port == 8317)
     }
 
     @Test func configHintReadsFileFixture() throws {

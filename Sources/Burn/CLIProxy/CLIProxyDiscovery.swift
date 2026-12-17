@@ -76,8 +76,8 @@ struct CLIProxyConfigHint: Equatable, Sendable {
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = rawLine.replacingOccurrences(of: "\t", with: "  ")
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix("-") { continue }
             if trimmed == "---" || trimmed == "..." { break }
+            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix("-") { continue }
             guard let colon = trimmed.firstIndex(of: ":") else { continue }
             let indent = line.prefix(while: { $0 == " " }).count
             let key = String(trimmed[..<colon]).trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
