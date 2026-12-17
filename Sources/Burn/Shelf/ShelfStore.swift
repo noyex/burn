@@ -99,7 +99,7 @@ final class ShelfStore {
         let count = pasteboard.changeCount
         guard count != changeCount else { return }
         changeCount = count
-        guard layoutPolicy?()?.captureEnabled != false else { return }
+        guard layoutPolicy?()?.captureEnabled ?? settings.shelfCaptureEnabled else { return }
         let types = Set(pasteboard.types ?? [])
         // Text, files and rich documents often carry an image rendition too; only take plain images.
         guard types.isDisjoint(with: Self.skippedTypes),

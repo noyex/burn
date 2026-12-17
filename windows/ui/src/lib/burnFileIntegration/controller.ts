@@ -416,6 +416,11 @@ export async function applyPendingBurnImport(
     provider: c.provider,
   }));
   const omissions = summarizeBurnIssues(pending.decoded.preview.issues, "import");
+  const activeShelf = ctx.controller.activeProfile.screens.find((screen) => screen.kind === "shelf")?.shelf;
+  const localShelfPolicy = {
+    retentionDays: ctx.snap.settings.shelfRetentionDays,
+    captureEnabled: activeShelf?.captureEnabled ?? true,
+  };
 
   switch (pending.decoded.document.kind) {
     case "theme": {
@@ -440,6 +445,7 @@ export async function applyPendingBurnImport(
         strategy: "appendProfiles",
         accountMapping: pending.accountMapping,
         availableLocalAccounts,
+        localShelfPolicy,
       });
       ctx.controller.applyImportedDocument(plan.document, {
         activateProfileId: pending.activateImported ? plan.importedProfileIds[0] : undefined,
@@ -457,6 +463,7 @@ export async function applyPendingBurnImport(
         existingThemeIds,
         accountMapping: pending.accountMapping,
         availableLocalAccounts,
+        localShelfPolicy,
         activate: pending.activateImported,
       });
       let savedThemeId: string | null = null;

@@ -848,6 +848,7 @@ enum BurnPortableImporter {
         strategy: BurnLayoutImportStrategy = .replaceDocument,
         accountMapping: BurnAccountMapping = .empty,
         availableLocalAccounts: [BurnLocalAccount]? = nil,
+        localShelfPolicy: ShelfSemantics? = nil,
         documentId: String? = nil
     ) throws -> BurnLayoutImportPlan {
         guard decoded.document.kind == .layout, let layoutJSON = decoded.document.layout else {
@@ -855,7 +856,7 @@ enum BurnPortableImporter {
         }
         try validateAccountMapping(accountMapping, for: decoded, availableLocalAccounts: availableLocalAccounts)
 
-        let localShelf = existingShelfDeviceSettings(from: existingDocument)
+        let localShelf = localShelfPolicy ?? existingShelfDeviceSettings(from: existingDocument)
         let remappedLayout = applyRemappingAndLocalShelf(
             layoutJSON,
             accountMapping: accountMapping,
@@ -917,6 +918,7 @@ enum BurnPortableImporter {
         preferredThemeId: String? = nil,
         accountMapping: BurnAccountMapping = .empty,
         availableLocalAccounts: [BurnLocalAccount]? = nil,
+        localShelfPolicy: ShelfSemantics? = nil,
         activate: Bool = true
     ) throws -> BurnProfileImportPlan {
         guard decoded.document.kind == .profile, let profileJSON = decoded.document.profile else {
@@ -933,7 +935,7 @@ enum BurnPortableImporter {
             )
         }
 
-        let localShelf = existingShelfDeviceSettings(from: existingDocument)
+        let localShelf = localShelfPolicy ?? existingShelfDeviceSettings(from: existingDocument)
         let remappedProfileJSON = applyRemappingAndLocalShelf(
             profileJSON,
             accountMapping: accountMapping,
@@ -1010,24 +1012,17 @@ enum BurnPortableImporter {
         )
     }
 
-    private static func existingShelfDeviceSettings(from document: LayoutDocument?) -> (retentionDays: Int, captureEnabled: Bool) {
-        if let document {
-            for profile in document.profiles {
-                for screen in profile.screens where screen.kind == .shelf {
-                    if let shelf = screen.shelf {
-                        return (shelf.retentionDays, shelf.captureEnabled)
-                    }
-                }
-            }
-        }
-        return (ShelfSemantics.standard.retentionDays, ShelfSemantics.standard.captureEnabled)
+    private static func existingShelfDeviceSettings(from document: LayoutDocument?) -> ShelfSemantics {
+        guard let document else { return .standard }
+        let active = document.profiles.first { $0.id == document.activeProfileId } ?? document.profiles.first
+        return active?.screens.first { $0.kind == .shelf }?.shelf ?? .standard
     }
 
     private static func applyRemappingAndLocalShelf(
         _ node: BurnJSON,
         accountMapping: BurnAccountMapping,
         embeddedThemeId: String?,
-        localShelf: (retentionDays: Int, captureEnabled: Bool)
+        localShelf: ShelfSemantics
     ) -> BurnJSON {
         guard var obj = node.objectValue else { return node }
 
@@ -1050,7 +1045,13 @@ enum BurnPortableImporter {
             })
         }
 
-        if var shelf = obj["shelf"]?.objectValue {
+        if obj["kind"]?.stringValue == LayoutScreenKind.shelf.rawValue {
+            var shelf = obj["shelf"]?.objectValue ?? [
+                "expanded": .bool(ShelfSemantics.standard.expanded),
+                "compactColumns": .number(Double(ShelfSemantics.standard.compactColumns)),
+                "expandedColumns": .number(Double(ShelfSemantics.standard.expandedColumns)),
+                "showFooterActions": .bool(ShelfSemantics.standard.showFooterActions),
+            ]
             shelf["retentionDays"] = .number(Double(localShelf.retentionDays))
             shelf["captureEnabled"] = .bool(localShelf.captureEnabled)
             obj["shelf"] = .object(shelf)

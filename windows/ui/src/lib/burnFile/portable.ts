@@ -13,6 +13,7 @@ import {
   type LayoutDocument,
   type LayoutProfile,
   type LayoutThemeAppearance,
+  type ShelfSemantics,
 } from "../layoutEngine";
 import {
   BURN_FILE_FORMAT,
@@ -640,6 +641,7 @@ export function materializeLayoutImport(
     strategy?: BurnLayoutImportStrategy;
     accountMapping?: BurnAccountMapping;
     availableLocalAccounts?: readonly BurnLocalAccount[];
+    localShelfPolicy?: Pick<ShelfSemantics, "retentionDays" | "captureEnabled">;
     documentId?: string;
   } = {},
 ): BurnLayoutImportPlan {
@@ -649,7 +651,7 @@ export function materializeLayoutImport(
   const mapping = options.accountMapping ?? EMPTY_BURN_ACCOUNT_MAPPING;
   validateBurnAccountMapping(decoded, mapping, options.availableLocalAccounts);
 
-  const localShelf = existingShelfDeviceSettings(options.existingDocument);
+  const localShelf = options.localShelfPolicy ?? existingShelfDeviceSettings(options.existingDocument);
   const remapped = applyRemappingAndLocalShelf(
     decoded.document.layout,
     mapping,
@@ -696,6 +698,7 @@ export function materializeProfileImport(
     preferredThemeId?: string;
     accountMapping?: BurnAccountMapping;
     availableLocalAccounts?: readonly BurnLocalAccount[];
+    localShelfPolicy?: Pick<ShelfSemantics, "retentionDays" | "captureEnabled">;
     activate?: boolean;
   } = {},
 ): BurnProfileImportPlan {
@@ -714,7 +717,7 @@ export function materializeProfileImport(
       )
     : undefined;
 
-  const localShelf = existingShelfDeviceSettings(existingDocument);
+  const localShelf = options.localShelfPolicy ?? existingShelfDeviceSettings(existingDocument);
   const remappedProfile = applyRemappingAndLocalShelf(
     decoded.document.profile,
     mapping,
@@ -1060,22 +1063,9 @@ function makeThemePlan(
 function existingShelfDeviceSettings(
   document: LayoutDocument | undefined,
 ): { retentionDays: number; captureEnabled: boolean } {
-  if (document) {
-    for (const profile of document.profiles) {
-      for (const screen of profile.screens) {
-        if (screen.kind === "shelf" && screen.shelf) {
-          return {
-            retentionDays: screen.shelf.retentionDays,
-            captureEnabled: screen.shelf.captureEnabled,
-          };
-        }
-      }
-    }
-  }
-  return {
-    retentionDays: DEFAULT_SHELF_SEMANTICS.retentionDays,
-    captureEnabled: DEFAULT_SHELF_SEMANTICS.captureEnabled,
-  };
+  const active = document?.profiles.find((profile) => profile.id === document.activeProfileId)
+    ?? document?.profiles[0];
+  return active?.screens.find((screen) => screen.kind === "shelf")?.shelf ?? DEFAULT_SHELF_SEMANTICS;
 }
 
 function applyRemappingAndLocalShelf(
@@ -1111,9 +1101,9 @@ function applyRemappingAndLocalShelf(
     );
   }
 
-  if (isBurnJsonObject(obj.shelf)) {
+  if (obj.kind === "shelf") {
     obj.shelf = {
-      ...obj.shelf,
+      ...(isBurnJsonObject(obj.shelf) ? obj.shelf : DEFAULT_SHELF_SEMANTICS),
       retentionDays: localShelf.retentionDays,
       captureEnabled: localShelf.captureEnabled,
     };

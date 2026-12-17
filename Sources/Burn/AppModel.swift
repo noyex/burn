@@ -160,7 +160,8 @@ final class AppModel {
     func applyImportedLayout(
         _ document: LayoutDocument,
         preferences: LayoutEditorPreferences? = nil,
-        activateProfileId: String? = nil
+        activateProfileId: String? = nil,
+        localShelfPolicy: ShelfSemantics? = nil
     ) throws {
         let currentPrefs = preferences ?? layout?.preferences ?? layoutPersistence?.loadPreferences() ?? LayoutEditorPreferences()
         let pruned = currentPrefs.pruned(for: document)
@@ -174,9 +175,17 @@ final class AppModel {
             layout = model
             hasSavedLayout = true
         }
-        if let activateProfileId {
-            layout?.showProfile(activateProfileId)
+        let profileId = activateProfileId ?? document.activeProfileId
+        if let localShelfPolicy,
+           let profile = document.profiles.first(where: { $0.id == profileId }),
+           !profile.screens.contains(where: { $0.kind == .shelf }) {
+            if settings.shelfRetentionDays > 0 {
+                settings.shelfRetentionDays = localShelfPolicy.retentionDays == 0
+                    ? 0 : max(settings.shelfRetentionDays, localShelfPolicy.retentionDays)
+            }
+            settings.shelfCaptureEnabled = localShelfPolicy.captureEnabled
         }
+        layout?.showProfile(profileId)
     }
 
     /// Lets later features (proxy, imports) add sources and library entries to the editor.

@@ -158,9 +158,13 @@ describe("Portable .burn files (Windows UI TypeScript)", () => {
     expect(decoded.preview.requiredAccountMappings).toHaveLength(2);
 
     const existing = createDefaultLayoutDocument("windows");
-    const shelfScreen = existing.profiles[0].screens.find((s) => s.kind === "shelf");
+    const active = structuredClone(existing.profiles[0]);
+    active.id = "keep-shelf";
+    existing.activeProfileId = active.id;
+    existing.profiles.push(active);
+    const shelfScreen = active.screens.find((s) => s.kind === "shelf");
     if (shelfScreen?.shelf) {
-      shelfScreen.shelf.retentionDays = 14;
+      shelfScreen.shelf.retentionDays = 0;
       shelfScreen.shelf.captureEnabled = false;
     }
 
@@ -211,7 +215,7 @@ describe("Portable .burn files (Windows UI TypeScript)", () => {
     const groupWidget = dashboard.widgets.find((w) => w.id === "widget-group-1")!;
     expect(groupWidget.source.targetId).toBe("grp-engineering");
     const importedShelf = imported.screens.find((s) => s.kind === "shelf")?.shelf;
-    expect(importedShelf?.retentionDays).toBe(14);
+    expect(importedShelf?.retentionDays).toBe(0);
     expect(importedShelf?.captureEnabled).toBe(false);
 
     // Export back out and verify local ids are scrubbed again.

@@ -382,6 +382,10 @@ final class BurnFileCoordinator {
         let installedThemeIds = Self.installedThemeIds(themeStore: themeStore, themesDirectory: themesDirectory)
         let localChoices = Self.localAccountChoices(from: model)
         let localAccounts = localChoices.map(\.asLocalAccount)
+        let localShelf = model.activeShelfSemantics ?? ShelfSemantics(
+            retentionDays: model.shelfRetentionDays,
+            captureEnabled: model.settings.shelfCaptureEnabled
+        )
 
         do {
             switch pending.decoded.document.kind {
@@ -410,14 +414,15 @@ final class BurnFileCoordinator {
                     into: baseDoc,
                     strategy: .appendProfiles,
                     accountMapping: pending.accountMapping,
-                    availableLocalAccounts: localAccounts
+                    availableLocalAccounts: localAccounts,
+                    localShelfPolicy: localShelf
                 )
                 var nextDoc = plan.document
                 if pending.activateImported,
                    let firstAdded = plan.importedProfileIds.first {
                     nextDoc.activeProfileId = firstAdded
                 }
-                try model.applyImportedLayout(nextDoc, activateProfileId: pending.activateImported ? nextDoc.activeProfileId : nil)
+                try model.applyImportedLayout(nextDoc, localShelfPolicy: localShelf)
                 let profileCount = plan.importedProfileIds.count
                 lastNotice = OutcomeNotice(
                     title: "Added \(profileCount) \(profileCount == 1 ? "profile" : "profiles") from \"\(pending.decoded.document.name)\"",
@@ -432,6 +437,7 @@ final class BurnFileCoordinator {
                     existingThemeIds: installedThemeIds,
                     accountMapping: pending.accountMapping,
                     availableLocalAccounts: localAccounts,
+                    localShelfPolicy: localShelf,
                     activate: pending.activateImported
                 )
                 var nextDocument = plan.document
@@ -444,7 +450,7 @@ final class BurnFileCoordinator {
                 do {
                     try model.applyImportedLayout(
                         nextDocument,
-                        activateProfileId: pending.activateImported ? plan.importedProfileId : nil
+                        localShelfPolicy: localShelf
                     )
                 } catch {
                     if let savedThemeURL { try? FileManager.default.removeItem(at: savedThemeURL) }

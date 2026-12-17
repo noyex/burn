@@ -232,6 +232,49 @@ struct BurnFileIntegrationTests {
 
     // MARK: - Stale Autosave Race Prevention
 
+    @Test func importKeepsEffectiveShelfPolicyAndAnOldScreenshot() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+        var existing = sandbox.model.portableLayoutDocument
+        let first = try #require(existing.profiles.first)
+        var active = first
+        active.id = "keep-shelf"
+        let shelfIndex = try #require(active.screens.firstIndex { $0.kind == .shelf })
+        existing.profiles[0].screens[shelfIndex].shelf?.retentionDays = 7
+        active.screens[shelfIndex].shelf?.retentionDays = 0
+        active.screens[shelfIndex].shelf?.captureEnabled = false
+        existing.activeProfileId = active.id
+        existing.profiles.append(active)
+        try sandbox.model.applyImportedLayout(existing)
+
+        let sentinel = sandbox.model.shelf.directory.appendingPathComponent("Synthetic old screenshot.png")
+        try Data([0]).write(to: sentinel)
+        try FileManager.default.setAttributes([.creationDate: Date.now.addingTimeInterval(-30 * 86400)], ofItemAtPath: sentinel.path)
+        sandbox.model.shelf.start(capturing: false)
+        #expect(sandbox.model.shelf.items.contains { $0.url == sentinel })
+
+        let data = try loadFixture("layout-studio.burn")
+        func stageLayout() {
+            sandbox.model.burnFiles.openData(data, fileName: "shelf.burn")
+            sandbox.model.burnFiles.setAccountMapping(slot: .init(kind: .account, id: "account-1"), localId: PanelLayoutDemo.work)
+            sandbox.model.burnFiles.setAccountMapping(slot: .init(kind: .accountGroup, id: "account-group-1"), localId: "team")
+        }
+        stageLayout()
+        #expect(sandbox.model.burnFiles.applyPendingImport(into: sandbox.model))
+        #expect(sandbox.model.activeShelfSemantics?.retentionDays == 0)
+        #expect(sandbox.model.activeShelfSemantics?.captureEnabled == false)
+        sandbox.model.shelf.prune()
+        #expect(FileManager.default.fileExists(atPath: sentinel.path))
+
+        sandbox.model.settings.shelfRetentionDays = 0
+        sandbox.model.useClassicPanel()
+        stageLayout()
+        #expect(sandbox.model.burnFiles.applyPendingImport(into: sandbox.model))
+        #expect(sandbox.model.activeShelfSemantics?.retentionDays == 0)
+        #expect(sandbox.model.activeShelfSemantics?.captureEnabled == true)
+    }
+
     @Test func portableLayoutReadsSavedProfilesWhileClassicPanelIsActive() async throws {
         let sandbox = await PanelLayoutDemo.makeSandbox()
         defer { sandbox.discard() }
@@ -280,6 +323,7 @@ struct BurnFileIntegrationTests {
         let reloaded = persistence.load(legacy: { LegacyLayoutConverter.defaultDocument(platform: .macos) })
         #expect(reloaded.origin == .stored)
         #expect(reloaded.document.profiles.count == importedCount)
+        #expect(reloaded.document.profiles.first { $0.id == activeId }?.name == "Stale Unsaved Name")
         // Backup of prior layout exists too
         #expect(FileManager.default.fileExists(atPath: persistence.backupURL.path))
     }

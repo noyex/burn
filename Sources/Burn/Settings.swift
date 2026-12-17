@@ -91,6 +91,9 @@ final class Settings {
     var shelfRetentionDays: Int {
         didSet { defaults.set(shelfRetentionDays, forKey: "shelf.retentionDays") }
     }
+    var shelfCaptureEnabled: Bool {
+        didSet { defaults.set(shelfCaptureEnabled, forKey: "shelf.captureEnabled") }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -118,6 +121,7 @@ final class Settings {
         classicPanel = defaults.bool(forKey: "panel.classic")
         resourceAlerts = defaults.object(forKey: "menuBar.resourceAlerts") as? Bool ?? true
         shelfRetentionDays = defaults.object(forKey: "shelf.retentionDays") as? Int ?? 7
+        shelfCaptureEnabled = defaults.object(forKey: "shelf.captureEnabled") as? Bool ?? true
         providerOrder = PanelArrangement.order(from: defaults.stringArray(forKey: "panel.providerOrder") ?? [])
         panelLayout = defaults.string(forKey: "panel.layout").flatMap(PanelLayout.init) ?? .custom
         panelOrder = defaults.string(forKey: "panel.order").flatMap(PanelOrder.init) ?? .manual
