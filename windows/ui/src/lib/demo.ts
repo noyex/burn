@@ -1,6 +1,6 @@
 // Demo data for working on the UI outside the app (same values as docs/screenshot.png).
 
-import type { Period, ProviderId, Settings, ShelfItem, Snapshot, ThemeState, UsageBucket, UsageSummary } from "./types";
+import type { AccountSnapshot, Period, ProviderId, Settings, ShelfItem, Snapshot, ThemeState, UsageBucket, UsageSummary } from "./types";
 import fixture from "./demo-themes.json";
 
 const h = 3_600_000;
@@ -22,6 +22,7 @@ const settings: Settings = {
   shelfExpanded: false,
   shelfRetentionDays: 7,
   trayOnly: false,
+  accountSettings: { preferences: {}, groups: [] },
 };
 
 /** The themes that ship with Burn as the app would report them (kept current by `burn-core/tests/demo_themes.rs`). */
@@ -69,8 +70,22 @@ function usage(period: Period): UsageSummary {
 }
 
 export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null): Snapshot {
+  const snap = providerSnapshot(kind, period, theme);
+  const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const accounts: Record<string, AccountSnapshot> = {};
+  for (const provider of snap.connected) {
+    const state = snap.limits[provider];
+    if (!state) continue;
+    const sourceID = `local.${provider}`;
+    const id = `${provider}/${hex(sourceID)}/${hex("default")}`;
+    accounts[id] = { account: { id, sourceID, provider, label: null }, state };
+  }
+  return { ...snap, accounts };
+}
+
+function providerSnapshot(kind: string | null, period: Period, theme: string | null): Omit<Snapshot, "accounts"> {
   const now = Date.now();
-  const base: Snapshot = {
+  const base: Omit<Snapshot, "accounts"> = {
     connected: ["claude", "codex", "cursor"],
     limits: {
       claude: {

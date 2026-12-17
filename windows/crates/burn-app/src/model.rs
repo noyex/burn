@@ -1,11 +1,12 @@
 //! App state and its refresh schedule, a port of `AppModel.swift`. The panel gets the whole state
 //! as one `Snapshot` on every change; the taskbar widget gets its entries.
 
+use burn_core::accounts::{AccountCache, AccountId, AccountSettings, AccountSnapshot, AccountSource, LimitState};
 use burn_core::database::UsageDatabase;
 use burn_core::settings::{Settings, pick_windows};
 use burn_core::shelf::{Shelf, ShelfItem};
 use burn_core::theme::{Loaded, ResolvedTheme, ThemeDirs, ThemeState};
-use burn_core::{LimitsError, Paths, Period, ProviderId, ProviderLimits, UsageSummary, importer, limits};
+use burn_core::{LimitsError, Paths, Period, ProviderId, UsageSummary, importer, limits};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,38 +20,13 @@ const SYNC_STALE_ON_OPEN: Duration = Duration::from_secs(60);
 /// Screenshots past their retention go within the hour.
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase")]
-pub enum LimitState {
-    Loading,
-    Loaded {
-        limits: ProviderLimits,
-    },
-    /// Credentials are missing or expired; the user has to sign in with the provider's CLI.
-    SignedOut,
-    /// Keeps the last good value so a transient failure doesn't blank the UI.
-    Failed {
-        message: String,
-        last: Option<ProviderLimits>,
-    },
-}
-
-impl LimitState {
-    pub fn limits(&self) -> Option<&ProviderLimits> {
-        match self {
-            LimitState::Loaded { limits } => Some(limits),
-            LimitState::Failed { last, .. } => last.as_ref(),
-            _ => None,
-        }
-    }
-}
-
 /// Everything the panel shows.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub connected: Vec<ProviderId>,
     pub limits: BTreeMap<ProviderId, LimitState>,
+    pub accounts: BTreeMap<AccountId, AccountSnapshot>,
     pub usage: Option<UsageSummary>,
     pub usage_error: Option<String>,
     pub period: Period,
@@ -87,10 +63,10 @@ pub struct WidgetEntry {
 }
 
 struct State {
+    /// Account fields are projected from the cache when taking a snapshot.
     snap: Snapshot,
-    limits_fetched_at: Option<Instant>,
+    accounts: AccountCache,
     synced_at: Option<Instant>,
-    refreshing_limits: bool,
 }
 
 /// Called after every change, from whichever thread made it.
@@ -98,6 +74,7 @@ pub type Listener = Box<dyn Fn(&Snapshot) + Send + Sync>;
 
 pub struct Model {
     paths: Paths,
+    account_sources: Vec<AccountSource>,
     state: Mutex<State>,
     /// Captures run one after another so file names and the repeat check never race.
     shelf: Mutex<Shelf>,
@@ -107,12 +84,24 @@ pub struct Model {
 
 impl Model {
     pub fn new(paths: Paths) -> Arc<Model> {
+        Self::with_account_sources(paths, Vec::new())
+    }
+
+    pub fn with_account_sources(paths: Paths, additional_sources: Vec<AccountSource>) -> Arc<Model> {
         let settings = Settings::load(&settings_path(&paths));
+        let mut ids = std::collections::HashSet::new();
+        let account_sources = ProviderId::ALL
+            .into_iter()
+            .map(|provider| limits::local_account_source(provider, paths.clone()))
+            .chain(additional_sources)
+            .filter(|source| !source.id.is_empty() && ids.insert(source.id.clone()))
+            .collect();
         Arc::new(Model {
             state: Mutex::new(State {
                 snap: Snapshot {
                     connected: Vec::new(),
                     limits: BTreeMap::new(),
+                    accounts: BTreeMap::new(),
                     usage: None,
                     usage_error: None,
                     period: Period::All,
@@ -128,13 +117,13 @@ impl Model {
                     updating: false,
                     theme: built_in_theme(&paths),
                 },
-                limits_fetched_at: None,
+                accounts: AccountCache::default(),
                 synced_at: None,
-                refreshing_limits: false,
             }),
             shelf_dir: Shelf::new(&paths.data_dir).dir().to_path_buf(),
             shelf: Mutex::new(Shelf::new(&paths.data_dir)),
             paths,
+            account_sources,
             listener: Mutex::new(None),
         })
     }
@@ -144,13 +133,21 @@ impl Model {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        lock(&self.state).snap.clone()
+        let state = lock(&self.state);
+        let mut snap = state.snap.clone();
+        snap.accounts = state.accounts.snapshots().clone();
+        for provider in ProviderId::ALL {
+            if let Some(limits) = state.accounts.local(provider) {
+                snap.connected.push(provider);
+                snap.limits.insert(provider, limits.clone());
+            }
+        }
+        snap
     }
 
     fn changed(&self) {
-        let snap = self.snapshot();
         if let Some(l) = lock(&self.listener).as_ref() {
-            l(&snap);
+            l(&self.snapshot());
         }
     }
 
@@ -162,7 +159,7 @@ impl Model {
             .spawn(move || {
                 m.load_shelf();
                 m.load_usage();
-                m.spawn_refresh_limits();
+                m.refresh_limits(Duration::ZERO);
                 m.sync();
                 let mut next_limits = Instant::now() + LIMITS_EVERY;
                 let mut next_sync = Instant::now() + SYNC_EVERY;
@@ -172,7 +169,7 @@ impl Model {
                     let now = Instant::now();
                     if now >= next_limits {
                         next_limits = now + LIMITS_EVERY;
-                        m.spawn_refresh_limits();
+                        m.refresh_limits(Duration::ZERO);
                     }
                     if now >= next_sync {
                         next_sync = now + SYNC_EVERY;
@@ -189,16 +186,8 @@ impl Model {
 
     /// The panel opened: refresh whatever is getting old.
     pub fn panel_opened(self: &Arc<Self>) {
-        let (limits_stale, sync_stale) = {
-            let s = lock(&self.state);
-            (
-                s.limits_fetched_at.is_none_or(|t| t.elapsed() > LIMITS_STALE_ON_OPEN),
-                s.synced_at.is_none_or(|t| t.elapsed() > SYNC_STALE_ON_OPEN),
-            )
-        };
-        if limits_stale {
-            self.spawn_refresh_limits();
-        }
+        self.refresh_limits(LIMITS_STALE_ON_OPEN);
+        let sync_stale = lock(&self.state).synced_at.is_none_or(|t| t.elapsed() > SYNC_STALE_ON_OPEN);
         if sync_stale {
             let m = self.clone();
             std::thread::spawn(move || m.sync());
@@ -218,24 +207,42 @@ impl Model {
     }
 
     /// Replaces the settings, saves them and tells everyone.
-    pub fn set_settings(self: &Arc<Self>, settings: Settings) {
+    pub fn set_settings(self: &Arc<Self>, mut settings: Settings) {
         let retention_changed = {
             let mut s = lock(&self.state);
+            // Legacy edits send a whole snapshot, possibly older than an account settings edit.
+            settings.account_settings = s.snap.settings.account_settings.clone();
             if s.snap.settings == settings {
                 return;
             }
             let changed = s.snap.settings.shelf_retention_days != settings.shelf_retention_days;
-            s.snap.settings = settings.clone();
+            if let Err(e) = settings.save(&settings_path(&self.paths)) {
+                crate::log!("saving settings failed: {e}");
+            }
+            s.snap.settings = settings;
             changed
         };
         if retention_changed {
             let m = self.clone();
             std::thread::spawn(move || m.load_shelf());
         }
-        if let Err(e) = settings.save(&settings_path(&self.paths)) {
-            crate::log!("saving settings failed: {e}");
+        self.changed();
+    }
+
+    pub fn set_account_settings(&self, mut account_settings: AccountSettings) -> std::io::Result<()> {
+        account_settings.normalize();
+        {
+            let mut s = lock(&self.state);
+            if s.snap.settings.account_settings == account_settings {
+                return Ok(());
+            }
+            let mut settings = s.snap.settings.clone();
+            settings.account_settings = account_settings;
+            settings.save(&settings_path(&self.paths))?;
+            s.snap.settings = settings;
         }
         self.changed();
+        Ok(())
     }
 
     // ---- Shelf -----------------------------------------------------------------------------
@@ -323,19 +330,19 @@ impl Model {
     pub fn widget_entries(&self) -> Vec<WidgetEntry> {
         let s = lock(&self.state);
         let snap = &s.snap;
-        snap.connected
-            .iter()
-            .filter(|p| snap.settings.shows_in_widget(**p))
+        ProviderId::ALL
+            .into_iter()
+            .filter(|p| snap.settings.shows_in_widget(*p))
             .flat_map(|p| {
-                let Some(limits) = snap.limits.get(p).and_then(|l| l.limits()) else {
+                let Some(limits) = s.accounts.local(p).and_then(LimitState::limits) else {
                     return Vec::new();
                 };
-                let choices = snap.settings.widget_window_list(*p);
+                let choices = snap.settings.widget_window_list(p);
                 let shown = pick_windows(&choices, limits);
                 shown
                     .iter()
                     .enumerate()
-                    .map(|(i, w)| WidgetEntry { provider: *p, used: w.percent, resets_at: w.resets_at, logo: i == 0 })
+                    .map(|(i, w)| WidgetEntry { provider: p, used: w.percent, resets_at: w.resets_at, logo: i == 0 })
                     .collect()
             })
             .collect()
@@ -343,64 +350,32 @@ impl Model {
 
     // ---- Limits ----------------------------------------------------------------------------
 
-    fn spawn_refresh_limits(self: &Arc<Self>) {
-        let m = self.clone();
-        std::thread::spawn(move || m.refresh_limits());
-    }
-
-    fn refresh_limits(self: &Arc<Self>) {
-        {
-            let mut s = lock(&self.state);
-            if s.refreshing_limits {
-                return;
+    fn refresh_limits(self: &Arc<Self>, stale_after: Duration) {
+        for source in &self.account_sources {
+            if !lock(&self.state).accounts.begin_discovery(&source.id, stale_after) {
+                continue;
             }
-            s.refreshing_limits = true;
-            s.limits_fetched_at = Some(Instant::now());
-        }
-        // Re-detect on every refresh so signing in or out shows up without a restart.
-        let now: Vec<ProviderId> =
-            ProviderId::ALL.into_iter().filter(|p| limits::is_connected(*p, &self.paths)).collect();
-        let changed = {
-            let mut s = lock(&self.state);
-            let changed = s.snap.connected != now;
-            if changed {
-                s.snap.limits.retain(|p, _| now.contains(p));
-                for p in &now {
-                    s.snap.limits.entry(*p).or_insert(LimitState::Loading);
+            let source = source.clone();
+            let model = self.clone();
+            std::thread::spawn(move || {
+                let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
+                    .unwrap_or(Err(LimitsError::BadResponse));
+                let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
+                if changed {
+                    model.changed();
                 }
-                s.snap.connected = now.clone();
-            }
-            changed
-        };
-        if changed {
-            self.changed();
+                for read in reads {
+                    let model = model.clone();
+                    std::thread::spawn(move || {
+                        let result = read.run();
+                        let changed = lock(&model.state).accounts.finish_read(result);
+                        if changed {
+                            model.changed();
+                        }
+                    });
+                }
+            });
         }
-
-        let handles: Vec<_> = now
-            .into_iter()
-            .map(|p| {
-                let paths = self.paths.clone();
-                (p, std::thread::spawn(move || limits::fetch(p, &paths)))
-            })
-            .collect();
-        for (p, h) in handles {
-            let result = h.join().unwrap_or(Err(LimitsError::BadResponse));
-            {
-                let mut s = lock(&self.state);
-                let last = s.snap.limits.get(&p).and_then(|l| l.limits().cloned());
-                let next = match result {
-                    Ok(l) => LimitState::Loaded { limits: l },
-                    Err(LimitsError::TokenExpired | LimitsError::NotConnected) => LimitState::SignedOut,
-                    Err(e) => {
-                        crate::log!("{} limits failed: {e:?}", p.name());
-                        LimitState::Failed { message: e.to_string(), last }
-                    }
-                };
-                s.snap.limits.insert(p, next);
-            }
-            self.changed();
-        }
-        lock(&self.state).refreshing_limits = false;
     }
 
     // ---- Usage -----------------------------------------------------------------------------
@@ -498,4 +473,87 @@ fn settings_path(paths: &Paths) -> std::path::PathBuf {
 /// A poisoned lock only means another thread panicked mid-update; the data is still usable.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use burn_core::ProviderLimits;
+    use burn_core::accounts::{Account, AccountGroup, DiscoveredAccount};
+    use std::sync::mpsc;
+
+    fn test_paths(name: &str) -> Paths {
+        let root = std::env::temp_dir().join(format!("burn-accounts-{name}-{}", std::process::id()));
+        Paths::with_home(&root, root.join("data"))
+    }
+
+    #[test]
+    fn publishes_accounts_as_they_finish() {
+        let (release, wait) = mpsc::channel();
+        let wait = Arc::new(Mutex::new(Some(wait)));
+        let source = AccountSource {
+            id: "fixture".into(),
+            discover: Arc::new(move || {
+                let wait = lock(&wait).take().unwrap();
+                let limits = || {
+                    Ok(ProviderLimits { provider: ProviderId::Codex, plan: None, windows: Vec::new(), fetched_at: 1 })
+                };
+                Ok(vec![
+                    DiscoveredAccount {
+                        provider: ProviderId::Codex,
+                        key: "slow".into(),
+                        label: None,
+                        fetch: Box::new(move || {
+                            let _ = wait.recv_timeout(Duration::from_secs(5));
+                            limits()
+                        }),
+                    },
+                    DiscoveredAccount {
+                        provider: ProviderId::Codex,
+                        key: "fast".into(),
+                        label: None,
+                        fetch: Box::new(limits),
+                    },
+                ])
+            }),
+        };
+        let model = Model::with_account_sources(test_paths("publish"), vec![source]);
+        let (publish, published) = mpsc::channel();
+        let fast = Account::id("fixture", ProviderId::Codex, "fast");
+        model.set_listener(Box::new(move |snapshot| {
+            if matches!(snapshot.accounts.get(&fast).map(|s| &s.state), Some(LimitState::Loaded { .. })) {
+                let _ = publish.send(snapshot.clone());
+            }
+        }));
+        model.refresh_limits(Duration::ZERO);
+        let snapshot = published.recv_timeout(Duration::from_secs(3)).unwrap();
+        let slow = Account::id("fixture", ProviderId::Codex, "slow");
+        assert!(matches!(snapshot.accounts[&slow].state, LimitState::Loading));
+        assert!(snapshot.connected.is_empty());
+        release.send(()).unwrap();
+        let snapshot = published.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(matches!(snapshot.accounts[&slow].state, LimitState::Loaded { .. }));
+    }
+
+    #[test]
+    fn a_legacy_settings_edit_preserves_groups_saved_since_its_snapshot() {
+        let paths = test_paths("settings");
+        let model = Model::new(paths.clone());
+        let mut old = model.snapshot().settings;
+        let account_settings = AccountSettings {
+            groups: vec![AccountGroup {
+                id: "work".into(),
+                name: "Work".into(),
+                account_ids: vec![Account::local_id(ProviderId::Codex)],
+            }],
+            ..Default::default()
+        };
+        model.set_account_settings(account_settings.clone()).unwrap();
+        old.tray_only = true;
+        model.set_settings(old);
+        let restored = Settings::load(&settings_path(&paths));
+        std::fs::remove_dir_all(&paths.home).unwrap();
+        assert!(restored.tray_only);
+        assert_eq!(restored.account_settings, account_settings);
+    }
 }
