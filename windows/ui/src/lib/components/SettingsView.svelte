@@ -41,6 +41,9 @@
   } from "../types";
   import CommandChip from "./CommandChip.svelte";
   import AccountSettingsView from "./AccountSettingsView.svelte";
+  import { BurnFilesView, type BurnOutcomeNotice } from "../burnFileIntegration";
+  import type { LayoutProfile } from "../layoutEngine";
+  import type { ThemeDocument } from "../themeStudio";
   import Glyph from "./Glyph.svelte";
   import { BRAND } from "../level";
   import Icons from "./Icons.svelte";
@@ -58,9 +61,20 @@
     pickingTheme = $bindable(false),
     pickingAccounts = $bindable(false),
     showingProxy = $bindable(false),
+    showingBurnFiles = $bindable(false),
     onProxyLogin,
     selectedTheme,
     scopeCatalog,
+    activeProfile,
+    profileCount = 1,
+    burnNotice = null,
+    burnError = null,
+    onImportBurnPicker,
+    onExportBurnThemeById,
+    onExportBurnThemeDoc,
+    onOpenBurnFile,
+    onExportBurnProfile,
+    onExportBurnLayout,
     commit,
     onAccountSettings,
     onTheme,
@@ -79,11 +93,22 @@
     pickingTheme: boolean;
     pickingAccounts: boolean;
     showingProxy: boolean;
+    showingBurnFiles?: boolean;
     onProxyLogin: (on: boolean) => void;
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
     /** Friendly screen/widget options from the live layout for Theme Studio scopes. */
     scopeCatalog?: ThemeStudioScopeCatalog;
+    activeProfile?: LayoutProfile;
+    profileCount?: number;
+    burnNotice?: BurnOutcomeNotice | null;
+    burnError?: string | null;
+    onImportBurnPicker?: () => void;
+    onExportBurnThemeById?: (themeId: string) => void;
+    onExportBurnThemeDoc?: (doc: ThemeDocument, name?: string) => void;
+    onOpenBurnFile?: (content: string, fileName: string) => void;
+    onExportBurnProfile?: (profile: LayoutProfile, includeTheme: boolean) => void;
+    onExportBurnLayout?: () => void;
     commit: (next: Settings) => void;
     onAccountSettings: (next: AccountSettings) => Promise<void>;
     /** A theme was picked; null is the built-in look. */
@@ -159,7 +184,23 @@
       {onPreviewLook}
       {onScopeFocus}
       {onThemeSaved}
+      onExportBurnTheme={onExportBurnThemeDoc}
+      {onOpenBurnFile}
       onBack={() => (pickingTheme = false)}
+    />
+  {:else if showingBurnFiles && activeProfile && onImportBurnPicker && onExportBurnThemeById && onExportBurnProfile && onExportBurnLayout}
+    <BurnFilesView
+      {snap}
+      {selectedTheme}
+      {activeProfile}
+      {profileCount}
+      notice={burnNotice}
+      error={burnError}
+      onImportPicker={onImportBurnPicker}
+      onExportTheme={onExportBurnThemeById}
+      onExportProfile={onExportBurnProfile}
+      onExportLayout={onExportBurnLayout}
+      onBack={() => (showingBurnFiles = false)}
     />
   {:else if pickingAccounts}
     <AccountSettingsView {snap} onSave={onAccountSettings} onBack={() => (pickingAccounts = false)} />
@@ -316,6 +357,14 @@
           <span class="secondary"><Icons name="chevron-right" size={10} /></span>
         </button>
       </div>
+      {#if onImportBurnPicker}
+        <div class="item">
+          <button class="row link" onclick={() => (showingBurnFiles = true)}>
+            <span class="label">Import & export (.burn)</span>
+            <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+          </button>
+        </div>
+      {/if}
     </div>
 
     {@render title("Shelf")}

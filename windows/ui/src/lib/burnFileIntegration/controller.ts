@@ -1,0 +1,536 @@
+/**
+ * Host integration logic for portable `.burn` files in Windows Burn UI.
+ * Pure, framework-agnostic state helpers + explicit two-phase import/export orchestration
+ * that never auto-binds accounts, never overwrites user/built-in themes, and prevents
+ * stale autosave races.
+ */
+
+import {
+  BUILT_IN_THEME_NAMES,
+  BURN_FILE_FORMAT,
+  BurnFileError,
+  exportLayoutBurnFile,
+  exportProfileBurnFile,
+  exportThemeBurnFile,
+  exportTileStyleBurnFile,
+  inspectBurnFile,
+  materializeLayoutImport,
+  materializeProfileImport,
+  materializeThemeImport,
+  materializeTileStyleImport,
+  slugifyThemeId,
+  type BurnAccountDescriptor,
+  type BurnAccountMapping,
+  type BurnDecodedImport,
+  type BurnExportResult,
+  type BurnFileIssue,
+  type BurnFileIssueCode,
+  type BurnJsonObject,
+  type BurnLocalAccount,
+} from "../burnFile";
+import type { LayoutDocument, LayoutProfile, LayoutWidget } from "../layoutEngine";
+import type { LayoutEditorController } from "../layoutEditor";
+import { PROVIDER_NAME, type SavedTheme, type Snapshot } from "../types";
+import type { ThemeDocument } from "../themeStudio";
+
+export interface BurnLocalAccountChoice {
+  id: string;
+  kind: "account" | "accountGroup";
+  provider?: string;
+  title: string;
+  subtitle?: string;
+}
+
+export interface BurnTileTarget {
+  profileId: string;
+  screenId: string;
+  widgetId: string;
+}
+
+export interface PendingBurnImport {
+  sourceFileName: string;
+  decoded: BurnDecodedImport;
+  accountMapping: BurnAccountMapping;
+  activateImported: boolean;
+  targetTile: BurnTileTarget | null;
+  applyError: string | null;
+}
+
+export interface BurnImportFailure {
+  sourceFileName: string;
+  message: string;
+}
+
+export interface BurnOutcomeNotice {
+  title: string;
+  omissions: string[];
+}
+
+export interface BurnWorkspaceActions {
+  exportLayout: () => void;
+  exportProfile: (profile: LayoutProfile, includeTheme: boolean) => void;
+  exportTileStyle: (widget: LayoutWidget) => void;
+  importBurnFile: (targetTile?: BurnTileTarget | null) => void;
+}
+
+/**
+ * Formats sanitizer diagnostics into plain, human-readable omission lines for export and import UIs.
+ */
+export function summarizeBurnIssues(
+  issues: readonly BurnFileIssue[],
+  context: "export" | "import",
+): string[] {
+  if (issues.length === 0) return [];
+  const counts = new Map<BurnFileIssueCode, number>();
+  for (const issue of issues) {
+    counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+  }
+
+  const lines: string[] = [];
+  const images = counts.get("droppedImage") ?? 0;
+  if (images > 0) {
+    const noun = images === 1 ? "Local background image was" : `${images} local background images were`;
+    lines.push(`${noun} omitted (.burn files do not bundle image files).`);
+  }
+  const options = counts.get("droppedOption") ?? 0;
+  if (options > 0) {
+    const noun = options === 1
+      ? "An external link or unsupported widget option was"
+      : `${options} external links or unsupported widget options were`;
+    lines.push(`${noun} omitted for safety and portability.`);
+  }
+  const anonymized = counts.get("anonymizedAccount") ?? 0;
+  if (anonymized > 0) {
+    const noun = anonymized === 1 ? "1 account or group reference was" : `${anonymized} account or group references were`;
+    lines.push(`${noun} replaced with anonymous placeholders.`);
+  }
+  const titles = counts.get("droppedTitle") ?? 0;
+  if (titles > 0) {
+    const noun = titles === 1 ? "1 personal account title was" : `${titles} personal account titles were`;
+    lines.push(`${noun} stripped.`);
+  }
+  if ((counts.get("deviceSettings") ?? 0) > 0) {
+    lines.push(
+      context === "export"
+        ? "Device Shelf settings (capture and retention) were omitted."
+        : "Your local Shelf capture and retention settings will be kept.",
+    );
+  }
+  const keys = counts.get("droppedKey") ?? 0;
+  if (keys > 0) {
+    const noun = keys === 1 ? "1 unrecognized or personal key was" : `${keys} unrecognized or personal keys were`;
+    lines.push(`${noun} skipped.`);
+  }
+  const adjusted =
+    (counts.get("invalidValue") ?? 0) +
+    (counts.get("clamped") ?? 0) +
+    (counts.get("replacedName") ?? 0) +
+    (counts.get("renamedId") ?? 0) +
+    (counts.get("unusedAccount") ?? 0);
+  if (adjusted > 0) {
+    const noun = adjusted === 1 ? "1 value was" : `${adjusted} values were`;
+    lines.push(`${noun} sanitized to fit portable limits.`);
+  }
+  return lines;
+}
+
+export function suggestedBurnFileName(name: string, fallback: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return `${slug || fallback}.${BURN_FILE_FORMAT.fileExtension}`;
+}
+
+export function buildLocalAccountProviders(snap: Snapshot): Record<string, string> {
+  const providers: Record<string, string> = {};
+  for (const [id, entry] of Object.entries(snap.accounts)) {
+    if (entry) providers[id] = entry.account.provider;
+  }
+  const known = new Set(["claude", "codex", "cursor", "antigravity"]);
+  for (const id of Object.keys(snap.settings.accountSettings.preferences)) {
+    if (!providers[id]) {
+      const prefix = id.split("/")[0];
+      if (prefix && known.has(prefix)) providers[id] = prefix;
+    }
+  }
+  for (const group of snap.settings.accountSettings.groups) {
+    for (const id of group.accountIDs) {
+      if (!providers[id]) {
+        const prefix = id.split("/")[0];
+        if (prefix && known.has(prefix)) providers[id] = prefix;
+      }
+    }
+  }
+  return providers;
+}
+
+export function buildLocalAccountChoices(snap: Snapshot): BurnLocalAccountChoice[] {
+  const choices: BurnLocalAccountChoice[] = [];
+  const prefs = snap.settings.accountSettings.preferences;
+  const seen = new Set<string>();
+
+  const accountEntries = Object.values(snap.accounts)
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+    .sort((a, b) => {
+      if (a.account.provider !== b.account.provider) {
+        return a.account.provider.localeCompare(b.account.provider);
+      }
+      return a.account.id.localeCompare(b.account.id);
+    });
+
+  for (const entry of accountEntries) {
+    const id = entry.account.id;
+    seen.add(id);
+    const customLabel = prefs[id]?.label?.trim();
+    const title = customLabel || entry.account.label?.trim() || PROVIDER_NAME[entry.account.provider];
+    choices.push({
+      id,
+      kind: "account",
+      provider: entry.account.provider,
+      title,
+      subtitle: PROVIDER_NAME[entry.account.provider],
+    });
+  }
+
+  const remembered = new Set<string>([
+    ...Object.keys(prefs),
+    ...snap.settings.accountSettings.groups.flatMap((g) => g.accountIDs),
+  ]);
+  const known = new Set(["claude", "codex", "cursor", "antigravity"]);
+  for (const id of Array.from(remembered).sort()) {
+    if (seen.has(id)) continue;
+    const prefix = id.split("/")[0];
+    const provider = prefix && known.has(prefix) ? prefix : undefined;
+    const customLabel = prefs[id]?.label?.trim();
+    const subtitle = provider ? PROVIDER_NAME[provider as keyof typeof PROVIDER_NAME] : undefined;
+    choices.push({
+      id,
+      kind: "account",
+      provider,
+      title: customLabel || subtitle || id,
+      subtitle,
+    });
+  }
+
+  for (const group of snap.settings.accountSettings.groups) {
+    const count = group.accountIDs.length;
+    choices.push({
+      id: group.id,
+      kind: "accountGroup",
+      title: group.name,
+      subtitle: `${count} ${count === 1 ? "account" : "accounts"}`,
+    });
+  }
+  return choices;
+}
+
+export function matchingLocalChoices(
+  descriptor: BurnAccountDescriptor,
+  choices: readonly BurnLocalAccountChoice[],
+): BurnLocalAccountChoice[] {
+  const sameKind = choices.filter((c) => c.kind === descriptor.kind);
+  if (!descriptor.provider) return sameKind;
+  const exact = sameKind.filter((c) => c.provider === descriptor.provider);
+  const rest = sameKind.filter((c) => c.provider !== descriptor.provider);
+  return [...exact, ...rest];
+}
+
+export function hasExportableThemeContent(themeDoc: ThemeDocument | null | undefined): boolean {
+  if (!themeDoc || typeof themeDoc !== "object" || Array.isArray(themeDoc)) return false;
+  return Object.keys(themeDoc).some((key) => key !== "name");
+}
+
+export function extractWidgetInstanceLayer(
+  themeDoc: ThemeDocument | null | undefined,
+  widgetId: string,
+): BurnJsonObject | undefined {
+  const instances = themeDoc?.overrides?.["widget-instances"];
+  if (!instances || typeof instances !== "object") return undefined;
+  const layer = instances[widgetId];
+  if (!layer || typeof layer !== "object" || Array.isArray(layer)) return undefined;
+  if (Object.keys(layer).length === 0) return undefined;
+  return layer as unknown as BurnJsonObject;
+}
+
+export function buildMergedTileStyleThemeDocument(
+  baseThemeDoc: ThemeDocument | null | undefined,
+  baseTitle: string,
+  widgetId: string,
+  layer: BurnJsonObject,
+  existingThemeIds: ReadonlySet<string>,
+): { desiredId: string; document: ThemeDocument } {
+  const cloned: ThemeDocument = baseThemeDoc
+    ? (JSON.parse(JSON.stringify(baseThemeDoc)) as ThemeDocument)
+    : {};
+  const cleanBase = baseTitle.trim();
+  const nextTitle = !cleanBase || cleanBase === "Default" ? "Tile Style Theme" : `${cleanBase} Styled`;
+  cloned.name = nextTitle;
+  cloned.overrides = {
+    ...(cloned.overrides ?? {}),
+    "widget-instances": {
+      ...(cloned.overrides?.["widget-instances"] ?? {}),
+      [widgetId]: JSON.parse(JSON.stringify(layer)),
+    },
+  };
+  const desiredId = slugifyThemeId(nextTitle, existingThemeIds);
+  return { desiredId, document: cloned };
+}
+
+// MARK: - Export Preparation (Pure)
+
+export function prepareThemeBurnExport(themeDoc: ThemeDocument, name?: string): BurnExportResult {
+  if (!hasExportableThemeContent(themeDoc)) {
+    throw new BurnFileError(
+      "emptyPayload",
+      "theme",
+      "The built-in Default look has no overrides to export. Pick or customize a theme first.",
+    );
+  }
+  return exportThemeBurnFile(themeDoc as unknown as BurnJsonObject, { name });
+}
+
+export function prepareLayoutBurnExport(
+  document: LayoutDocument,
+  snap: Snapshot,
+  name = "Burn Layout",
+): BurnExportResult {
+  return exportLayoutBurnFile(document, {
+    name,
+    localAccountProviders: buildLocalAccountProviders(snap),
+  });
+}
+
+export function prepareProfileBurnExport(
+  profile: LayoutProfile,
+  themeDoc: ThemeDocument | null | undefined,
+  snap: Snapshot,
+  name?: string,
+): BurnExportResult {
+  const embedTheme = hasExportableThemeContent(themeDoc)
+    ? (themeDoc as unknown as BurnJsonObject)
+    : undefined;
+  return exportProfileBurnFile(profile, {
+    name: name ?? profile.name,
+    theme: embedTheme,
+    localAccountProviders: buildLocalAccountProviders(snap),
+  });
+}
+
+export function prepareTileStyleBurnExport(
+  widget: LayoutWidget,
+  activeThemeDoc: ThemeDocument | null | undefined,
+  fallbackSurfaceToken: string,
+  name?: string,
+): BurnExportResult {
+  const layer = extractWidgetInstanceLayer(activeThemeDoc, widget.id);
+  const surfaceToken = widget.themeRef?.surfaceToken ?? fallbackSurfaceToken;
+  const appearance = widget.themeRef?.appearance;
+  return exportTileStyleBurnFile({
+    surfaceToken,
+    appearance,
+    layer,
+    name: name ?? widget.title ?? "Tile Style",
+  });
+}
+
+// MARK: - Pure Inspection & Validation
+
+export function createPendingBurnImport(
+  content: string,
+  sourceFileName: string,
+  targetTile: BurnTileTarget | null = null,
+): { pending?: PendingBurnImport; failure?: BurnImportFailure } {
+  try {
+    const decoded = inspectBurnFile(content);
+    return {
+      pending: {
+        sourceFileName,
+        decoded,
+        accountMapping: { accounts: {}, accountGroups: {} },
+        activateImported: true,
+        targetTile,
+        applyError: null,
+      },
+    };
+  } catch (err) {
+    return {
+      failure: {
+        sourceFileName,
+        message: err instanceof Error ? err.message : "Could not read .burn file.",
+      },
+    };
+  }
+}
+
+export function canApplyBurnImport(
+  pending: PendingBurnImport,
+  document: LayoutDocument,
+  snap: Snapshot,
+): boolean {
+  const choices = buildLocalAccountChoices(snap);
+  const availableKeys = new Set(choices.map((c) => `${c.kind}:${c.id}`));
+  for (const descriptor of pending.decoded.preview.requiredAccountMappings) {
+    const mapped =
+      descriptor.kind === "account"
+        ? pending.accountMapping.accounts[descriptor.id]
+        : pending.accountMapping.accountGroups[descriptor.id];
+    if (!mapped || !availableKeys.has(`${descriptor.kind}:${mapped}`)) {
+      return false;
+    }
+  }
+  if (pending.decoded.document.kind === "tileStyle") {
+    const target = pending.targetTile;
+    if (!target) return false;
+    const profile = document.profiles.find((p) => p.id === target.profileId);
+    const screen = profile?.screens.find((s) => s.id === target.screenId);
+    return Boolean(screen?.widgets.some((w) => w.id === target.widgetId));
+  }
+  return true;
+}
+
+// MARK: - Explicit Confirmation Materialize & Apply
+
+export interface BurnImportApplyContext {
+  controller: LayoutEditorController;
+  snap: Snapshot;
+  selectedThemeId: string | null;
+  readThemeJson: (id: string | null) => Promise<ThemeDocument>;
+  saveThemeNew: (desiredId: string, document: ThemeDocument, select: boolean) => Promise<SavedTheme>;
+  onThemeSaved: (id: string) => void;
+}
+
+export async function applyPendingBurnImport(
+  pending: PendingBurnImport,
+  ctx: BurnImportApplyContext,
+): Promise<BurnOutcomeNotice> {
+  const existingThemeIds = new Set<string>([
+    ...BUILT_IN_THEME_NAMES,
+    ...ctx.snap.theme.available.map((t) => t.id.toLowerCase()),
+  ]);
+  const localChoices = buildLocalAccountChoices(ctx.snap);
+  const availableLocalAccounts: BurnLocalAccount[] = localChoices.map((c) => ({
+    id: c.id,
+    kind: c.kind,
+    provider: c.provider,
+  }));
+  const omissions = summarizeBurnIssues(pending.decoded.preview.issues, "import");
+
+  switch (pending.decoded.document.kind) {
+    case "theme": {
+      const plan = materializeThemeImport(pending.decoded, { existingThemeIds });
+      const saved = await ctx.saveThemeNew(
+        plan.suggestedThemeId,
+        plan.themeJSON as unknown as ThemeDocument,
+        pending.activateImported,
+      );
+      if (pending.activateImported) {
+        ctx.onThemeSaved(saved.id);
+      }
+      return {
+        title: `Imported theme "${pending.decoded.document.name}" as ${saved.id}.json`,
+        omissions,
+      };
+    }
+
+    case "layout": {
+      const plan = materializeLayoutImport(pending.decoded, {
+        existingDocument: ctx.controller.document,
+        strategy: "appendProfiles",
+        accountMapping: pending.accountMapping,
+        availableLocalAccounts,
+      });
+      ctx.controller.applyImportedDocument(plan.document, {
+        activateProfileId: pending.activateImported ? plan.importedProfileIds[0] : undefined,
+        announcement: `Imported layout "${pending.decoded.document.name}"`,
+      });
+      const count = plan.importedProfileIds.length;
+      return {
+        title: `Added ${count} ${count === 1 ? "profile" : "profiles"} from "${pending.decoded.document.name}"`,
+        omissions,
+      };
+    }
+
+    case "profile": {
+      const plan = materializeProfileImport(pending.decoded, ctx.controller.document, {
+        existingThemeIds,
+        accountMapping: pending.accountMapping,
+        availableLocalAccounts,
+        activate: pending.activateImported,
+      });
+      let savedThemeId: string | null = null;
+      let nextDocument = plan.document;
+      if (plan.embeddedTheme) {
+        const saved = await ctx.saveThemeNew(
+          plan.embeddedTheme.suggestedThemeId,
+          plan.embeddedTheme.themeJSON as unknown as ThemeDocument,
+          false,
+        );
+        savedThemeId = saved.id;
+        if (saved.id !== plan.embeddedTheme.suggestedThemeId) {
+          // If the host resolved another non-colliding stem, keep profile themeRef aligned.
+          nextDocument = {
+            ...nextDocument,
+            profiles: nextDocument.profiles.map((p) =>
+              p.id === plan.importedProfileId && p.themeRef?.themeId === plan.embeddedTheme?.suggestedThemeId
+                ? { ...p, themeRef: { ...p.themeRef, themeId: saved.id } }
+                : p,
+            ),
+          };
+        }
+      }
+      ctx.controller.applyImportedDocument(nextDocument, {
+        activateProfileId: pending.activateImported ? plan.importedProfileId : undefined,
+        announcement: `Imported profile "${pending.decoded.document.name}"`,
+      });
+      const suffix = savedThemeId ? ` and theme ${savedThemeId}.json` : "";
+      return {
+        title: `Imported profile "${pending.decoded.document.name}"${suffix}`,
+        omissions,
+      };
+    }
+
+    case "tileStyle": {
+      const target = pending.targetTile;
+      if (!target) {
+        throw new BurnFileError("invalidPayload", "tileStyle", "Choose a tile to style before importing.");
+      }
+      const plan = materializeTileStyleImport(pending.decoded, target, ctx.controller.document);
+      let savedThemeId: string | null = null;
+      let nextDocument = plan.document;
+      if (plan.widgetInstanceOverride) {
+        const profile = ctx.controller.profiles.find((item) => item.id === target.profileId);
+        const baseThemeId = profile?.themeRef?.themeId ?? ctx.selectedThemeId;
+        const baseDoc = await ctx.readThemeJson(baseThemeId);
+        const baseTitle =
+          ctx.snap.theme.available.find((t) => t.id === baseThemeId)?.title ?? ctx.snap.theme.title ?? "Default";
+        const merged = buildMergedTileStyleThemeDocument(
+          baseDoc,
+          baseTitle,
+          plan.targetWidgetId,
+          plan.widgetInstanceOverride,
+          existingThemeIds,
+        );
+        const saved = await ctx.saveThemeNew(merged.desiredId, merged.document, false);
+        savedThemeId = saved.id;
+        nextDocument = {
+          ...plan.document,
+          profiles: plan.document.profiles.map((item) =>
+            item.id === target.profileId
+              ? { ...item, themeRef: { ...item.themeRef, themeId: saved.id } }
+              : item,
+          ),
+        };
+      }
+      ctx.controller.applyImportedDocument(nextDocument, {
+        announcement: `Applied tile style "${pending.decoded.document.name}"`,
+      });
+      const suffix = savedThemeId ? ` (saved theme copy ${savedThemeId}.json)` : "";
+      return {
+        title: `Applied tile style "${pending.decoded.document.name}"${suffix}`,
+        omissions,
+      };
+    }
+  }
+}

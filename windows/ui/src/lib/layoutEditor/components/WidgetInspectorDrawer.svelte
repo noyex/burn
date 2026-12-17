@@ -24,15 +24,18 @@
     LayoutSurfaceToken,
     WidgetDensityOption,
   } from "../types";
+  import type { BurnWorkspaceActions } from "../../burnFileIntegration";
   import LayoutGlyph from "./LayoutGlyph.svelte";
 
   let {
     controller,
     widget,
+    burnActions,
     onClose,
   }: {
     controller: LayoutEditorController;
     widget: LayoutWidget;
+    burnActions?: BurnWorkspaceActions;
     onClose: () => void;
   } = $props();
 
@@ -494,6 +497,33 @@
               onChange={(v) => (transferDestination = v)}
             />
             <button type="button" class="pill-button" onclick={handleTransfer}>Move</button>
+          </div>
+        </div>
+      {/if}
+
+      {#if burnActions}
+        <div class="row">
+          <span class="label">Tile style (.burn)</span>
+          <div class="inline-form">
+            <button
+              type="button"
+              class="pill-button"
+              onclick={() => burnActions.exportTileStyle(widget)}
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              class="pill-button"
+              onclick={() =>
+                burnActions.importBurnFile({
+                  profileId: controller.activeProfile.id,
+                  screenId: controller.activeScreen.id,
+                  widgetId: widget.id,
+                })}
+            >
+              Import
+            </button>
           </div>
         </div>
       {/if}

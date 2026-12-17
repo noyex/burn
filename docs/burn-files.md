@@ -105,7 +105,11 @@ Sanitizer diagnostics (`BurnFileIssue.Code` / `BurnFileIssueCode`):
 
 ## Integration API for UI and native file handlers
 
-This module is standalone and does not wire UI controls or OS handlers yet. Next integration steps:
+In **Settings → Portable .burn files**, import a file or export a theme, layout, or profile. Theme Studio also exports its current draft. In **Edit layout**, open the tile inspector to export or apply a tile style. Double-clicking a local `.burn` file opens the same preview as the file picker.
+
+The preview shows omissions and asks for a local account or group for every placeholder. Layout imports append profiles. A profile with a bundled theme links to a new theme file, and a tile style with a theme override links a new theme copy to the target profile. Exports choose a numbered sibling if the filename is already in use.
+
+The following examples describe the codec and native integration points.
 
 ### macOS integration (Swift)
 
@@ -147,11 +151,9 @@ This module is standalone and does not wire UI controls or OS handlers yet. Next
 
    // Step 4: Persist safely (using #59 hooks so pending editor saves cannot clobber the import).
    if let themePlan = plan.embeddedTheme {
-       try BurnPortableFileStore.saveThemeSafely(themePlan, in: themeStore.themesDirectory)
+       try BurnPortableFileStore.saveThemeSafely(themePlan, in: ThemeStore.directory)
    }
-   layoutEditor.detachFromDisk()
-   try layoutPersistence.save(plan.document, preferences: currentPreferences)
-   appModel.reloadLayout()
+   try appModel.applyImportedLayout(plan.document, activateProfileId: plan.importedProfileId)
    ```
    For `tileStyle` imports: call `BurnPortableImporter.materializeTileStyle(decoded, targetProfileId:targetScreenId:targetWidgetId:into:)`, save `plan.document`, and if `plan.widgetInstanceOverride != nil`, merge it into `overrides["widget-instances"][plan.targetWidgetId]` in the active user theme (creating a user copy if a built-in theme is active).
 
@@ -171,7 +173,7 @@ This module is standalone and does not wire UI controls or OS handlers yet. Next
    } from "$lib/burnFile";
 
    const exported = exportProfileBurnFile(activeProfile, {
-     theme: activeThemeJsonText,
+     theme: activeThemeDocument,
      name: activeProfile.name,
      localAccountProviders,
    });

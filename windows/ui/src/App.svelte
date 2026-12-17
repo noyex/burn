@@ -9,9 +9,13 @@
     isTauri,
     onPanel,
     onState,
+    onBurnFileOpened,
+    pickBurnFile,
     previewThemeJson,
     quit,
     readThemeJson,
+    saveBurnFile,
+    saveThemeNew,
     setAccountSettings,
     setLaunchAtLogin,
     setPeriod,
@@ -19,7 +23,27 @@
     setTheme,
     shelfCopy,
     shelfDelete,
+    takePendingBurnFile,
   } from "./lib/api";
+  import { BURN_FILE_FORMAT } from "./lib/burnFile";
+  import {
+    BurnImportModal,
+    applyPendingBurnImport,
+    createPendingBurnImport,
+    prepareLayoutBurnExport,
+    prepareProfileBurnExport,
+    prepareThemeBurnExport,
+    prepareTileStyleBurnExport,
+    suggestedBurnFileName,
+    summarizeBurnIssues,
+    type BurnImportFailure,
+    type BurnOutcomeNotice,
+    type BurnTileTarget,
+    type BurnWorkspaceActions,
+    type PendingBurnImport,
+  } from "./lib/burnFileIntegration";
+  import type { LayoutProfile, LayoutWidget } from "./lib/layoutEngine";
+  import type { ThemeDocument } from "./lib/themeStudio";
   import { appearance, setAppearanceMode } from "./lib/appearance.svelte";
   import { clock } from "./lib/clock.svelte";
   import { demoCurrentThemeState, demoLookOf, demoTheme, demoUsage } from "./lib/demo";
@@ -80,6 +104,15 @@
   /** The theme page is open; the panel stands next to it as a live preview. */
   let pickingTheme = $state(false);
   let pickingAccounts = $state(false);
+  let showingBurnFiles = $state(false);
+  /** Portable `.burn` import preview / error / export status state. */
+  let pendingBurnImport = $state<PendingBurnImport | null>(null);
+  let burnImportFailure = $state<BurnImportFailure | null>(null);
+  let burnImportBusy = $state(false);
+  let burnNotice = $state<BurnOutcomeNotice | null>(null);
+  let burnError = $state<string | null>(null);
+  let burnFileInput: HTMLInputElement | undefined = $state();
+  let browserImportTargetTile = $state<BurnTileTarget | null>(null);
   /** Paths of the selected screenshots. */
   let selection = $state<string[]>([]);
   let confirmingClear = $state(false);
@@ -107,13 +140,16 @@
     return base;
   });
   const previewWidth = $derived(Math.min(workspaceWidth, 440));
-  const previewShown = $derived(view === "settings" && pickingTheme);
+  const burnImportOpen = $derived(pendingBurnImport !== null || burnImportFailure !== null);
+  const previewShown = $derived(!burnImportOpen && view === "settings" && pickingTheme);
   const contentWidth = $derived(
-    view === "settings"
-      ? previewShown
-        ? STUDIO_WIDTH + previewWidth + PREVIEW_GAP
-        : USAGE_WIDTH
-      : workspaceWidth,
+    burnImportOpen
+      ? 340
+      : view === "settings"
+        ? previewShown
+          ? STUDIO_WIDTH + previewWidth + PREVIEW_GAP
+          : USAGE_WIDTH
+        : workspaceWidth,
   );
 
   const workspaceRow = $derived(!isShelfScreen && !isEditing);
@@ -178,6 +214,197 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (actionToast = null), 2200);
   }
+
+  // MARK: - Portable .burn Export & Import
+
+  function openBurnContent(content: string, fileName: string, targetTile: BurnTileTarget | null = null) {
+    burnError = null;
+    const result = createPendingBurnImport(content, fileName, targetTile);
+    if (result.pending) {
+      pendingBurnImport = result.pending;
+      burnImportFailure = null;
+    } else if (result.failure) {
+      pendingBurnImport = null;
+      burnImportFailure = result.failure;
+    }
+  }
+
+  function openBurnPayload(payload: { fileName: string; content: string | null; error: string | null }, targetTile: BurnTileTarget | null = null) {
+    if (payload.error || payload.content === null) {
+      pendingBurnImport = null;
+      burnImportFailure = {
+        sourceFileName: payload.fileName,
+        message: payload.error ?? "Could not read .burn file.",
+      };
+      return;
+    }
+    openBurnContent(payload.content, payload.fileName, targetTile);
+  }
+
+  async function drainPendingOsBurnFile() {
+    if (pendingBurnImport || burnImportFailure || burnImportBusy) return;
+    try {
+      const payload = await takePendingBurnFile();
+      if (payload) openBurnPayload(payload);
+    } catch {
+      // Ignore IPC errors outside Tauri.
+    }
+  }
+
+  async function handleImportBurnPicker(targetTile: BurnTileTarget | null = null) {
+    burnError = null;
+    if (isTauri) {
+      try {
+        const payload = await pickBurnFile();
+        if (payload) openBurnPayload(payload, targetTile);
+      } catch (err) {
+        burnError = err instanceof Error ? err.message : "Could not open .burn file picker.";
+      }
+      return;
+    }
+    browserImportTargetTile = targetTile;
+    burnFileInput?.click();
+  }
+
+  async function onBrowserBurnFilePicked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    const target = browserImportTargetTile;
+    browserImportTargetTile = null;
+    if (!file) return;
+    if (file.size > BURN_FILE_FORMAT.maxBytes) {
+      pendingBurnImport = null;
+      burnImportFailure = {
+        sourceFileName: file.name,
+        message: `File is larger than ${BURN_FILE_FORMAT.maxBytes} bytes.`,
+      };
+      return;
+    }
+    const text = await file.text();
+    openBurnContent(text, file.name, target);
+  }
+
+  async function runBurnExport(
+    fallbackStem: string,
+    build: () => Promise<ReturnType<typeof prepareLayoutBurnExport>>,
+  ) {
+    burnError = null;
+    try {
+      const result = await build();
+      const suggested = suggestedBurnFileName(result.document.name, fallbackStem);
+      const saved = await saveBurnFile(suggested, result.text);
+      if (!saved) return;
+      const omissions = summarizeBurnIssues(result.issues, "export");
+      burnNotice = { title: `Exported ${saved.fileName}`, omissions };
+      const suffix = omissions.length > 0 ? ` (${omissions.length} omitted)` : "";
+      flashAction(`Exported ${saved.fileName}${suffix}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not export .burn file.";
+      burnError = message;
+      flashAction(message);
+    }
+  }
+
+  async function handleExportBurnThemeDoc(doc: ThemeDocument, name?: string) {
+    await runBurnExport(name ?? "burn-theme", async () => prepareThemeBurnExport(doc, name));
+  }
+
+  async function handleExportBurnThemeById(themeId: string) {
+    await runBurnExport(themeId, async () => {
+      const doc = await readThemeJson(themeId);
+      const title = snap?.theme.available.find((t) => t.id === themeId)?.title ?? themeId;
+      return prepareThemeBurnExport(doc, title);
+    });
+  }
+
+  async function handleExportBurnLayout() {
+    if (!controller || !snap) return;
+    const doc = controller.document;
+    const currentSnap = snap;
+    await runBurnExport("burn-layout", async () => prepareLayoutBurnExport(doc, currentSnap));
+  }
+
+  async function handleExportBurnProfile(profile: LayoutProfile, includeTheme: boolean) {
+    if (!snap) return;
+    const currentSnap = snap;
+    await runBurnExport(profile.name, async () => {
+      let themeDoc: ThemeDocument | null = null;
+      if (includeTheme) {
+        const themeId = profile.themeRef?.themeId ?? selectedTheme;
+        if (themeId && themeId !== "default") {
+          themeDoc = await readThemeJson(themeId);
+        }
+      }
+      return prepareProfileBurnExport(profile, themeDoc, currentSnap, profile.name);
+    });
+  }
+
+  async function handleExportBurnTileStyle(widget: LayoutWidget) {
+    const themeId = controller?.activeProfile.themeRef?.themeId ?? selectedTheme;
+    const fallbackToken = widget.kind === "spendSummary" ? "accent" : "neutral";
+    await runBurnExport(widget.title ?? "tile-style", async () => {
+      let activeDoc: ThemeDocument | null = null;
+      if (themeId) {
+        try {
+          activeDoc = await readThemeJson(themeId);
+        } catch {
+          activeDoc = null;
+        }
+      }
+      return prepareTileStyleBurnExport(widget, activeDoc, fallbackToken, widget.title ?? "Tile Style");
+    });
+  }
+
+  function handleCancelBurnImport() {
+    if (burnImportBusy) return;
+    pendingBurnImport = null;
+    burnImportFailure = null;
+    void drainPendingOsBurnFile();
+  }
+
+  async function handleConfirmBurnImport() {
+    const current = pendingBurnImport;
+    if (!current || !controller || !snap || burnImportBusy) return;
+    burnImportBusy = true;
+    try {
+      const notice = await applyPendingBurnImport(current, {
+        controller,
+        snap,
+        selectedThemeId: selectedTheme,
+        readThemeJson,
+        saveThemeNew,
+        onThemeSaved: handleThemeSaved,
+      });
+      pendingBurnImport = null;
+      burnImportFailure = null;
+      burnNotice = notice;
+      flashAction(notice.title);
+    } catch (err) {
+      pendingBurnImport = {
+        ...current,
+        applyError: err instanceof Error ? err.message : "Could not import .burn file.",
+      };
+    } finally {
+      burnImportBusy = false;
+      void drainPendingOsBurnFile();
+    }
+  }
+
+  const burnWorkspaceActions: BurnWorkspaceActions = {
+    exportLayout: () => {
+      void handleExportBurnLayout();
+    },
+    exportProfile: (profile, includeTheme) => {
+      void handleExportBurnProfile(profile, includeTheme);
+    },
+    exportTileStyle: (widget) => {
+      void handleExportBurnTileStyle(widget);
+    },
+    importBurnFile: (targetTile = null) => {
+      void handleImportBurnPicker(targetTile);
+    },
+  };
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
   let pickedTheme = $state<string | null | undefined>(undefined);
@@ -377,6 +604,7 @@
 
   onMount(() => {
     let cancelled = false;
+    let unlistenBurnOpen: (() => void) | undefined;
     (async () => {
       // Labels are measured (segmented control, panel size): wait for the brand font first.
       await document.fonts.ready;
@@ -394,6 +622,11 @@
           controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
         }
       });
+
+      unlistenBurnOpen = await onBurnFileOpened(() => {
+        void drainPendingOsBurnFile();
+      });
+      await drainPendingOsBurnFile();
 
       await onPanel(
         () => {
@@ -425,13 +658,14 @@
       );
 
       // Development & QA aid for screenshots: `#settings`, `#settings/theme`, `#settings/accounts`,
-      // `#settings/proxy`, `#edit`, `#dashboard`, `#system`, `#shelf`.
+      // `#settings/proxy`, `#settings/burn-files`, `#edit`, `#dashboard`, `#system`, `#shelf`.
       const [start, page] = location.hash.slice(1).split("/");
       if (start === "settings") {
         view = "settings";
         if (page === "theme") pickingTheme = true;
         else if (page === "accounts") pickingAccounts = true;
         else if (page === "proxy") showingProxy = true;
+        else if (page === "burn-files") showingBurnFiles = true;
         else settingsProvider = (page as ProviderId) || null;
       } else if (start === "edit") {
         ctrl.setEditing(true);
@@ -447,8 +681,11 @@
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
-        if (view === "settings") {
+        if (burnImportOpen) {
+          handleCancelBurnImport();
+        } else if (view === "settings") {
           if (pickingTheme) pickingTheme = false;
+          else if (showingBurnFiles) showingBurnFiles = false;
           else if (pickingAccounts) pickingAccounts = false;
           else if (showingProxy) showingProxy = false;
           else if (settingsProvider) settingsProvider = null;
@@ -464,6 +701,7 @@
     window.addEventListener("keydown", onKey);
     return () => {
       cancelled = true;
+      unlistenBurnOpen?.();
       panelOpen = false;
       systemMetrics.stop();
       clearTimeout(clearTimer);
@@ -488,7 +726,20 @@
   {#if snap && controller}
     <div class="content" class:visible style:width="{contentWidth}px" bind:this={content}>
       <div class="stage">
-        {#if view === "settings"}
+        {#if burnImportOpen}
+          <div class="page" in:pageIn out:pageOut>
+            <BurnImportModal
+              pending={pendingBurnImport}
+              failure={burnImportFailure}
+              document={controller.document}
+              {snap}
+              busy={burnImportBusy}
+              onUpdatePending={(next) => (pendingBurnImport = next)}
+              onConfirm={() => void handleConfirmBurnImport()}
+              onCancel={handleCancelBurnImport}
+            />
+          </div>
+        {:else if view === "settings"}
           <div class="page beside" in:pageIn out:pageOut>
             <div class="block settings" class:studio-wide={previewShown}>
               <BlockArt fill="surface" />
@@ -498,9 +749,20 @@
                 bind:pickingTheme
                 bind:pickingAccounts
                 bind:showingProxy
+                bind:showingBurnFiles
                 onProxyLogin={(on) => (proxyLogin = on)}
                 {selectedTheme}
                 {scopeCatalog}
+                activeProfile={controller.activeProfile}
+                profileCount={controller.profiles.length}
+                {burnNotice}
+                {burnError}
+                onImportBurnPicker={() => void handleImportBurnPicker(null)}
+                onExportBurnThemeById={(id) => void handleExportBurnThemeById(id)}
+                onExportBurnThemeDoc={(doc, name) => void handleExportBurnThemeDoc(doc, name)}
+                onOpenBurnFile={(text, name) => openBurnContent(text, name)}
+                onExportBurnProfile={(profile, includeTheme) => void handleExportBurnProfile(profile, includeTheme)}
+                onExportBurnLayout={() => void handleExportBurnLayout()}
                 {commit}
                 onAccountSettings={commitAccountSettings}
                 onTheme={pickTheme}
@@ -541,6 +803,7 @@
               {hostData}
               {selection}
               shelfWidth={workspaceWidth}
+              burnActions={burnWorkspaceActions}
               onPeriod={choosePeriod}
               onToggleShelfItem={toggleShelfItem}
               onCopyShelfItem={copyOne}
@@ -597,6 +860,13 @@
       </div>
     </div>
   {/if}
+  <input
+    bind:this={burnFileInput}
+    class="sr-only"
+    type="file"
+    accept=".burn,application/vnd.burn+json"
+    onchange={onBrowserBurnFilePicked}
+  />
   <Tip />
 </div>
 

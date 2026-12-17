@@ -54,6 +54,15 @@
     "resources": {
       "../../../assets/Themes/*": "built-in-themes/"
     },
+    "fileAssociations": [
+      {
+        "ext": ["burn"],
+        "name": "Burn Portable File",
+        "description": "Burn portable theme, layout, profile or tile style",
+        "mimeType": "application/vnd.burn+json",
+        "role": "Editor"
+      }
+    ],
     "publisher": "noyex",
     "homepage": "https://github.com/noyex/burn",
     "shortDescription": "AI subscription limits and spend in the taskbar",
