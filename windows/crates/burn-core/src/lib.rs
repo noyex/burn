@@ -2,6 +2,7 @@
 //! API-price costs. A port of the Mac app's `Sources/Burn/Data`; per-record results must match it.
 
 pub mod antigravity;
+pub mod cliproxy;
 pub mod cursor;
 pub mod database;
 pub mod importer;
