@@ -43,12 +43,15 @@
   import Select from "./Select.svelte";
   import Switch from "./Switch.svelte";
   import ThemeView from "./ThemeView.svelte";
+  import ProxySettingsView from "./ProxySettingsView.svelte";
   import ToggleRow from "./ToggleRow.svelte";
 
   let {
     snap,
     provider = $bindable(null),
     pickingTheme = $bindable(false),
+    showingProxy = $bindable(false),
+    onProxyLogin,
     selectedTheme,
     commit,
     onTheme,
@@ -62,6 +65,8 @@
     provider: ProviderId | null;
     /** The theme page is open. */
     pickingTheme: boolean;
+    showingProxy: boolean;
+    onProxyLogin: (on: boolean) => void;
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
     commit: (next: Settings) => void;
@@ -121,6 +126,8 @@
 <div class="settings">
   {#if pickingTheme}
     <ThemeView theme={snap.theme} selected={selectedTheme} onPick={onTheme} onBack={() => (pickingTheme = false)} />
+  {:else if showingProxy}
+    <ProxySettingsView onBack={() => (showingProxy = false)} onLogin={onProxyLogin} />
   {:else if provider}
     {@const p = provider}
     {@const main = windowOptions(windowsOf(p), cardWindowId(s, p))}
@@ -225,6 +232,15 @@
           <button class="chev secondary" aria-label="{PROVIDER_NAME[p]} settings" onclick={() => (provider = p)}><Icons name="chevron-right" size={10} /></button>
         </div>
       {/each}
+    </div>
+
+    <div class="group">
+      <div class="item">
+        <button class="row link" onclick={() => (showingProxy = true)}>
+          <span class="label">CLIProxyAPI</span>
+          <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+        </button>
+      </div>
     </div>
 
     {@render title("Taskbar")}

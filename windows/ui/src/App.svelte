@@ -39,6 +39,8 @@
   let view = $state<"usage" | "settings">("usage");
   /** The provider page open in settings. */
   let settingsProvider = $state<ProviderId | null>(null);
+  let showingProxy = $state(false);
+  let proxyLogin = $state(false);
   /** The theme page is open; the panel stands next to it as a live preview. */
   let pickingTheme = $state(false);
   let editing = $state(false);
@@ -194,27 +196,32 @@
         () => {
           setPatternsActive(false);
           visible = false;
-          // The panel opens on the usage page again, never in the middle of editing.
+          // The OAuth browser takes focus. Keep its controls mounted until sign-in finishes.
           editing = false;
-          view = "usage";
-          settingsProvider = null;
-          pickingTheme = false;
+          if (!showingProxy || !proxyLogin) {
+            view = "usage";
+            settingsProvider = null;
+            pickingTheme = false;
+            showingProxy = false;
+          }
           selection = [];
           confirmingClear = false;
         },
       );
-      // Development aid for screenshots: `#settings`, `#settings/claude`, `#settings/theme` or `#edit` opens there.
+      // Development aid for screenshots: the hash opens a specific panel page.
       const [start, page] = location.hash.slice(1).split("/");
       if (start === "settings") {
         view = "settings";
         if (page === "theme") pickingTheme = true;
+        else if (page === "proxy") showingProxy = true;
         else settingsProvider = (page as ProviderId) || null;
       } else if (start === "edit") editing = true;
       else if (start === "shelf") snap.settings = setTab(snap.settings, "shelf");
     })();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         if (editing) editing = false;
         else hidePanel();
       } else if (e.key === "Enter" && editing && !(e.target as Element).closest("button, select, [data-card]")) {
@@ -322,6 +329,8 @@
                 {snap}
                 bind:provider={settingsProvider}
                 bind:pickingTheme
+                bind:showingProxy
+                onProxyLogin={(on) => (proxyLogin = on)}
                 {selectedTheme}
                 {commit}
                 onTheme={pickTheme}
