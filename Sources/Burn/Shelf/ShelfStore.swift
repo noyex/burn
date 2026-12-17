@@ -26,6 +26,8 @@ final class ShelfStore {
     private(set) var items: [ShelfItem] = []
 
     @ObservationIgnored private let settings: Settings
+    /// Where screenshots are kept; previews and tests pass a temporary folder.
+    @ObservationIgnored let directory: URL
     @ObservationIgnored private let pasteboard = NSPasteboard.general
     @ObservationIgnored private var changeCount: Int
     /// Hash of the newest capture, to skip copying the same image twice in a row.
@@ -35,15 +37,16 @@ final class ShelfStore {
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored var layoutPolicy: (() -> ShelfSemantics?)?
 
-    init(settings: Settings) {
+    init(settings: Settings, directory: URL = ShelfStore.directory) {
         self.settings = settings
+        self.directory = directory
         changeCount = pasteboard.changeCount
     }
 
     /// `capturing: false` only shows what's saved, without watching the clipboard.
     func start(capturing: Bool = true) {
-        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        items = Self.loadItems()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        items = Self.loadItems(in: directory)
         prune()
         if capturing { schedule(every: 0.5) { [weak self] in self?.poll() } }
         schedule(every: 3600) { [weak self] in self?.prune() }
@@ -109,7 +112,7 @@ final class ShelfStore {
 
     private func capture(_ data: Data) async {
         let date = Date.now
-        let url = Self.fileURL(for: date)
+        let url = Self.fileURL(for: date, in: directory)
         // Copying the same image twice in a row (e.g. from a chat) shouldn't add a duplicate.
         let previous = newest.flatMap { $0.url == items.first?.url ? $0.hash : nil }
         let saved = await Task.detached { () -> String? in
@@ -128,7 +131,7 @@ final class ShelfStore {
         return NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
     }
 
-    nonisolated private static func fileURL(for date: Date) -> URL {
+    nonisolated private static func fileURL(for date: Date, in directory: URL) -> URL {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
@@ -142,7 +145,7 @@ final class ShelfStore {
         return url
     }
 
-    nonisolated private static func loadItems() -> [ShelfItem] {
+    nonisolated private static func loadItems(in directory: URL) -> [ShelfItem] {
         let keys: [URLResourceKey] = [.creationDateKey]
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []

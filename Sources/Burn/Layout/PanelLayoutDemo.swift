@@ -1,13 +1,17 @@
-import Foundation
+import AppKit
+import SwiftUI
 
-/// A complete panel on made-up data: accounts, a group, spend and system readings. Settings live
-/// in a throwaway defaults suite and the layout in a temporary folder, so the preview
-/// (`--preview --layout-demo`) and tests never read or write the user's accounts, usage or layout.
+/// A complete panel on made-up data: accounts, groups, spend, system readings and Shelf screenshots.
+/// Settings live in a throwaway defaults suite, the layout and the Shelf in a temporary folder, so
+/// the preview (`--preview --layout-demo`) and tests never read or write the user's accounts, usage,
+/// layout or screenshots, and never watch the clipboard.
 @MainActor
 enum PanelLayoutDemo {
     static let sourceID = "demo"
     static let work = Account.id(sourceID: sourceID, provider: .codex, key: "work")
     static let personal = Account.id(sourceID: sourceID, provider: .codex, key: "personal")
+    static let research = Account.id(sourceID: sourceID, provider: .codex, key: "research")
+    static let ci = Account.id(sourceID: sourceID, provider: .codex, key: "ci")
 
     struct Sandbox {
         let model: AppModel
@@ -30,8 +34,15 @@ enum PanelLayoutDemo {
         var accounts = AccountSettings()
         accounts.preferences[work] = AccountPreferences(label: "Work", color: "sky", icon: "work")
         accounts.preferences[personal] = AccountPreferences(label: "Personal", color: "coral", icon: "home")
-        accounts.groups = [AccountGroup(id: "team", name: "Codex team", accountIDs: [work, personal],
-                                        presentation: "combined", color: "lavender")]
+        accounts.preferences[research] = AccountPreferences(label: "Research", color: "mono", icon: "star")
+        accounts.preferences[ci] = AccountPreferences(label: "CI", icon: "code")
+        accounts.groups = [
+            AccountGroup(id: "team", name: "Codex team", accountIDs: [work, personal],
+                         presentation: "combined", color: "lavender"),
+            // More accounts than its seeded cell holds, so "Show all" appears.
+            AccountGroup(id: "everyone", name: "Every Codex seat", accountIDs: [work, personal, research, ci],
+                         presentation: "stacked", showsOnDashboard: false),
+        ]
         settings.setAccountSettings(accounts)
 
         let store = AccountStore(sources: [
@@ -53,15 +64,38 @@ enum PanelLayoutDemo {
                     DiscoveredAccount(provider: .codex, key: "personal") {
                         limits(.codex, plan: "Plus", [("5h", "5h", 100, 1.5), ("week", "Week", 72, 30)], now: now)
                     },
+                    DiscoveredAccount(provider: .codex, key: "research") {
+                        limits(.codex, plan: "Pro", [("5h", "5h", 12, 4), ("week", "Week", 51, 120)], now: now)
+                    },
+                    DiscoveredAccount(provider: .codex, key: "ci") {
+                        limits(.codex, plan: "Plus", [("5h", "5h", 80, 0.3), ("week", "Week", 88, 12)], now: now)
+                    },
                 ]
             },
         ])
         let system = SystemMonitor()
         system.pin(systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
+        writeScreenshots(to: shelf)
         let model = AppModel(accounts: store, settings: settings, persistence: LayoutPersistence(directory: directory),
-                             system: system, fixtureUsage: usage(now: now))
+                             system: system, fixtureUsage: usage(now: now), shelfDirectory: shelf)
+        // Lists the synthetic screenshots only; no clipboard capture.
+        model.shelf.start(capturing: false)
         await store.refresh()
         return Sandbox(model: model, directory: directory, suite: suite)
+    }
+
+    /// Made-up screenshots drawn from theme tokens, so the Shelf screen has something to show.
+    private static func writeScreenshots(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let tokens: [ThemeToken] = [.accent, .sky, .lavender, .coral]
+        for (index, token) in tokens.enumerated() {
+            let renderer = ImageRenderer(content: DemoScreenshot(index: index + 1, token: token))
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+            try? png.write(to: folder.appendingPathComponent("Screenshot demo \(index + 1).png"))
+        }
     }
 
     nonisolated private static func limits(_ provider: ProviderID, plan: String, _ windows: [(String, String, Double, Double)],
@@ -107,5 +141,28 @@ enum PanelLayoutDemo {
             .month: summary(.month, cost: 312.1, unit: .day, step: 86400 * 2.5),
             .all: summary(.all, cost: 1204.5, unit: .week, step: 86400 * 7),
         ]
+    }
+}
+
+private struct DemoScreenshot: View {
+    let index: Int
+    let token: ThemeToken
+
+    var body: some View {
+        let theme = Theme(.light)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Demo screenshot \(index)").font(.brand(20, .bold)).foregroundStyle(theme.text)
+            HStack(spacing: 10) {
+                Bento.blockShape.fill(theme.color(token)).frame(width: 140, height: 90)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(0..<4) { row in
+                        Bento.smallShape.fill(theme.text.opacity(0.12)).frame(width: CGFloat(150 - row * 22), height: 12)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 360, height: 200, alignment: .topLeading)
+        .background(theme.base)
     }
 }

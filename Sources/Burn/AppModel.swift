@@ -65,7 +65,8 @@ final class AppModel {
     /// `persistence` is where the layout lives; without one (tests) it stays in memory and
     /// never touches the user's `layout.json`.
     init(accounts: AccountStore, settings: Settings, persistence: LayoutPersistence? = nil,
-         system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil) {
+         system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
+         shelfDirectory: URL = ShelfStore.directory) {
         self.accounts = accounts
         self.settings = settings
         self.system = system
@@ -73,7 +74,7 @@ final class AppModel {
         fixtureMode = fixtureUsage != nil
         layoutUsage = fixtureUsage ?? [:]
         usage = fixtureUsage?[.all]
-        shelf = ShelfStore(settings: settings)
+        shelf = ShelfStore(settings: settings, directory: shelfDirectory)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
         // `start()` loads usage once for whichever panel is shown, so this doesn't fetch it too.
         if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) { loadLayout(loadingUsage: false) }
