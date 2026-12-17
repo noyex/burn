@@ -4744,10 +4744,7 @@ fn backgrounds_state(
         .collect()
 }
 
-fn override_state(
-    layer: &ThemeOverride,
-    resolve_image_dir: &dyn Fn(&str) -> Option<PathBuf>,
-) -> ThemeOverrideState {
+fn override_state(layer: &ThemeOverride, resolve_image_dir: &dyn Fn(&str) -> Option<PathBuf>) -> ThemeOverrideState {
     let colors = |set: &BTreeMap<Token, Rgba>| set.iter().map(|(t, c)| (t.key().to_string(), c.hex())).collect();
     ThemeOverrideState {
         resets: layer.resets.iter().map(|r| r.key()).collect(),
