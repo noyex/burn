@@ -22,7 +22,18 @@ Burn watches the folder: save a file and the open panel changes within a second,
 ## Built-in themes
 
 Burn ships with a few ready-made themes, listed in Settings → Theme above your own: `aurora`,
-`circuit`, `ember`, `frost`, `glow-dots`, `neon`, `nyx`, `obsidian`, `pastel`, `prism`, `rain`, `raster`, `tide` and `titanium`. Their names work in `active.txt` too.
+`canvas`, `circuit`, `ember`, `frost`, `glass`, `glow-dots`, `graphite`, `midnight`, `neon`, `nyx`, `obsidian`,
+`paper`, `pastel`, `porcelain`, `prism`, `rain`, `raster`, `terminal`, `tide` and `titanium`. Their names work in `active.txt` too.
+
+| Theme | Look |
+|---|---|
+| `paper` | Light. Warm newsprint, a terracotta stamp, blue graph paper under the spend. Serif type. |
+| `glass` | Light. Frosted and smoked panes with a bright rim. Fills carry alpha. |
+| `terminal` | Dark. Phosphor green and amber on black, square corners, monospace type, falling rain. |
+| `graphite` | Dark. Matte pencil grey, one light card and a safety orange spend block with a halftone. |
+| `porcelain` | Light. White glaze with fine cobalt pinstripes and a cobalt spend block. |
+| `midnight` | Dark. Deep navy, a sparse dot field and a violet sea on the spend block. |
+| `canvas` | Light. Linen weave under vermilion, ultramarine and ochre. Poster corners. |
 
 Their files sit next to the app and an update replaces them:
 
@@ -36,11 +47,11 @@ of yours with the same name wins over the built-in one. They are also good examp
 
 ## Make a theme
 
-1. Write `midnight.json` in your themes folder:
+1. Write `violet.json` in your themes folder:
 
    ```json
    {
-     "name": "Midnight",
+     "name": "Violet",
      "colors": { "accent": "#7C5CFF" },
      "light": { "base": "#F4F1FF" },
      "dark": { "base": "#0B0B10", "neutral": "#16161F" },
@@ -52,24 +63,24 @@ of yours with the same name wins over the built-in one. They are also good examp
    }
    ```
 
-2. Turn it on: write `midnight` into `active.txt`, or pick it in Burn → Settings → Theme.
+2. Turn it on: write `violet` into `active.txt`, or pick it in Burn → Settings → Theme.
 
    ```sh
-   echo midnight > ~/Library/Application\ Support/Burn/themes/active.txt          # macOS
+   echo violet > ~/Library/Application\ Support/Burn/themes/active.txt          # macOS
    ```
 
    ```powershell
-   Set-Content "$env:LOCALAPPDATA\Burn\themes\active.txt" midnight               # Windows
+   Set-Content "$env:LOCALAPPDATA\Burn\themes\active.txt" violet               # Windows
    ```
 
 3. Check it. This prints every value Burn skipped and why (exit code 0 means no problems):
 
    ```sh
-   /Applications/Burn.app/Contents/MacOS/Burn --check-theme midnight             # macOS
+   /Applications/Burn.app/Contents/MacOS/Burn --check-theme violet             # macOS
    ```
 
    ```powershell
-   & "$env:LOCALAPPDATA\Burn\burn.exe" --check-theme midnight | Out-Host        # Windows
+   & "$env:LOCALAPPDATA\Burn\burn.exe" --check-theme violet | Out-Host        # Windows
    ```
 
    The `| Out-Host` makes PowerShell wait for the result.

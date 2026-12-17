@@ -35,7 +35,7 @@ describe("theme", () => {
   it("has every built-in theme in the demo", () => {
     const all = demoTheme(null);
     expect(all.selected).toBeNull();
-    expect(all.available.map((t) => t.id)).toEqual(["aurora", "circuit", "ember", "frost", "glow-dots", "neon", "nyx", "obsidian", "pastel", "prism", "rain", "raster", "tide", "titanium"]);
+    expect(all.available.map((t) => t.id)).toEqual(["aurora", "canvas", "circuit", "ember", "frost", "glass", "glow-dots", "graphite", "midnight", "neon", "nyx", "obsidian", "paper", "pastel", "porcelain", "prism", "rain", "raster", "terminal", "tide", "titanium"]);
     for (const t of all.available) {
       const picked = demoTheme(t.id);
       expect(picked.selected).toBe(t.id);

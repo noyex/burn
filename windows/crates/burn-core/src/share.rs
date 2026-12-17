@@ -1279,7 +1279,23 @@ mod tests {
 
     #[test]
     fn built_in_themes_render() {
-        for name in ["aurora", "circuit", "ember", "frost", "glow-dots", "obsidian", "prism", "titanium"] {
+        for name in [
+            "aurora",
+            "canvas",
+            "circuit",
+            "ember",
+            "frost",
+            "glass",
+            "glow-dots",
+            "graphite",
+            "midnight",
+            "obsidian",
+            "paper",
+            "porcelain",
+            "prism",
+            "terminal",
+            "titanium",
+        ] {
             let theme = built_in(name);
             let png = render_png(&multi(), &theme, None, 1.0).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_ne!(
