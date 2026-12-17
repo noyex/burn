@@ -46,7 +46,7 @@ final class ThemeStore {
     nonisolated static let builtInDirectory = Bundle.main.resourceURL?.appendingPathComponent("Themes", isDirectory: true)
 
     /// The file a theme name stands for: the user's own, else the built-in one.
-    nonisolated static func file(for name: String, in directory: URL = defaultDirectory) -> URL {
+    nonisolated static func file(for name: String, in directory: URL) -> URL {
         let own = directory.appendingPathComponent(name + ".json")
         if !FileManager.default.fileExists(atPath: own.path),
            let builtIn = builtInDirectory?.appendingPathComponent(name + ".json"),
@@ -99,6 +99,10 @@ final class ThemeStore {
     /// explicitly (failing closed if unreadable).
     func configureIsolated(directory: URL, defaults: UserDefaults, themeFile: URL? = nil) throws {
         precondition(defaults !== UserDefaults.standard, "Isolated ThemeStore must never use UserDefaults.standard")
+        precondition(
+            directory.resolvingSymlinksInPath().standardizedFileURL != Self.defaultDirectory.resolvingSymlinksInPath().standardizedFileURL,
+            "Isolated ThemeStore must never use the default user themes directory"
+        )
         stopWatching()
         isIsolated = true
         self.directory = directory
@@ -329,7 +333,7 @@ final class ThemeStore {
     }
 
     /// A file name for `title` that no file in the themes folder has yet: lowercase, no spaces.
-    nonisolated static func freeName(for title: String, in directory: URL = defaultDirectory) -> String {
+    nonisolated static func freeName(for title: String, in directory: URL) -> String {
         let slug = title.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
             .split(separator: "-").joined(separator: "-")
         let base = slug.isEmpty ? "theme" : String(slug.prefix(40))
@@ -341,6 +345,10 @@ final class ThemeStore {
             n += 1
         }
         return name
+    }
+
+    func freeName(for title: String) -> String {
+        Self.freeName(for: title, in: directory)
     }
 
     /// Writes a new file and never replaces one: a taken name gets a number.
@@ -528,10 +536,10 @@ func runCheckTheme(_ argument: String?) -> Int32 {
     }
     var url = argument.contains("/") || argument.hasSuffix(".json")
         ? URL(fileURLWithPath: argument)
-        : ThemeStore.file(for: argument)
+        : ThemeStore.file(for: argument, in: ThemeStore.defaultDirectory)
     // `midnight.json` is a file here, or else the theme of that name, as in `active.txt`.
     if !argument.contains("/"), argument.hasSuffix(".json"), !FileManager.default.fileExists(atPath: url.path) {
-        url = ThemeStore.file(for: String(argument.dropLast(5)))
+        url = ThemeStore.file(for: String(argument.dropLast(5)), in: ThemeStore.defaultDirectory)
     }
     guard let (theme, issues) = ThemeStore.loadFile(url) else {
         print("Can't read \(url.path)")

@@ -40,6 +40,12 @@ final class ShelfStore {
     @ObservationIgnored var layoutPolicy: (() -> ShelfSemantics?)?
 
     init(settings: Settings, directory: URL = ShelfStore.directory, isolated: Bool = false) {
+        if isolated {
+            precondition(
+                directory.resolvingSymlinksInPath().standardizedFileURL != Self.directory.resolvingSymlinksInPath().standardizedFileURL,
+                "Isolated ShelfStore must never use the default user Shelf directory"
+            )
+        }
         self.settings = settings
         self.directory = directory
         self.isIsolated = isolated
