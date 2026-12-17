@@ -1,0 +1,127 @@
+{
+  "format": "burn",
+  "kind": "theme",
+  "name": "Midnight Studio",
+  "theme": {
+    "backgrounds": {
+      "accent": {
+        "gradient": {
+          "angle": 135,
+          "colors": [
+            "#7C5CFF",
+            "#FF5C8A"
+          ]
+        },
+        "pattern": {
+          "color": "accent-ink",
+          "fade": "top",
+          "opacity": 0.25,
+          "size": 1.2,
+          "spacing": 5,
+          "type": "dots"
+        }
+      }
+    },
+    "borders": {
+      "color": "hairline",
+      "opacity": 0.8,
+      "style": "solid",
+      "width": 1
+    },
+    "colors": {
+      "accent": "#7C5CFF",
+      "menubar-warn": "system"
+    },
+    "dark": {
+      "base": "#0B0B10",
+      "neutral": "#16161F"
+    },
+    "effects": {
+      "blur": 12,
+      "material": "translucent",
+      "opacity": 0.95,
+      "shadow": "subtle",
+      "shadow-opacity": 0.7,
+      "shadow-radius": 18,
+      "shadow-y": 4
+    },
+    "fonts": {
+      "display": [
+        "Avenir Next",
+        "Segoe UI"
+      ],
+      "text": [
+        "Avenir Next",
+        "Segoe UI"
+      ]
+    },
+    "light": {
+      "base": "#F4F1FF"
+    },
+    "meters": {
+      "chart-style": "area",
+      "fill": "accent-ink",
+      "radius": 999,
+      "show-labels": true,
+      "style": "segmented",
+      "thickness": 6,
+      "track": "hairline",
+      "track-opacity": 0.2
+    },
+    "motion": {
+      "animated-patterns": true,
+      "duration-scale": 0.85,
+      "preset": "snappy",
+      "respect-reduce-motion": true
+    },
+    "name": "Midnight Studio",
+    "overrides": {
+      "screens": {
+        "dashboard": {
+          "shape": {
+            "gap": 4
+          },
+          "spacing": {
+            "density": "compact",
+            "padding": 8
+          }
+        }
+      },
+      "widget-instances": {
+        "w-usage-provider-claude": {
+          "effects": {
+            "shadow": "strong"
+          },
+          "reset": [
+            "backgrounds.accent.pattern"
+          ]
+        }
+      },
+      "widget-types": {
+        "provider-card": {
+          "meters": {
+            "style": "ring"
+          }
+        }
+      }
+    },
+    "shape": {
+      "gap": 8,
+      "pill": 999,
+      "radius": 18
+    },
+    "spacing": {
+      "density": "comfortable",
+      "item-gap": 8,
+      "padding": 12
+    },
+    "typography": {
+      "display-scale": 1.15,
+      "display-weight": "heavy",
+      "scale": 1,
+      "tabular-numbers": true,
+      "weight": "medium"
+    }
+  },
+  "version": 1
+}

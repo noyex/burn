@@ -1,0 +1,220 @@
+{
+  "messyProfile": {
+    "activeScreenId": "screen-usage",
+    "id": "profile-main",
+    "name": "Daily Workspace",
+    "screens": [
+      {
+        "builtInRole": "usage",
+        "grid": {
+          "columns": 12,
+          "packing": "vertical",
+          "rowUnit": "standard"
+        },
+        "groups": [
+          {
+            "collapsed": false,
+            "id": "grp-visual",
+            "name": "alice@secret-corp.example",
+            "widgetIds": [
+              "w-usage-account-claude-alice-secret-corp-example-1a2b3c",
+              "w-usage-group-team-founders-secret-9z8y7x"
+            ]
+          }
+        ],
+        "id": "screen-usage",
+        "kind": "grid",
+        "name": "Usage",
+        "widgets": [
+          {
+            "frame": {
+              "h": 2,
+              "w": 6,
+              "x": 0,
+              "y": 0
+            },
+            "hidden": false,
+            "id": "w-usage-account-claude-alice-secret-corp-example-1a2b3c",
+            "kind": "accountCard",
+            "locked": false,
+            "options": {
+              "click": "link:https://evil.example/steal",
+              "command": "rm -rf /Users/alice",
+              "customSurfaceToken": true,
+              "customTitle": true,
+              "display": "ring"
+            },
+            "source": {
+              "domain": "account",
+              "qualifier": "team-founders-secret",
+              "scope": "5h",
+              "targetId": "claude/alice@secret-corp.example"
+            },
+            "themeRef": {
+              "surfaceToken": "coral"
+            },
+            "title": "Alice Work Account"
+          },
+          {
+            "frame": {
+              "h": 2,
+              "w": 6,
+              "x": 6,
+              "y": 0
+            },
+            "hidden": false,
+            "id": "w-usage-group-team-founders-secret-9z8y7x",
+            "kind": "accountGroupSummary",
+            "locked": false,
+            "options": {
+              "clickActionTarget": "powershell -c calc.exe",
+              "clickActionType": "exec"
+            },
+            "source": {
+              "domain": "accountGroup",
+              "scope": "stacked",
+              "targetId": "team-founders-secret"
+            },
+            "title": "Founders Team Secret"
+          },
+          {
+            "frame": {
+              "h": 2,
+              "w": 12,
+              "x": 0,
+              "y": 2
+            },
+            "hidden": false,
+            "id": "w-system-overview",
+            "kind": "resourceOverview",
+            "locked": false,
+            "options": {
+              "click": "screen:screen-shelf",
+              "clickActionTarget": "claude-console",
+              "clickActionType": "openKnownUrl",
+              "scriptPath": "/Users/alice/run.sh"
+            },
+            "source": {
+              "domain": "system",
+              "scope": "cpu,memory,disk",
+              "targetId": "overview"
+            },
+            "title": "System Overview"
+          }
+        ]
+      },
+      {
+        "builtInRole": "shelf",
+        "grid": {
+          "columns": 12,
+          "packing": "vertical",
+          "rowUnit": "standard"
+        },
+        "groups": [],
+        "id": "screen-shelf",
+        "kind": "shelf",
+        "name": "Shelf",
+        "shelf": {
+          "captureEnabled": false,
+          "compactColumns": 3,
+          "expanded": true,
+          "expandedColumns": 4,
+          "retentionDays": 30,
+          "showFooterActions": true
+        },
+        "widgets": []
+      }
+    ],
+    "themeRef": {
+      "appearance": "dark",
+      "themeId": "alice-private-theme"
+    }
+  },
+  "messyTheme": {
+    "backgrounds": {
+      "coral": {
+        "image": {
+          "file": "/Users/alice/Pictures/secret-wallpaper.png",
+          "opacity": 0.5
+        },
+        "pattern": {
+          "opacity": 0.3,
+          "spacing": 8,
+          "type": "dots"
+        }
+      }
+    },
+    "colors": {
+      "accent": "#7C5CFF",
+      "unknown-secret": "#123456"
+    },
+    "fonts": {
+      "text": [
+        "Avenir Next",
+        "/Users/alice/Library/Fonts/Secret.otf",
+        "https://evil.example/font.woff2"
+      ]
+    },
+    "name": "Desk Theme",
+    "overrides": {
+      "widget-instances": {
+        "account:bob@other-corp.example": {
+          "shape": {
+            "radius": 6
+          }
+        },
+        "group:other-private-group": {
+          "shape": {
+            "radius": 4
+          }
+        },
+        "member:team-founders-secret:claude/alice@secret-corp.example": {
+          "borders": {
+            "color": "accent",
+            "style": "solid",
+            "width": 2
+          }
+        },
+        "w-usage-account-claude-bob-other-com-999": {
+          "shape": {
+            "radius": 2
+          }
+        },
+        "w-usage-group-team-founders-secret-9z8y7x": {
+          "effects": {
+            "shadow": "strong"
+          }
+        },
+        "w-usage-provider-claude": {
+          "meters": {
+            "style": "ring"
+          }
+        }
+      }
+    },
+    "shape": {
+      "radius": 99
+    }
+  },
+  "sensitiveSubstrings": [
+    "alice",
+    "bob",
+    "secret-corp",
+    "other-corp",
+    "team-founders-secret",
+    "other-private-group",
+    "Alice Work Account",
+    "Founders Team Secret",
+    "alice-private-theme",
+    "secret-wallpaper",
+    "evil.example",
+    "powershell",
+    "rm -rf",
+    "/Users/",
+    "retentionDays",
+    "captureEnabled",
+    "openKnownUrl",
+    "claude-console",
+    "unknown-secret"
+  ]
+}

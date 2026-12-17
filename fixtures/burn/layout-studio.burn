@@ -1,0 +1,197 @@
+{
+  "accounts": [
+    {
+      "id": "account-1",
+      "kind": "account",
+      "provider": "claude"
+    },
+    {
+      "id": "account-group-1",
+      "kind": "accountGroup"
+    }
+  ],
+  "format": "burn",
+  "kind": "layout",
+  "layout": {
+    "activeProfileId": "profile-studio",
+    "profiles": [
+      {
+        "activeScreenId": "screen-dashboard",
+        "id": "profile-studio",
+        "name": "Studio Layout",
+        "screens": [
+          {
+            "builtInRole": "dashboard",
+            "grid": {
+              "columns": 12,
+              "packing": "vertical",
+              "rowUnit": "standard"
+            },
+            "groups": [
+              {
+                "collapsed": false,
+                "id": "group-accounts",
+                "name": "Team Pool",
+                "widgetIds": [
+                  "widget-account-1",
+                  "widget-group-1"
+                ]
+              }
+            ],
+            "id": "screen-dashboard",
+            "kind": "grid",
+            "name": "Dashboard",
+            "widgets": [
+              {
+                "frame": {
+                  "h": 2,
+                  "w": 6,
+                  "x": 0,
+                  "y": 0
+                },
+                "hidden": false,
+                "id": "w-provider-claude",
+                "kind": "providerCard",
+                "locked": false,
+                "options": {
+                  "click": "screen:screen-system",
+                  "customSurfaceToken": true,
+                  "display": "bar",
+                  "hiddenWindows": [
+                    "opus"
+                  ],
+                  "icon": "flame.fill",
+                  "legacySize": "m"
+                },
+                "source": {
+                  "domain": "provider",
+                  "scope": "5h",
+                  "targetId": "claude"
+                },
+                "themeRef": {
+                  "surfaceToken": "coral"
+                },
+                "title": "Claude"
+              },
+              {
+                "frame": {
+                  "h": 2,
+                  "w": 6,
+                  "x": 6,
+                  "y": 0
+                },
+                "hidden": false,
+                "id": "widget-account-1",
+                "kind": "accountCard",
+                "locked": false,
+                "options": {
+                  "clickActionType": "refreshSource"
+                },
+                "source": {
+                  "domain": "account",
+                  "qualifier": "account-group-1",
+                  "scope": "5h",
+                  "targetId": "account-1"
+                }
+              },
+              {
+                "frame": {
+                  "h": 2,
+                  "w": 12,
+                  "x": 0,
+                  "y": 2
+                },
+                "hidden": false,
+                "id": "widget-group-1",
+                "kind": "accountGroupSummary",
+                "locked": false,
+                "source": {
+                  "domain": "accountGroup",
+                  "scope": "stacked",
+                  "targetId": "account-group-1"
+                }
+              },
+              {
+                "frame": {
+                  "h": 2,
+                  "w": 12,
+                  "x": 0,
+                  "y": 4
+                },
+                "hidden": false,
+                "id": "w-system-overview",
+                "kind": "resourceOverview",
+                "locked": false,
+                "options": {
+                  "clickActionTarget": "screen-system",
+                  "clickActionType": "openScreen"
+                },
+                "source": {
+                  "domain": "system",
+                  "scope": "cpu,memory,disk",
+                  "targetId": "overview"
+                },
+                "title": "System Overview"
+              }
+            ]
+          },
+          {
+            "builtInRole": "system",
+            "grid": {
+              "columns": 12,
+              "packing": "vertical",
+              "rowUnit": "standard"
+            },
+            "groups": [],
+            "id": "screen-system",
+            "kind": "grid",
+            "name": "System",
+            "widgets": [
+              {
+                "frame": {
+                  "h": 2,
+                  "w": 6,
+                  "x": 0,
+                  "y": 0
+                },
+                "hidden": false,
+                "id": "w-system-cpu",
+                "kind": "resourceMetric",
+                "locked": false,
+                "source": {
+                  "domain": "system",
+                  "scope": "utilization",
+                  "targetId": "cpu"
+                },
+                "themeRef": {
+                  "surfaceToken": "accent"
+                }
+              }
+            ]
+          },
+          {
+            "builtInRole": "shelf",
+            "grid": {
+              "columns": 12,
+              "packing": "vertical",
+              "rowUnit": "standard"
+            },
+            "groups": [],
+            "id": "screen-shelf",
+            "kind": "shelf",
+            "name": "Shelf",
+            "shelf": {
+              "compactColumns": 2,
+              "expanded": false,
+              "expandedColumns": 4,
+              "showFooterActions": true
+            },
+            "widgets": []
+          }
+        ]
+      }
+    ]
+  },
+  "name": "Studio Portable Layout",
+  "version": 1
+}

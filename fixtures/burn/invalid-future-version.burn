@@ -1,0 +1,10 @@
+{
+  "format": "burn",
+  "kind": "layout",
+  "layout": {
+    "activeProfileId": "future-1",
+    "profiles": []
+  },
+  "name": "Burn 99 Future Format",
+  "version": 99
+}
