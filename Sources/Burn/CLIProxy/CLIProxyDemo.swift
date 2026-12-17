@@ -4,28 +4,12 @@ import Foundation
 /// a real proxy, real accounts, the Keychain or Homebrew. States: `connected` (default),
 /// `needsKey`, `notFound`, `off` (management key not set in the proxy).
 enum CLIProxyDemo {
-    static var requested: String? {
-        guard let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--proxy-demo") }) else { return nil }
-        let parts = flag.split(separator: "=", maxSplits: 1)
-        return parts.count == 2 ? String(parts[1]) : "connected"
-    }
-
     @MainActor
-    static func environment(_ state: String, defaults: UserDefaults? = nil) -> CLIProxyEnvironment {
+    static func environment(_ state: String, defaults: UserDefaults) -> CLIProxyEnvironment {
         let transport = DemoTransport(state: state)
         let secrets = DemoSecrets(key: state == "connected" || state == "off" || state == "locked" ? "demo" : nil)
-        let suite = "burn.proxy-demo.\(state)"
-        let resolvedDefaults: UserDefaults
-        if let defaults {
-            precondition(defaults !== UserDefaults.standard, "Demo CLIProxyEnvironment must never use UserDefaults.standard")
-            resolvedDefaults = defaults
-        } else {
-            guard let created = UserDefaults(suiteName: suite), created !== UserDefaults.standard else {
-                preconditionFailure("Could not create isolated UserDefaults suite '\(suite)'")
-            }
-            resolvedDefaults = created
-        }
-        resolvedDefaults.removeObject(forKey: CLIProxyController.endpointKey)
+        precondition(defaults !== UserDefaults.standard, "A demo proxy requires an isolated defaults suite")
+        defaults.removeObject(forKey: CLIProxyController.endpointKey)
         return CLIProxyEnvironment(
             configHint: { nil },
             probe: { (try? await CLIProxyDiscovery.probe($0, transport: transport)) != nil },
@@ -34,7 +18,7 @@ enum CLIProxyDemo {
             openURL: { _ in },
             openFile: { _ in },
             createConfig: { _, _ in },
-            defaults: resolvedDefaults,
+            defaults: defaults,
             pollInterval: .seconds(2))
     }
 

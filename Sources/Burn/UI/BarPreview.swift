@@ -30,34 +30,6 @@ extension MenuBarImage {
 /// `--demo-accounts` swaps every real account for the ones below and keeps settings out of the
 /// user's defaults; `--demo-bar` also starts from a custom bar. Only with `--preview`.
 enum DemoAccounts {
-    static var isOn: Bool { CommandLine.arguments.contains("--demo-accounts") || CommandLine.arguments.contains("--demo-bar") }
-
-    @MainActor
-    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil, customBar: Bool = false) async -> PanelLayoutDemo.Sandbox {
-        let suite = "Burn.DemoAccounts.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite), defaults !== UserDefaults.standard else {
-            preconditionFailure("Could not create isolated UserDefaults suite '\(suite)'")
-        }
-        defaults.removePersistentDomain(forName: suite)
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("burn-demo-accounts-\(UUID().uuidString)", isDirectory: true)
-        let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
-        try! FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
-        let proxyController = proxy.map { CLIProxyController(environment: $0) }
-        let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + sources)
-        let settings = Settings(defaults: defaults, managesLoginItem: false)
-        settings.setAccountSettings(accountSettings)
-        if customBar { settings.setBarConfig(config) }
-        let system = PanelLayoutDemo.makePinnedSystemMonitor()
-        let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
-                             persistence: LayoutPersistence(directory: directory),
-                             system: system, fixtureUsage: PanelLayoutDemo.usage(now: now), shelfDirectory: shelf, isolated: true)
-        model.shelf.start(capturing: false)
-        await proxyController?.refresh()
-        await store.refresh()
-        return PanelLayoutDemo.Sandbox(model: model, directory: directory, suite: suite)
-    }
-
     struct DemoError: LocalizedError {
         var errorDescription: String? { "Offline" }
     }

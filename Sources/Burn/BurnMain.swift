@@ -7,6 +7,13 @@ enum BurnMain {
     private static var delegate: AppDelegate?
 
     static func main() {
+        let launchMode: LaunchMode
+        do {
+            launchMode = try PreviewLaunch.parse(arguments: CommandLine.arguments)
+        } catch {
+            fputs("Burn: \(error.localizedDescription)\n", stderr)
+            exit(2)
+        }
         if CommandLine.arguments.contains("--dump") {
             Task {
                 await runDebugDump()
@@ -30,15 +37,8 @@ enum BurnMain {
             RunLoop.main.run()
             return
         }
-        let launchMode: LaunchMode
-        do {
-            launchMode = try PreviewLaunch.parse(arguments: CommandLine.arguments)
-        } catch {
-            fputs("Burn: \(error.localizedDescription)\n", stderr)
-            exit(2)
-        }
-        if case .preview(let config) = launchMode {
-            PreviewRuntime.prepare(config)
+        if case .preview = launchMode {
+            PreviewRuntime.isIsolated = true
         }
         BrandFont.register()
         let app = NSApplication.shared
@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .preview(let config):
             Task {
                 do {
-                    let sandbox = try await PreviewRuntime.bootstrap(config)
+                    let sandbox = try await PreviewRuntime.bootstrap(config, themeStore: .shared)
                     self.sandbox = sandbox
                     if let prefix = config.renderBarPrefix {
                         try await BarSnapshot.render(model: sandbox.model, prefix: prefix)

@@ -70,6 +70,7 @@ struct ShelfView: View {
                 withAnimation(.snappy) { shelf.delete(doomed) }
             },
             dragURLs: {
+                guard !shelf.isIsolated else { return [] }
                 let urls = group().map(\.url)
                 return [item.url] + urls.filter { $0 != item.url }
             },

@@ -53,7 +53,7 @@ final class AppModel {
     /// Called whenever something shown in the menu bar changes.
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
 
-    @ObservationIgnored private let db = UsageDatabase()
+    @ObservationIgnored private let db: UsageDatabase?
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
@@ -84,6 +84,7 @@ final class AppModel {
         self.proxy = proxy
         self.system = system
         self.isIsolated = isolated
+        db = isolated ? nil : UsageDatabase()
         self.updater = Updater(disabled: isolated)
         layoutPersistence = persistence
         fixtureMode = fixtureUsage != nil
@@ -337,7 +338,7 @@ final class AppModel {
     }
 
     private func sync() async {
-        guard !syncing, !fixtureMode else { return }
+        guard !syncing, !fixtureMode, !isIsolated else { return }
         syncing = true
         do {
             _ = try await UsageImporter.shared.run { [weak self] p in
@@ -359,12 +360,11 @@ final class AppModel {
     }
 
     private func loadLayoutUsage() async {
-        guard !fixtureMode else { return }
+        guard !fixtureMode, let db else { return }
         if let layoutUsageTask {
             await layoutUsageTask.value
             return
         }
-        let db = db
         let task = Task {
             let result = await Task.detached {
                 Result {
@@ -389,9 +389,8 @@ final class AppModel {
     }
 
     private func loadUsage() async {
-        guard !fixtureMode else { return }
+        guard !fixtureMode, let db else { return }
         let period = period
-        let db = db
         let (result, any) = await Task.detached {
             (Result { try db.summary(for: period) }, (try? db.hasAnyUsage()) ?? false)
         }.value

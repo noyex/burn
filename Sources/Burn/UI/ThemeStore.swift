@@ -81,8 +81,7 @@ final class ThemeStore {
     @ObservationIgnored private var currentDirectory: URL?
     @ObservationIgnored private var defaults: UserDefaults?
 
-    private init() {
-        let preview = PreviewRuntime.isIsolated || CommandLine.arguments.contains("--preview")
+    init(isolated preview: Bool = PreviewRuntime.isIsolated) {
         self.isIsolated = preview
         self.directory = preview
             ? FileManager.default.temporaryDirectory.appendingPathComponent("burn-themes-unconfigured", isDirectory: true)
