@@ -7,7 +7,7 @@
   import Glyph from "./Glyph.svelte";
   import RoundButton from "./RoundButton.svelte";
 
-  let { onBack, onLogin }: { onBack: () => void; onLogin: (on: boolean) => void } = $props();
+  let { onBack, onLogin, onView }: { onBack: () => void; onLogin: (on: boolean) => void; onView?: (view: ProxyView) => void } = $props();
   let view = $state<ProxyView>();
   let routing = $state<Routing>();
   let models = $state<string[]>();
@@ -69,6 +69,7 @@
 
   async function show(next: ProxyView) {
     view = next;
+    onView?.(next);
     if (next.status === "connected") await loadRouting();
     else routing = undefined;
   }

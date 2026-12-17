@@ -5,6 +5,7 @@ import type {
   LimitState,
   Period,
   ProviderId,
+  ProxyView,
   SavedImage,
   SavedTheme,
   Settings,
@@ -216,6 +217,28 @@ function usage(period: Period): UsageSummary {
   return { period, cost, tokens: Math.round(cost * 2_200_000), byProvider, buckets, unit };
 }
 
+export function demoProxyView(status: ProxyView["status"]): ProxyView {
+  const connected = status === "connected";
+  return {
+    endpoint: status === "notRunning" ? null : "http://127.0.0.1:8317",
+    status,
+    version: connected ? "8.1.28" : null,
+    message: null,
+    accounts: connected ? [
+      { key: "demo-codex-1", label: "Work Codex", provider: "codex", status: "Active", disabled: false, requiresSignIn: false, priority: 10, weight: 2 },
+      { key: "demo-codex-2", label: "Side Codex", provider: "codex", status: "Cooling down", disabled: false, requiresSignIn: false, priority: 5, weight: 1 },
+      { key: "demo-claude", label: "Studio", provider: "claude", status: "Active", disabled: false, requiresSignIn: false, priority: 1, weight: null },
+    ] : [],
+    otherAccounts: connected ? 1 : 0,
+    managed: false,
+  };
+}
+
+export function demoProxyStatus(mode: string | null): ProxyView["status"] {
+  if (mode === "setup" || mode === "offline") return "notRunning";
+  return mode === "key" ? "needsKey" : "connected";
+}
+
 export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null): Snapshot {
   const snap = providerSnapshot(kind, period, theme);
   const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -230,7 +253,55 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
     if (!state) continue;
     add(provider, `local.${provider}`, "default", state);
   }
-  if (kind !== "accounts") return { ...snap, accounts };
+  const proxyParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("proxy") : null;
+  const proxyView = proxyParam ? demoProxyView(demoProxyStatus(proxyParam)) : undefined;
+
+  if (proxyParam === "codex-group" || proxyParam === "offline") {
+    const now = Date.now();
+    const codex = (plan: string, percent: number): LimitState => ({
+      state: "loaded",
+      limits: {
+        provider: "codex",
+        plan,
+        fetchedAt: now,
+        windows: [
+          { id: "5h", label: "5h", percent, resetsAt: now + 2 * h, minor: false },
+          { id: "week", label: "Week", percent: 35, resetsAt: now + 4 * d, minor: false },
+        ],
+      },
+    });
+    const workId = `codex/${hex("cliproxy")}/${hex("demo-codex-1")}`;
+    const sideId = `codex/${hex("cliproxy")}/${hex("demo-codex-2")}`;
+    if (proxyParam === "codex-group") {
+      add("codex", "cliproxy", "demo-codex-1", codex("Pro", 24), "Work Codex");
+      add("codex", "cliproxy", "demo-codex-2", codex("Plus", 100), "Side Codex");
+    }
+    return {
+      ...snap,
+      accounts,
+      proxy: proxyView,
+      settings: {
+        ...snap.settings,
+        accountSettings: {
+          preferences: {
+            [workId]: { label: "Work Codex", color: "sky", icon: "briefcase" },
+            [sideId]: { label: "Side Codex", color: "coral", icon: "person" },
+          },
+          groups: [
+            {
+              id: "codex-team",
+              name: "Codex team",
+              accountIDs: [workId, sideId],
+              layout: "combined",
+              color: "lavender",
+              icon: "briefcase",
+            },
+          ],
+        },
+      },
+    };
+  }
+  if (kind !== "accounts") return { ...snap, accounts, ...(proxyView ? { proxy: proxyView } : {}) };
 
   const now = Date.now();
   const codex = (percent: number): LimitState => ({ state: "loaded", limits: {

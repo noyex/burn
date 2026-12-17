@@ -244,26 +244,44 @@ enum ThemeScope: Hashable, Sendable {
 }
 
 /// Target context used to resolve effective theme values across scopes.
+///
+/// A fallback is an older id for the same thing, such as `dashboard` for the layout screen
+/// `screen-dashboard`. It applies just below its primary id, so theme files written for either
+/// keep working and the primary wins where both set a value (same order as Windows).
 struct ThemeScopeContext: Hashable, Sendable {
     var screen: ThemeScreenID?
     var widgetType: ThemeWidgetTypeID?
     var widgetInstance: ThemeWidgetInstanceID?
+    var screenFallback: ThemeScreenID?
+    var widgetTypeFallback: ThemeWidgetTypeID?
+    var widgetInstanceFallback: ThemeWidgetInstanceID?
 
     static let global = ThemeScopeContext()
 
     init(screen: ThemeScreenID? = nil,
          widgetType: ThemeWidgetTypeID? = nil,
-         widgetInstance: ThemeWidgetInstanceID? = nil) {
+         widgetInstance: ThemeWidgetInstanceID? = nil,
+         screenFallback: ThemeScreenID? = nil,
+         widgetTypeFallback: ThemeWidgetTypeID? = nil,
+         widgetInstanceFallback: ThemeWidgetInstanceID? = nil) {
         self.screen = screen
         self.widgetType = widgetType
         self.widgetInstance = widgetInstance
+        self.screenFallback = screenFallback
+        self.widgetTypeFallback = widgetTypeFallback
+        self.widgetInstanceFallback = widgetInstanceFallback
     }
 
     /// Active scopes ordered from lowest to highest precedence (later wins).
     var resolutionChain: [ThemeScope] {
         var chain: [ThemeScope] = [.global]
+        if let screenFallback, screenFallback != screen { chain.append(.screen(screenFallback)) }
         if let screen { chain.append(.screen(screen)) }
+        if let widgetTypeFallback, widgetTypeFallback != widgetType { chain.append(.widgetType(widgetTypeFallback)) }
         if let widgetType { chain.append(.widgetType(widgetType)) }
+        if let widgetInstanceFallback, widgetInstanceFallback != widgetInstance {
+            chain.append(.widgetInstance(widgetInstanceFallback))
+        }
         if let widgetInstance { chain.append(.widgetInstance(widgetInstance)) }
         return chain
     }

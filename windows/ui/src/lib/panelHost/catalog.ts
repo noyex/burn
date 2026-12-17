@@ -496,11 +496,16 @@ export function buildLivePanelCatalog(
     {
       domain: "proxy",
       targetId: "local-router",
-      label: "CLI Proxy",
-      description: "Local router status integration slot",
+      label: "CLIProxyAPI",
+      description:
+        hostData?.resolveProxyStatus?.("local-router", "health")?.primaryLabel ??
+        "Cached local CLIProxyAPI status",
       defaultIcon: "server",
       defaultSurfaceToken: "neutral",
-      metrics: [{ id: "health", label: "Health & status" }],
+      metrics: [
+        { id: "health", label: "Health & status" },
+        { id: "accounts", label: "Accounts" },
+      ],
     },
     {
       domain: "tools",
@@ -605,13 +610,13 @@ export function buildLivePanelCatalog(
       id: "tpl-proxy-status",
       category: "System & Proxy",
       kind: "proxyStatus",
-      title: "CLI Proxy",
-      description: "Local CLI proxy telemetry slot",
+      title: "CLIProxyAPI",
+      description: "Cached local CLIProxyAPI status and account summary",
       icon: "server",
       surfaceToken: "neutral",
       source: { domain: "proxy", targetId: "local-router", scope: "health" },
       defaultSize: { w: 6, h: 2 },
-      tags: ["proxy", "router"],
+      tags: ["proxy", "cliproxy", "cliproxyapi", "router"],
     },
     {
       id: "tpl-tool-accounts",

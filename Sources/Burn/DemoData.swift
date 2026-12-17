@@ -58,7 +58,7 @@ enum DemoData {
                                   byProvider: demo.usage.byProvider, buckets: demo.usage.buckets, unit: demo.usage.unit))
         })
         let system = SystemMonitor()
-        system.pin(PanelLayoutDemo.sampleSystemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        system.pin(PanelLayoutDemo.sampleReadings, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
         let model = AppModel(accounts: store, settings: Settings(defaults: defaults), proxy: proxyController,
                              persistence: LayoutPersistence(directory: directory),
                              system: system, fixtureUsage: usage, shelfDirectory: shelf)

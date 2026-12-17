@@ -1,30 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./api";
-import type { ProviderId } from "./types";
+import { demoProxyStatus, demoProxyView } from "./demo";
+import type { ProxyProvider, ProxyView } from "./types";
 
-export type ProxyProvider = Exclude<ProviderId, "cursor">;
+export type { ProxyAccount, ProxyProvider, ProxyView } from "./types";
 export const proxyProviders: ProxyProvider[] = ["claude", "codex", "antigravity"];
-
-export interface ProxyAccount {
-  key: string;
-  label: string;
-  provider: ProxyProvider;
-  status: string;
-  disabled: boolean;
-  requiresSignIn: boolean;
-  priority: number | null;
-  weight: number | null;
-}
-
-export interface ProxyView {
-  endpoint: string | null;
-  status: "connected" | "notRunning" | "starting" | "needsKey" | "keyRejected" | "locked" | "managementOff" | "error";
-  version: string | null;
-  message: string | null;
-  accounts: ProxyAccount[];
-  otherAccounts: number;
-  managed: boolean;
-}
 
 export const strategies = ["round-robin", "weighted-round-robin", "fill-first"] as const;
 export type Strategy = (typeof strategies)[number];
@@ -60,10 +40,7 @@ interface Operations {
   restart: { args: object; result: ProxyView };
 }
 
-const demoAccounts: ProxyAccount[] = [
-  { key: "demo-codex", label: "Personal", provider: "codex", status: "Active", disabled: false, requiresSignIn: false, priority: 10, weight: 2 },
-  { key: "demo-claude", label: "Studio", provider: "claude", status: "Sign-in required", disabled: false, requiresSignIn: true, priority: null, weight: null },
-];
+let simulatedStatus: ProxyView["status"] | undefined;
 
 export function proxyRequest<K extends keyof Operations>(
   kind: K,
@@ -71,18 +48,15 @@ export function proxyRequest<K extends keyof Operations>(
 ): Promise<Operations[K]["result"]> {
   if (isTauri) return invoke("cli_proxy", { request: { kind, ...args } });
 
-  const demo = new URLSearchParams(location.search).get("proxy");
-  const status = demo === "setup" || kind === "stop" ? "notRunning"
-    : demo === "key" || kind === "forgetKey" ? "needsKey" : "connected";
-  const view: ProxyView = {
-    endpoint: status === "notRunning" ? null : "http://127.0.0.1:8317",
-    status,
-    version: status === "connected" ? "8.1.28" : null,
-    message: null,
-    accounts: status === "connected" ? demoAccounts : [],
-    otherAccounts: 0,
-    managed: false,
-  };
+  simulatedStatus ??= demoProxyStatus(new URLSearchParams(location.search).get("proxy"));
+  if (kind === "storeKey") simulatedStatus = "connected";
+  if (kind === "forgetKey" || kind === "start") simulatedStatus = "needsKey";
+  if (kind === "stop") simulatedStatus = "notRunning";
+  if (kind === "restart") simulatedStatus = "connected";
+  if (kind === "refresh" && (args as Operations["refresh"]["args"]).address?.trim() && simulatedStatus === "notRunning") {
+    simulatedStatus = "needsKey";
+  }
+  const view = demoProxyView(simulatedStatus);
   const routing: Routing = { strategy: "round-robin", affinity: true, ttl: "30m", etag: "demo" };
   const results: { [K in keyof Operations]: Operations[K]["result"] } = {
     refresh: view, storeKey: view, forgetKey: view, models: ["GPT-5.5", "GPT-5.5 Mini"],

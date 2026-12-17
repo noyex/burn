@@ -51,6 +51,8 @@ fn main() {
     let themes = Themes::new(&paths);
     let proxy = proxy::Proxy::new(&paths);
     let model = Model::with_account_sources(paths, vec![proxy.source()]);
+    let cached_proxy = proxy.clone();
+    model.set_proxy_reader(Box::new(move || cached_proxy.cached_view()));
     let launch_args: Vec<String> = std::env::args().collect();
     let burn_file_queue = burn_files::BurnFileQueue::new();
     let launched_with_burn = burn_file_queue.enqueue_from_args(&launch_args);

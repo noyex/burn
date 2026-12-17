@@ -10,9 +10,10 @@ struct LayoutWidgetBlock<Body: View>: View {
     @ViewBuilder let content: (Color) -> Body
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         let ink = theme.color(context.style.ink)
         let small = context.sizeClass == .small
         VStack(alignment: .leading, spacing: small ? 4 : 8) {
@@ -23,10 +24,10 @@ struct LayoutWidgetBlock<Body: View>: View {
                     } else if context.size.width >= 120 {
                         Image(systemName: context.symbol).font(.system(size: 11, weight: .semibold))
                     }
-                    Text(context.title).font(.brand(12, .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(context.title).font(theme.font(12, .bold)).lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
                     if let detail, !small {
-                        Text(detail).font(.brand(10.5)).opacity(0.6).lineLimit(1)
+                        Text(detail).font(theme.font(10.5)).opacity(0.6).lineLimit(1)
                     }
                 }
                 .foregroundStyle(ink)

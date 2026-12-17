@@ -15,6 +15,7 @@
     titleOverride,
     layoutOverride,
     fillHeight = false,
+    onOpenDetail,
   }: {
     group: AccountGroup;
     members: GroupMember[];
@@ -23,6 +24,7 @@
     titleOverride?: string;
     layoutOverride?: AccountGroupLayout;
     fillHeight?: boolean;
+    onOpenDetail?: (groupId: string) => void;
   } = $props();
   const memberListId = $props.id();
   const layout = $derived(layoutOverride ?? group.layout ?? "stacked");
@@ -39,6 +41,7 @@
   const displayName = $derived(titleOverride?.trim() || group.name.trim() || "Account group");
   const availability = $derived(groupAvailability(members, clock.now));
   let expanded = $state(false);
+  const opensInDetail = $derived(fillHeight && Boolean(onOpenDetail));
 </script>
 
 {#snippet title()}
@@ -83,10 +86,18 @@
   {:else}
     <BlockArt fill={color} />
     {#if layout === "combined"}
-      <button class="toggle" aria-expanded={expanded} aria-controls={memberListId} onclick={() => (expanded = !expanded)}>
+      <button
+        class="toggle"
+        aria-expanded={opensInDetail ? undefined : expanded}
+        aria-controls={opensInDetail ? undefined : memberListId}
+        onclick={() => {
+          if (opensInDetail) onOpenDetail?.(group.id);
+          else expanded = !expanded;
+        }}
+      >
         <span class="toggle-heading">
           {@render title()}
-          <span class="indicator" class:expanded><Icons name="chevron-right" size={11} /></span>
+          <span class="indicator" class:expanded={!opensInDetail && expanded}><Icons name="chevron-right" size={11} /></span>
         </span>
         <span class="availability"><strong class="tabular">{availability.ready}</strong><span>of {members.length} available</span></span>
         {#if availability.atLimit || availability.signedOut || availability.unknown}
@@ -95,9 +106,11 @@
           </span>
         {/if}
       </button>
-      <div id={memberListId} class="members" hidden={!expanded}>
-        {#if expanded}{@render memberRows("stacked")}{/if}
-      </div>
+      {#if !opensInDetail}
+        <div id={memberListId} class="members" hidden={!expanded}>
+          {#if expanded}{@render memberRows("stacked")}{/if}
+        </div>
+      {/if}
     {:else}
       {@render title()}
       <div class="members" class:compact={layout === "compact"}>

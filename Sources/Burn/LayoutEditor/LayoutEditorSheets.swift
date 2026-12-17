@@ -9,9 +9,10 @@ private struct SheetHeader: View {
     var symbol: String?
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         HStack(spacing: 6) {
             if let symbol {
                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.secondary)
@@ -44,9 +45,10 @@ private struct ChoicePills<Value: Hashable>: View {
     var symbol: ((Value) -> String?)?
     let pick: (Value) -> Void
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         LayoutFlow(spacing: 4) {
             ForEach(options, id: \.self) { option in
                 let selected = option == selection
@@ -79,9 +81,10 @@ private struct CommitField: View {
     @State private var text = ""
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
             .font(.brand(12))
@@ -105,9 +108,10 @@ private struct SymbolGrid: View {
     let fallback: String
     let pick: (String?) -> Void
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)], spacing: 4) {
             cell(nil, symbol: fallback, theme: theme)
             ForEach(LayoutIconLibrary.symbols, id: \.self) { cell($0, symbol: $0, theme: theme) }
@@ -141,9 +145,10 @@ private struct StyleSwatches: View {
     let selection: LayoutStyleToken
     let pick: (LayoutStyleToken) -> Void
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         LayoutFlow(spacing: 6) {
             ForEach(LayoutStyleToken.allCases) { token in
                 let selected = token == selection
@@ -175,9 +180,10 @@ private struct MenuField<Items: View>: View {
     var symbol: String?
     @ViewBuilder let items: Items
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         Menu { items } label: {
             HStack(spacing: 6) {
                 if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
@@ -224,9 +230,10 @@ private struct StepperField: View {
     let range: ClosedRange<Int>
     let set: (Int) -> Void
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         HStack(spacing: 6) {
             Text(title).font(.brand(12)).foregroundStyle(theme.text)
             Spacer(minLength: 4)
@@ -256,9 +263,10 @@ struct LayoutLibrarySheet: View {
     @State private var category: String?
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         let sections = model.catalog.search(query, category: category)
         VStack(alignment: .leading, spacing: 10) {
             SheetHeader(title: "Add a widget", symbol: "plus.square.on.square") { model.sheet = nil }
@@ -719,9 +727,10 @@ struct LayoutProfilesSheet: View {
     let model: LayoutEditorModel
     var burnActions: BurnLayoutEditorActions? = nil
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         VStack(alignment: .leading, spacing: 10) {
             SheetHeader(title: "Profiles", symbol: "person.crop.square") { model.sheet = nil }
             Text("Each profile has its own screens. Switch when your work changes.")
@@ -781,6 +790,23 @@ struct LayoutProfilesSheet: View {
                     }
                     Button("Open Burn with this profile") { model.setDefaultProfile(profile.id) }
                         .disabled(isDefault)
+                    Menu("Theme") {
+                        let active = profile.themeRef?.themeId
+                        Button { model.setProfileTheme(nil, for: profile.id) } label: {
+                            Text(active == nil ? "✓ Follow app theme" : "Follow app theme")
+                        }
+                        Button { model.setProfileTheme("default", for: profile.id) } label: {
+                            Text(active == "default" ? "✓ Default" : "Default")
+                        }
+                        if !ThemeStore.shared.available.isEmpty {
+                            Divider()
+                            ForEach(ThemeStore.shared.available) { entry in
+                                Button { model.setProfileTheme(entry.id, for: profile.id) } label: {
+                                    Text(active == entry.id ? "✓ \(entry.title)" : entry.title)
+                                }
+                            }
+                        }
+                    }
                     if let burnActions {
                         Divider()
                         Button("Export profile with theme (.burn)…") { burnActions.exportProfile(profile, true) }

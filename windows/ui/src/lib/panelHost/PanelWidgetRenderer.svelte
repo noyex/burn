@@ -53,12 +53,14 @@
     hostData,
     onPeriod,
     onManageAccounts,
+    onOpenGroupDetail,
   }: {
     ctx: WidgetRenderContext;
     snap: Snapshot;
     hostData?: PanelExternalDataProvider;
     onPeriod: (period: Period) => void;
     onManageAccounts?: () => void;
+    onOpenGroupDetail?: (groupId: string) => void;
   } = $props();
 
   const CARD_COLOR_SET = new Set<string>(["coral", "mono", "lavender", "sky"]);
@@ -272,6 +274,7 @@
         titleOverride={customTitle}
         layoutOverride={groupLayoutOverride}
         fillHeight={true}
+        onOpenDetail={ctx.editing ? undefined : onOpenGroupDetail}
       />
     {:else}
       <!-- Preserves placement if a referenced group was removed or is unavailable. -->

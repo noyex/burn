@@ -5,6 +5,7 @@
 <script lang="ts">
   import { usageAccountTiles } from "../accountTiles";
   import type { BurnWorkspaceActions } from "../burnFileIntegration";
+  import AccountGroupTile from "../components/AccountGroupTile.svelte";
   import BlockArt from "../components/BlockArt.svelte";
   import CommandChip from "../components/CommandChip.svelte";
   import Glyph from "../components/Glyph.svelte";
@@ -24,7 +25,7 @@
     type ShelfItem,
     type Snapshot,
   } from "../types";
-  import { summarizeWidgetForClipboard, type PanelExternalDataProvider } from "./catalog";
+  import { resolveGroupMembers, summarizeWidgetForClipboard, type PanelExternalDataProvider } from "./catalog";
   import PanelWidgetRenderer from "./PanelWidgetRenderer.svelte";
   import { resolveScreenScope } from "./scopes";
 
@@ -60,8 +61,20 @@
     onActionFeedback?: (message: string) => void;
   } = $props();
 
+  let expandedGroupId = $state<string | null>(null);
+  const expandedGroup = $derived(
+    expandedGroupId
+      ? (snap.settings.accountSettings.groups.find((g) => g.id === expandedGroupId) ?? null)
+      : null,
+  );
+  const expandedGroupMembers = $derived(expandedGroup ? resolveGroupMembers(snap, expandedGroup) : []);
+
+  $effect(() => {
+    if (previewOnly || controller.editing) expandedGroupId = null;
+  });
+
   const accountUsage = $derived(usageAccountTiles(snap));
-  const hasAnySource = $derived(Boolean(snap.connected.length || accountUsage.hasAccounts));
+  const hasAnySource = $derived(Boolean(snap.connected.length || accountUsage.hasAccounts || accountUsage.tiles.length));
   const isDefaultEmptyUsage = $derived(
     !previewOnly &&
       !controller.editing &&
@@ -123,6 +136,7 @@
     {hostData}
     {onPeriod}
     onManageAccounts={onManageAccounts}
+    onOpenGroupDetail={previewOnly ? undefined : (id) => (expandedGroupId = id)}
   />
 {/snippet}
 
@@ -164,7 +178,23 @@
 {/snippet}
 
 <div class="host-shell">
-  {#if isDefaultEmptyUsage}
+  {#if expandedGroupId && !previewOnly && !controller.editing}
+    <div class="group-detail">
+      <div class="group-detail-head">
+        <RoundButton icon="chevron-left" label="Back" onclick={() => (expandedGroupId = null)} />
+      </div>
+      {#if expandedGroup}
+        <AccountGroupTile
+          group={expandedGroup}
+          members={expandedGroupMembers}
+          layoutOverride="stacked"
+          fillHeight={false}
+        />
+      {:else}
+        <p class="hint">This group no longer exists.</p>
+      {/if}
+    </div>
+  {:else if isDefaultEmptyUsage}
     <div class="block neutral-signin">
       <BlockArt fill="neutral" />
       <p class="hint">Sign in to a provider in a terminal:</p>
@@ -235,5 +265,14 @@
     display: flex;
     align-items: center;
     gap: var(--gap);
+  }
+  .group-detail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+  }
+  .group-detail-head {
+    display: flex;
+    align-items: center;
   }
 </style>

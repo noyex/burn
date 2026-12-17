@@ -65,6 +65,7 @@
     syncSettingsChangeToDocument,
   } from "./lib/panelHost";
   import { setPatternsActive } from "./lib/patternCanvas";
+  import { resolveProxyStatusReading } from "./lib/proxyMetrics";
   import { setShelfExpanded, setTab } from "./lib/settings";
   import { computeSystemRequest } from "./lib/systemMetrics";
   import { createReactiveSystemMetrics } from "./lib/systemMetricsStore.svelte";
@@ -74,6 +75,7 @@
     AccountSettings,
     Period,
     ProviderId,
+    ProxyView,
     Settings,
     ShelfItem,
     Snapshot,
@@ -91,9 +93,14 @@
   let panelOpen = $state(false);
   /** False while the panel is closed, so the content animates in on every open. */
   let visible = $state(false);
-  /** Shared on-demand Windows system metrics sampler connected via PanelExternalDataProvider. */
+  /** Last cached proxy view updated inside browser demo settings (in Tauri, `snap.proxy` is authoritative). */
+  let demoProxyOverride = $state<ProxyView | null>(null);
+  /** Shared on-demand Windows system metrics sampler + cached CLIProxyAPI status via PanelExternalDataProvider. */
   const systemMetrics = createReactiveSystemMetrics();
-  const hostData = systemMetrics.asProvider();
+  const hostData = systemMetrics.asProvider({
+    resolveProxyStatus: (targetId, scope) =>
+      resolveProxyStatusReading(isTauri ? snap?.proxy : (demoProxyOverride ?? snap?.proxy), targetId, scope),
+  });
   let root: HTMLDivElement | undefined = $state();
   let content: HTMLDivElement | undefined = $state();
   let view = $state<"workspace" | "settings">("workspace");
@@ -106,7 +113,8 @@
   let pickingAccounts = $state(false);
   let showingBurnFiles = $state(false);
   /** Portable `.burn` import preview / error / export status state. */
-  let pendingBurnImport = $state<PendingBurnImport | null>(null);
+  // The portable importer clones its payload. Keep decoded JSON free of reactive proxies.
+  let pendingBurnImport = $state.raw<PendingBurnImport | null>(null);
   let burnImportFailure = $state<BurnImportFailure | null>(null);
   let burnImportBusy = $state(false);
   let burnNotice = $state<BurnOutcomeNotice | null>(null);
@@ -141,7 +149,7 @@
   });
   const previewWidth = $derived(Math.min(workspaceWidth, 440));
   const burnImportOpen = $derived(pendingBurnImport !== null || burnImportFailure !== null);
-  const previewShown = $derived(!burnImportOpen && view === "settings" && pickingTheme);
+  const previewShown = $derived(view === "settings" && pickingTheme);
   const contentWidth = $derived(
     burnImportOpen
       ? 340
@@ -497,7 +505,7 @@
   });
 
   // Colors, shape, fonts and extended styling of the active, profile, or previewed theme.
-  const activeLook = $derived(previewLook ?? profileLook ?? snap?.theme.look ?? null);
+  const activeLook = $derived((burnImportOpen ? null : previewLook) ?? profileLook ?? snap?.theme.look ?? null);
   const lookKey = $derived(activeLook ? JSON.stringify(activeLook) : null);
   $effect(() => {
     if (lookKey) applyTheme(JSON.parse(lookKey), appearance.dark);
@@ -570,7 +578,10 @@
 
   function createHostController(initialSnap: Snapshot): LayoutEditorController {
     const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
-    const useMemory = !isTauri && params.has("demo") && params.get("persist") !== "1";
+    const useMemory =
+      !isTauri &&
+      (params.has("demo") || params.has("proxy") || params.has("theme") || params.has("system")) &&
+      params.get("persist") !== "1";
     const adapter = useMemory ? createMemoryLayoutAdapter() : createLocalStorageLayoutAdapter();
     const baseline = createInitialPanelDocument(initialSnap);
 
@@ -739,8 +750,9 @@
               onCancel={handleCancelBurnImport}
             />
           </div>
-        {:else if view === "settings"}
-          <div class="page beside" in:pageIn out:pageOut>
+        {/if}
+        {#if view === "settings"}
+          <div class="page beside" class:covered={burnImportOpen} inert={burnImportOpen} in:pageIn out:pageOut>
             <div class="block settings" class:studio-wide={previewShown}>
               <BlockArt fill="surface" />
               <SettingsView
@@ -751,6 +763,14 @@
                 bind:showingProxy
                 bind:showingBurnFiles
                 onProxyLogin={(on) => (proxyLogin = on)}
+                onProxyView={(view) => {
+                  if (!isTauri) {
+                    demoProxyOverride = view;
+                    if (controller && snap) {
+                      controller.setCatalog(buildLivePanelCatalog(snap, controller.document, hostData));
+                    }
+                  }
+                }}
                 {selectedTheme}
                 {scopeCatalog}
                 activeProfile={controller.activeProfile}
@@ -795,7 +815,7 @@
               </div>
             {/if}
           </div>
-        {:else}
+        {:else if !burnImportOpen}
           <div class="page" in:pageIn out:pageOut>
             <PanelWorkspaceHost
               {controller}
@@ -904,6 +924,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--gap);
+  }
+  .page.covered {
+    display: none;
   }
   .settings {
     background: color-mix(in srgb, var(--surface) calc(var(--surface-opacity) * 100%), transparent);

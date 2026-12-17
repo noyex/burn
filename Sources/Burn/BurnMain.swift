@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     demo.model.burnFiles.openFile(at: URL(fileURLWithPath: path))
                 }
                 self.appModel = demo.model
+                deliverPendingOpenedFiles(to: demo.model)
                 previewWindow = Self.makePreviewWindow(model: demo.model)
             }
             return
@@ -118,14 +119,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 controller?.openForImport()
             }
         }
-        if !pendingOpenedURLs.isEmpty {
-            let queued = pendingOpenedURLs
-            pendingOpenedURLs = []
-            model.burnFiles.receiveOpenedURLs(queued)
-        }
+        deliverPendingOpenedFiles(to: model)
         // A preview next to the installed app would save every copied image twice,
         // rewrite usage.sqlite with a different branch's schema, and updating it would replace the build it runs from.
         model.start(capturingClipboard: !preview, checkingUpdates: !preview, importingUsage: !preview)
+    }
+
+    private func deliverPendingOpenedFiles(to model: AppModel) {
+        let queued = pendingOpenedURLs
+        pendingOpenedURLs.removeAll()
+        model.burnFiles.receiveOpenedURLs(queued)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

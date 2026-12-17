@@ -319,6 +319,8 @@ extension View {
         transformEnvironment(\.themeContext) { context in
             context.widgetType = type
             context.widgetInstance = instance
+            context.widgetTypeFallback = nil
+            context.widgetInstanceFallback = nil
         }
     }
 

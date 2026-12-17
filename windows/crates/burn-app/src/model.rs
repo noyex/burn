@@ -49,6 +49,9 @@ pub struct Snapshot {
     pub updating: bool,
     /// The active theme and the available ones, as the panel's CSS needs them.
     pub theme: ThemeState,
+    /// Last cached CLIProxyAPI status for grid widgets (never probes on snapshot read).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<crate::proxy::View>,
 }
 
 /// One provider in the taskbar widget.
@@ -71,6 +74,8 @@ struct State {
 
 /// Called after every change, from whichever thread made it.
 pub type Listener = Box<dyn Fn(&Snapshot) + Send + Sync>;
+/// Reads the last cached CLIProxyAPI status without network I/O.
+pub type ProxyReader = Box<dyn Fn() -> crate::proxy::View + Send + Sync>;
 
 pub struct Model {
     paths: Paths,
@@ -80,6 +85,7 @@ pub struct Model {
     shelf: Mutex<Shelf>,
     shelf_dir: std::path::PathBuf,
     listener: Mutex<Option<Listener>>,
+    proxy_reader: Mutex<Option<ProxyReader>>,
 }
 
 impl Model {
@@ -112,6 +118,7 @@ impl Model {
                     update: None,
                     updating: false,
                     theme: built_in_theme(&paths),
+                    proxy: None,
                 },
                 accounts: AccountCache::default(),
                 synced_at: None,
@@ -121,11 +128,16 @@ impl Model {
             paths,
             account_sources,
             listener: Mutex::new(None),
+            proxy_reader: Mutex::new(None),
         })
     }
 
     pub fn set_listener(&self, l: Listener) {
         *lock(&self.listener) = Some(l);
+    }
+
+    pub fn set_proxy_reader(&self, reader: ProxyReader) {
+        *lock(&self.proxy_reader) = Some(reader);
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -138,10 +150,12 @@ impl Model {
                 snap.limits.insert(provider, limits.clone());
             }
         }
+        drop(state);
+        snap.proxy = lock(&self.proxy_reader).as_ref().map(|reader| reader());
         snap
     }
 
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         if let Some(l) = lock(&self.listener).as_ref() {
             l(&self.snapshot());
         }
@@ -368,7 +382,7 @@ impl Model {
             let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
                 .unwrap_or(Err(LimitsError::BadResponse));
             let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
-            if changed {
+            if changed || source.id == crate::proxy::SOURCE {
                 model.changed();
             }
             for read in reads {
