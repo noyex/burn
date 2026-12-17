@@ -1,8 +1,8 @@
 # CLIProxyAPI backend
 
 Burn can read and manage the accounts of a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)
-server running on the same computer. This page documents the client layer only: it has no UI and is not
-wired into the app yet.
+server running on the same computer. This page documents the client layer and how the app uses it
+(see [In the app](#in-the-app)).
 
 | | Code | Tests |
 |---|---|---|
@@ -127,24 +127,37 @@ Responses are parsed by the same code Burn uses for its own providers, so window
 - Codex SIWC binding, API-key providers (`/config/api-keys/*`), credential upload/verify and log routes
   are out of scope.
 
-## Next integration steps
+## In the app
 
-1. **Settings, CLIProxyAPI section.** Run discovery on open, show the endpoint and server version, and a
-   secure field for the management key (`storeManagementKey` with a `CLIProxyUserAction`). Show
-   `managementKeyNotSet` / `locked` / `unauthorized` as actionable states.
-2. **Account model.** Map `CLIProxyAccount` onto the multi-account model owned by the account work
-   (keyed by `authIndex`, provider `.claude` / `.codex` / `.antigravity`). Keep `.other` providers out of
-   the panel. Do not persist `chatGPTAccountID`, `email` or signals beyond what the UI shows.
-3. **Refresh loop.** `accounts()` on the regular limits cadence (cheap, local). `quota(for:)` per account
-   on a slower cadence, falling back to `CLIProxyQuotaReader.observed` between reads. Stop the loop when
-   the client returns `unauthorized` or `locked` until the user stores a key. Keep one client per
-   endpoint for the app's lifetime: the rejected-key guard lives in that instance.
-4. **Sign-in flow.** Button per provider: `startLogin`, open `session.url` with
-   `NSWorkspace.open` / `ShellExecuteW`, poll `loginStatus`, `cancelLogin` when the sheet closes. Use
-   `recovering:` for accounts with `requiresSignIn`.
-5. **Account actions** behind confirmation: disable, delete, reset cooldown, priority/weight, release
-   affinity.
-6. **Routing panel.** Read `routing()`, write with its `etag`, re-read on `conflict`. Warn once that the
-   first write migrates the proxy config to the v8 layout.
-7. **Windows wiring.** Construct `Client::new(endpoint, UreqTransport::default(), CredentialManagerStore)`
-   on a worker thread in `burn-app` and expose it through Tauri commands, mirroring the macOS steps.
+| | macOS | Windows |
+|---|---|---|
+| Settings page | `Sources/Burn/UI/CLIProxySettingsView.swift` | `windows/ui/src/lib/components/ProxySettingsView.svelte` |
+| State and actions | `CLIProxyController` | `windows/crates/burn-app/src/proxy.rs` (`cli_proxy` Tauri command) |
+| Account source | `CLIProxyAccounts`, source id `cliproxy` | `Proxy::source()`, source id `cliproxy` |
+
+- **Discovery** runs at launch and when the page opens, without a key. The endpoint that answered is
+  remembered (macOS `UserDefaults` `cliproxy.endpoint`, Windows `cliproxy-endpoint` in the data folder).
+  The user can type another loopback address.
+- **Key entry** is a secure field. The key goes straight to the OS secret store and is never shown again.
+  Storing the same key the proxy already rejected does not lift the block: only a different key does.
+- **Accounts** of Claude, Codex and Antigravity join the shared account cache, keyed by `auth_index`
+  (`name` when the proxy has none), so they get the same cards, groups and stale-limit handling as local
+  accounts. Other providers are counted on the page and kept off the cards. Accounts that need a sign-in
+  show as signed out; disabled ones keep their last limits with the reason.
+- **Quota**: the account list on every limits refresh, a live `api-call` read at most every 10 minutes per
+  account, the proxy's observed headers in between.
+- **Writes** (sign-in, enable/disable, delete, cooldown, priority and weight, release sessions, routing)
+  start only from a button. Destructive ones and every routing change ask for confirmation first; routing
+  writes send the last `ETag` and re-read on `conflict`.
+- **Sign-in** opens the provider page in the default browser and polls every 1.5 s for up to five
+  minutes. Leaving the page cancels the session.
+- **Local service.** macOS: with the Homebrew formula, Start, Stop (confirmed) and Restart run
+  `brew services`; with Homebrew but no formula, Install runs `brew install cliproxyapi` after
+  confirmation. Burn can create a loopback-only config with a new management key only where none
+  exists (`O_EXCL`), and never edits an existing one. Windows: Burn can start the `.exe` the user picks
+  with the config they pick, and stop or restart only a process it started.
+- **Connect tools**: copyable base URLs for T3 Code, Claude Code and Codex, using a client key from the
+  proxy's `api-keys`.
+- **Previews**: `.build/debug/Burn --preview --proxy --proxy-demo[=needsKey|notFound|off|locked|setup|manual|noConfig]`
+  on macOS and `?proxy=setup|key` with `#settings/proxy` in the Windows dev server use made-up data. Neither
+  touches a real proxy, the secret store or Homebrew.
