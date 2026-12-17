@@ -9,17 +9,30 @@
 
   let {
     screen,
+    screenFallback,
     widgetType,
+    widgetTypeFallback,
     widgetInstance,
+    widgetInstanceFallback,
     children,
   }: {
     screen?: string;
+    screenFallback?: string;
     widgetType?: string;
+    widgetTypeFallback?: string;
     widgetInstance?: string;
+    widgetInstanceFallback?: string;
     children: Snippet;
   } = $props();
 
-  setThemeScope(() => ({ screen, widgetType, widgetInstance }));
+  setThemeScope(() => ({
+    screen,
+    screenFallback,
+    widgetType,
+    widgetTypeFallback,
+    widgetInstance,
+    widgetInstanceFallback,
+  }));
   const scoped = useScopedTheme();
 </script>
 

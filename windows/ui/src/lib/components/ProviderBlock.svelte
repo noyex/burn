@@ -25,16 +25,35 @@
     primary,
     size,
     color,
+    surfaceOverride,
+    usesInkVar = true,
     hidden = [],
-  }: { provider: ProviderId; state: LimitState; primary: LimitWindow | null; size: CardSize; color: CardColor; hidden?: string[] } = $props();
+    customTitle,
+    inheritScope = false,
+  }: {
+    provider: ProviderId;
+    state: LimitState;
+    primary: LimitWindow | null;
+    size: CardSize;
+    color: CardColor;
+    surfaceOverride?: string;
+    usesInkVar?: boolean;
+    hidden?: string[];
+    customTitle?: string;
+    /** When mounted inside a layout cell's ScopedTheme, keep the cell's widgetInstance ID. */
+    inheritScope?: boolean;
+  } = $props();
 
-  setThemeScope(() => ({ widgetType: "provider-card", widgetInstance: provider }));
+  setThemeScope(() => (inheritScope ? {} : { widgetType: "provider-card", widgetInstance: provider }));
   const scoped = useScopedTheme();
+
+  const fillToken = $derived(surfaceOverride ?? color);
+  const inkToken = $derived(surfaceOverride ? (usesInkVar ? `${surfaceOverride}-ink` : "text") : `${color}-ink`);
 
   const limits = $derived(limitsOf(state));
   const others = $derived(limits && primary ? cardSecondaries(limits.windows, primary, hidden) : []);
   const hero = $derived(size === "l");
-  const name = $derived(PROVIDER_NAME[provider]);
+  const name = $derived(customTitle?.trim() || PROVIDER_NAME[provider]);
   const primaryLevel = $derived(primary ? level(primary.percent) : "normal");
   const customMeter = $derived(isCustomMeters(scoped.meters));
   const ringStyle = $derived(scoped.meters.style === "ring");
@@ -99,11 +118,11 @@
 
 <div
   class="block card {size}"
-  style="{scoped.style ? `${scoped.style}; ` : ''}--block-fill: var(--{color}); color: var(--{color}-ink);"
+  style="{scoped.style ? `${scoped.style}; ` : ''}--block-fill: var(--{fillToken}); color: var(--{inkToken});"
   role="group"
   aria-label={name}
 >
-  <BlockArt fill={color} level={primary ? remaining(primary.percent) / 100 : undefined} />
+  <BlockArt fill={fillToken} level={primary ? remaining(primary.percent) / 100 : undefined} />
   {#if limits && primary}
     {#if size === "s"}
       {#snippet value()}

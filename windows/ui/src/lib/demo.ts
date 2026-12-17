@@ -18,6 +18,7 @@ import type {
   UsageSummary,
 } from "./types";
 import fixture from "./demo-themes.json";
+import loudFixture from "./layoutEditor/preview-loud-theme.json";
 import {
   cloneDoc,
   compileDraftToLook,
@@ -54,6 +55,7 @@ const settings: Settings = {
 
 /** The themes that ship with Burn as the app would report them (kept current by `burn-core/tests/demo_themes.rs`). */
 const themes = fixture as unknown as { state: ThemeState; looks: Record<string, ThemeState["look"]> };
+const loudLook = (loudFixture as unknown as { loud: ThemeLook }).loud;
 
 /** In-memory demo store for custom themes and preview images when running outside Tauri. */
 const demoCustomDocs = new Map<string, ThemeDocument>();
@@ -83,12 +85,17 @@ function allDemoAvailable(): ThemeState["available"] {
 /** Look of any built-in or demo-saved theme (for hover preview & editing in browser demo). */
 export function demoLookOf(id: string | null): ThemeLook {
   if (!id) return themes.state.look;
+  if (id === "loud") return loudLook;
   return demoCustomLooks.get(id) ?? themes.looks[id] ?? themes.state.look;
 }
 
 /** The demo state with `id` turned on; null or an unknown name is the built-in look. */
 export function demoTheme(id: string | null): ThemeState {
   const available = allDemoAvailable();
+  if (id === "loud") {
+    demoSelectedId = "loud";
+    return { ...themes.state, selected: "loud", title: "Loud QA", available, look: loudLook };
+  }
   const entry = available.find((t) => t.id === id);
   if (!entry) {
     demoSelectedId = null;
@@ -288,8 +295,8 @@ function providerSnapshot(kind: string | null, period: Period, theme: string | n
     syncing: false,
     importPercent: null,
     hasUsage: true,
-    shelf,
-    settings,
+    shelf: shelf.map((item) => ({ ...item })),
+    settings: structuredClone(settings),
     theme: demoTheme(theme),
     launchAtLogin: true,
     update: null,

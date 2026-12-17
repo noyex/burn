@@ -1,17 +1,42 @@
 <script lang="ts">
   import { accountGroupTileId, groupAvailability, type GroupMember } from "../accountTiles";
   import { clock } from "../clock.svelte";
-  import type { AccountGroup } from "../types";
+  import type { AccountGroup, AccountGroupLayout } from "../types";
   import AccountMark from "./AccountMark.svelte";
   import AccountTile from "./AccountTile.svelte";
   import BlockArt from "./BlockArt.svelte";
   import Icons from "./Icons.svelte";
 
-  let { group, members }: { group: AccountGroup; members: GroupMember[] } = $props();
+  let {
+    group,
+    members,
+    surfaceOverride,
+    usesInkVar = true,
+    titleOverride,
+    layoutOverride,
+    fillHeight = false,
+  }: {
+    group: AccountGroup;
+    members: GroupMember[];
+    surfaceOverride?: string;
+    usesInkVar?: boolean;
+    titleOverride?: string;
+    layoutOverride?: AccountGroupLayout;
+    fillHeight?: boolean;
+  } = $props();
   const memberListId = $props.id();
-  const layout = $derived(group.layout ?? "stacked");
-  const color = $derived(group.color ?? "neutral");
-  const ink = $derived(group.color ? `${group.color}-ink` : "text");
+  const layout = $derived(layoutOverride ?? group.layout ?? "stacked");
+  const color = $derived(surfaceOverride ?? group.color ?? "neutral");
+  const ink = $derived(
+    surfaceOverride
+      ? usesInkVar
+        ? `${surfaceOverride}-ink`
+        : "text"
+      : group.color
+        ? `${group.color}-ink`
+        : "text",
+  );
+  const displayName = $derived(titleOverride?.trim() || group.name.trim() || "Account group");
   const availability = $derived(groupAvailability(members, clock.now));
   let expanded = $state(false);
 </script>
@@ -19,7 +44,7 @@
 {#snippet title()}
   <span class="title">
     <AccountMark icon={group.icon ?? "default"} size={15} />
-    <strong>{group.name.trim() || "Account group"}</strong>
+    <strong>{displayName}</strong>
   </span>
 {/snippet}
 
@@ -43,10 +68,11 @@
   class="group"
   class:block={layout !== "separate"}
   class:combined={layout === "combined"}
+  class:fill-height={fillHeight}
   style:--fill="var(--{color})"
   style:--ink="var(--{ink})"
   data-usage-tile={accountGroupTileId(group.id)}
-  aria-label={group.name.trim() || "Account group"}
+  aria-label={displayName}
 >
   {#if layout === "separate"}
     <div class="block group-strip">
@@ -82,7 +108,16 @@
 </section>
 
 <style>
-  .group.block, .group-strip { background: var(--fill); color: var(--ink); }
+  .group.block,
+  .group-strip {
+    background: color-mix(in srgb, var(--fill) calc(var(--surface-opacity) * 100%), transparent);
+    color: var(--ink);
+  }
+  .fill-height {
+    height: 100%;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
   .group-strip { padding-block: 8px; }
   .title, .toggle-heading, .availability, .offline {
     display: flex;

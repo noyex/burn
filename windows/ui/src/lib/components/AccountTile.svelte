@@ -7,13 +7,28 @@
   import BlockArt from "./BlockArt.svelte";
   import Icons from "./Icons.svelte";
 
-  let { account, variant = "tile", topLevel = true }: {
+  let {
+    account,
+    variant = "tile",
+    topLevel = true,
+    surfaceOverride,
+    usesInkVar = true,
+    titleOverride,
+    fillHeight = false,
+  }: {
     account: AccountView;
     variant?: "tile" | "stacked" | "compact";
     topLevel?: boolean;
+    surfaceOverride?: string;
+    usesInkVar?: boolean;
+    titleOverride?: string;
+    fillHeight?: boolean;
   } = $props();
   const { snapshot, name, color, icon, plan, status, main, windows } = $derived(account);
   const { id, provider, lastUsedAt } = $derived(snapshot.account);
+  const displayName = $derived(titleOverride?.trim() || name);
+  const surface = $derived(surfaceOverride ?? color);
+  const inkToken = $derived(surfaceOverride ? (usesInkVar ? `${surfaceOverride}-ink` : "text") : `${color}-ink`);
   const fullTile = $derived(variant === "tile");
   const compact = $derived(variant === "compact");
   let open = $state(false);
@@ -26,7 +41,7 @@
       <AccountMark {icon} {provider} />
     </span>
     <span class="names">
-      <strong>{name}</strong>
+      <strong>{displayName}</strong>
       <span class="muted">{PROVIDER_NAME[provider]}{plan ? ` · ${plan}` : ""}</span>
       {#if compact && status !== "Connected"}<span class="muted">{status}</span>{/if}
     </span>
@@ -37,15 +52,16 @@
   class="account"
   class:block={fullTile}
   class:tile={fullTile}
-  style:--fill="var(--{color})"
-  style:--ink="var(--{color}-ink)"
+  class:fill-height={fillHeight}
+  style:--fill="var(--{surface})"
+  style:--ink="var(--{inkToken})"
   data-usage-tile={topLevel ? accountTileId(id) : undefined}
   data-account-id={id}
   role="group"
-  aria-label={name}
+  aria-label={displayName}
 >
   {#if fullTile}
-    <BlockArt fill={color} level={main ? remaining(main.percent) / 100 : undefined} />
+    <BlockArt fill={surface} level={main ? remaining(main.percent) / 100 : undefined} />
   {/if}
 
   {#if compact}
@@ -94,7 +110,15 @@
 {/snippet}
 
 <style>
-  .tile { background: var(--fill); color: var(--ink); }
+  .tile {
+    background: color-mix(in srgb, var(--fill) calc(var(--surface-opacity) * 100%), transparent);
+    color: var(--ink);
+  }
+  .fill-height {
+    height: 100%;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
   .heading, summary, .identity {
     display: flex;
     align-items: center;

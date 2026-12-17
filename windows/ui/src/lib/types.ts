@@ -248,8 +248,29 @@ export interface ThemeOverrides {
 
 export interface ThemeScopeContext {
   screen?: string;
+  /** Optional legacy screen scope fallback for converted original panels (never rewrites user themes). */
+  screenFallback?: string;
   widgetType?: string;
+  /** Optional legacy widget-type scope fallback. */
+  widgetTypeFallback?: string;
   widgetInstance?: string;
+  /** Optional legacy widget-instance scope fallback for converted original widgets only. */
+  widgetInstanceFallback?: string;
+}
+
+export interface ThemeScopeOption {
+  id: string;
+  label: string;
+  /** Associated screen ID so Theme Studio can focus that screen in live preview. */
+  screenId?: string;
+  /** Optional legacy fallback scope key for accurate inheritance resolution in Studio. */
+  fallbackId?: string;
+}
+
+export interface ThemeStudioScopeCatalog {
+  screens: readonly ThemeScopeOption[];
+  widgetTypes: readonly ThemeScopeOption[];
+  widgetInstances: readonly ThemeScopeOption[];
 }
 
 export interface ThemeDiagnostic {

@@ -14,9 +14,18 @@
     error,
     period,
     onPeriod,
-  }: { usage: UsageSummary | null; error: string | null; period: Period; onPeriod: (p: Period) => void } = $props();
+    customTitle,
+    inheritScope = false,
+  }: {
+    usage: UsageSummary | null;
+    error: string | null;
+    period: Period;
+    onPeriod: (p: Period) => void;
+    customTitle?: string;
+    inheritScope?: boolean;
+  } = $props();
 
-  setThemeScope(() => ({ widgetType: "spend", widgetInstance: "spend" }));
+  setThemeScope(() => (inheritScope ? {} : { widgetType: "spend", widgetInstance: "spend" }));
   const scoped = useScopedTheme();
 
   const split = $derived(
@@ -27,7 +36,7 @@
 <div class="block spend" style={scoped.style || undefined}>
   <BlockArt fill="accent" />
   <div class="top">
-    <span class="title" use:tip={"Estimated at API list prices"}>Spent</span>
+    <span class="title" use:tip={"Estimated at API list prices"}>{customTitle?.trim() || "Spent"}</span>
     <Segmented options={PERIODS} selected={period} label={(p) => PERIOD_TITLE[p]} onSelect={onPeriod} ariaLabel="Period" />
   </div>
   {#if usage}
@@ -59,6 +68,10 @@
 
 <style>
   .spend {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
     background: color-mix(in srgb, var(--accent) calc(var(--surface-opacity) * 100%), transparent);
     color: var(--accent-ink);
   }

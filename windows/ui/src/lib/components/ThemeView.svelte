@@ -45,7 +45,9 @@
     type AppearanceMode,
     type ThemeLook,
     type ThemeScopeContext,
+    type ThemeScopeOption,
     type ThemeState,
+    type ThemeStudioScopeCatalog,
     type ThemeSwatch,
   } from "../types";
   import Glyph from "./Glyph.svelte";
@@ -66,10 +68,12 @@
     selected,
     appearanceMode,
     favorites,
+    scopeCatalog,
     onPick,
     onAppearance,
     onToggleFavorite,
     onPreviewLook,
+    onScopeFocus,
     onThemeSaved,
     onBack,
   }: {
@@ -77,10 +81,14 @@
     selected: string | null;
     appearanceMode: AppearanceMode;
     favorites: string[];
+    /** Friendly screen / widget-type / widget-instance options from the live panel layout. */
+    scopeCatalog?: ThemeStudioScopeCatalog;
     onPick: (id: string | null) => void;
     onAppearance: (mode: AppearanceMode) => void;
     onToggleFavorite: (id: string) => void;
     onPreviewLook: (look: ThemeLook | null) => void;
+    /** Notifies the live preview panel to focus the screen matching the selected Studio scope. */
+    onScopeFocus?: (focus: { screenId?: string; widgetInstanceId?: string }) => void;
     onThemeSaved: (id: string) => void;
     onBack: () => void;
   } = $props();
@@ -158,10 +166,45 @@
           : { kind: "widget-instance", id: scopeTargetId },
   );
 
-  const scopeOptions = $derived(
-    scopeKind === "global" || !history
-      ? []
-      : listScopeIds(history.present, scopeKind).map((id) => ({ id, label: id })),
+  function buildScopeOptions(kind: "screen" | "widget-type" | "widget-instance"): ThemeScopeOption[] {
+    if (!history) return [];
+    const map =
+      kind === "screen"
+        ? history.present.overrides?.screens
+        : kind === "widget-type"
+          ? history.present.overrides?.["widget-types"]
+          : history.present.overrides?.["widget-instances"];
+    const base: ThemeScopeOption[] = scopeCatalog
+      ? [
+          ...(kind === "screen"
+            ? scopeCatalog.screens
+            : kind === "widget-type"
+              ? scopeCatalog.widgetTypes
+              : scopeCatalog.widgetInstances),
+        ]
+      : listScopeIds(history.present, kind).map((id) => ({ id, label: id }));
+
+    const seen = new Set(base.map((opt) => opt.id));
+    if (map) {
+      for (const id of Object.keys(map)) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          base.push({ id, label: `${id} (saved)` });
+        }
+      }
+    }
+    if (scopeTargetId && !seen.has(scopeTargetId)) {
+      base.push({ id: scopeTargetId, label: scopeTargetId });
+    }
+    return base;
+  }
+
+  const scopeOptions = $derived<ThemeScopeOption[]>(
+    scopeKind === "global" || !history ? [] : buildScopeOptions(scopeKind),
+  );
+
+  const activeScopeOption = $derived(
+    scopeKind === "global" ? null : (scopeOptions.find((o) => o.id === scopeTargetId) ?? null),
   );
 
   const compiledLook = $derived(
@@ -170,11 +213,15 @@
 
   const scopeContext = $derived<ThemeScopeContext>(
     scopeKind === "screen"
-      ? { screen: scopeTargetId }
+      ? { screen: scopeTargetId, screenFallback: activeScopeOption?.fallbackId }
       : scopeKind === "widget-type"
-        ? { widgetType: scopeTargetId }
+        ? { widgetType: scopeTargetId, widgetTypeFallback: activeScopeOption?.fallbackId }
         : scopeKind === "widget-instance"
-          ? { widgetInstance: scopeTargetId }
+          ? {
+              screen: activeScopeOption?.screenId,
+              widgetInstance: scopeTargetId,
+              widgetInstanceFallback: activeScopeOption?.fallbackId,
+            }
           : {},
   );
 
@@ -195,6 +242,18 @@
       : [],
   );
   const dirty = $derived(history ? isDraftDirty(history) : false);
+
+  /** Keep the live preview panel focused on the screen being edited in Studio. */
+  $effect(() => {
+    if (mode !== "studio" || !onScopeFocus) return;
+    if (scopeKind === "screen") {
+      onScopeFocus({ screenId: activeScopeOption?.screenId ?? scopeTargetId });
+    } else if (scopeKind === "widget-instance") {
+      onScopeFocus({ screenId: activeScopeOption?.screenId, widgetInstanceId: scopeTargetId });
+    } else {
+      onScopeFocus({});
+    }
+  });
 
   /** Push live preview look whenever the draft changes in studio mode. */
   $effect(() => {
@@ -463,8 +522,9 @@
     scopeKind = next;
     addingScopeId = false;
     if (next !== "global" && history) {
-      const ids = listScopeIds(history.present, next);
-      scopeTargetId = ids[0] ?? (next === "screen" ? "usage" : next === "widget-type" ? "provider-card" : "claude");
+      const opts = buildScopeOptions(next);
+      scopeTargetId =
+        opts[0]?.id ?? (next === "screen" ? "screen-usage" : next === "widget-type" ? "provider-card" : "w-usage-provider-claude");
     }
   }
 

@@ -608,13 +608,47 @@ export function resolveScopedLook(
   let hasOverrides = false;
 
   const overrides = base.overrides;
+  if (
+    context.screenFallback &&
+    context.screenFallback !== context.screen &&
+    overrides.screens?.[context.screenFallback]
+  ) {
+    hasOverrides = true;
+    applyOverrideLayer(overrides.screens[context.screenFallback], `screen:${context.screenFallback}`, resolved, origins);
+  }
   if (context.screen && overrides.screens?.[context.screen]) {
     hasOverrides = true;
     applyOverrideLayer(overrides.screens[context.screen], `screen:${context.screen}`, resolved, origins);
   }
+  if (
+    context.widgetTypeFallback &&
+    context.widgetTypeFallback !== context.widgetType &&
+    overrides.widgetTypes?.[context.widgetTypeFallback]
+  ) {
+    hasOverrides = true;
+    applyOverrideLayer(
+      overrides.widgetTypes[context.widgetTypeFallback],
+      `widget-type:${context.widgetTypeFallback}`,
+      resolved,
+      origins,
+    );
+  }
   if (context.widgetType && overrides.widgetTypes?.[context.widgetType]) {
     hasOverrides = true;
     applyOverrideLayer(overrides.widgetTypes[context.widgetType], `widget-type:${context.widgetType}`, resolved, origins);
+  }
+  if (
+    context.widgetInstanceFallback &&
+    context.widgetInstanceFallback !== context.widgetInstance &&
+    overrides.widgetInstances?.[context.widgetInstanceFallback]
+  ) {
+    hasOverrides = true;
+    applyOverrideLayer(
+      overrides.widgetInstances[context.widgetInstanceFallback],
+      `widget-instance:${context.widgetInstanceFallback}`,
+      resolved,
+      origins,
+    );
   }
   if (context.widgetInstance && overrides.widgetInstances?.[context.widgetInstance]) {
     hasOverrides = true;
@@ -679,8 +713,11 @@ export function setThemeScope(local: () => ThemeScopeContext): () => ThemeScopeC
     const l = local();
     return {
       screen: l.screen ?? p.screen,
+      screenFallback: l.screen !== undefined ? l.screenFallback : p.screenFallback,
       widgetType: l.widgetType ?? p.widgetType,
+      widgetTypeFallback: l.widgetType !== undefined ? l.widgetTypeFallback : p.widgetTypeFallback,
       widgetInstance: l.widgetInstance ?? p.widgetInstance,
+      widgetInstanceFallback: l.widgetInstance !== undefined ? l.widgetInstanceFallback : p.widgetInstanceFallback,
     };
   };
   setContext(SCOPE_KEY, merged);
@@ -698,8 +735,11 @@ export function useScopedTheme(local?: () => ThemeScopeContext | undefined) {
     const l = local?.() ?? {};
     return {
       screen: l.screen ?? p.screen,
+      screenFallback: l.screen !== undefined ? l.screenFallback : p.screenFallback,
       widgetType: l.widgetType ?? p.widgetType,
+      widgetTypeFallback: l.widgetType !== undefined ? l.widgetTypeFallback : p.widgetTypeFallback,
       widgetInstance: l.widgetInstance ?? p.widgetInstance,
+      widgetInstanceFallback: l.widgetInstance !== undefined ? l.widgetInstanceFallback : p.widgetInstanceFallback,
     };
   });
 
