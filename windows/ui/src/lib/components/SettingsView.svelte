@@ -30,6 +30,7 @@
     type CardSize,
     type PanelLayout,
     type PanelOrder,
+    type BarConfig,
     type ProviderId,
     type Settings,
     type Snapshot,
@@ -42,6 +43,7 @@
   import Segmented from "./Segmented.svelte";
   import Select from "./Select.svelte";
   import Switch from "./Switch.svelte";
+  import TaskbarView from "./TaskbarView.svelte";
   import ThemeView from "./ThemeView.svelte";
   import ToggleRow from "./ToggleRow.svelte";
 
@@ -51,6 +53,7 @@
     pickingTheme = $bindable(false),
     selectedTheme,
     commit,
+    commitBar,
     onTheme,
     onLaunch,
     onBack,
@@ -65,6 +68,8 @@
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
     commit: (next: Settings) => void;
+    /** Saves the custom taskbar widget on its own. */
+    commitBar: (next: BarConfig) => void;
     /** A theme was picked; null is the built-in look. */
     onTheme: (id: string | null) => void;
     onLaunch: (on: boolean) => void;
@@ -74,6 +79,9 @@
   } = $props();
 
   const s = $derived(snap.settings);
+  /** The taskbar page is open. */
+  let customizingBar = $state(false);
+  const barCustomized = $derived(snap.settings.bar?.customized ?? false);
   const LAYOUTS: PanelLayout[] = ["auto", "grid", "list", "custom"];
   const ORDERS: { id: PanelOrder; label: string }[] = [
     { id: "manual", label: "Manual" },
@@ -119,7 +127,9 @@
 {/snippet}
 
 <div class="settings">
-  {#if pickingTheme}
+  {#if customizingBar}
+    <TaskbarView {snap} {commitBar} onBack={() => (customizingBar = false)} />
+  {:else if pickingTheme}
     <ThemeView theme={snap.theme} selected={selectedTheme} onPick={onTheme} onBack={() => (pickingTheme = false)} />
   {:else if provider}
     {@const p = provider}
@@ -230,8 +240,18 @@
     {@render title("Taskbar")}
     <div class="group">
       <div class="item"><ToggleRow label="Tray icon instead of widget" checked={s.trayOnly} onChange={(on) => commit(setTrayOnly(s, on))} /></div>
-      <!-- The tray icon shows no numbers, so what the widget shows only matters without it. -->
-      {#each s.trayOnly ? [] : snap.connected as p (p)}
+      {#if !s.trayOnly}
+        <div class="item">
+          <button class="row link" onclick={() => (customizingBar = true)}>
+            <span class="label">Layout and style</span>
+            <span class="secondary">{barCustomized ? "Custom" : "Default"}</span>
+            <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+          </button>
+        </div>
+      {/if}
+      <!-- The tray icon shows no numbers, so what the widget shows only matters without it; a custom
+           widget has its own page. -->
+      {#each s.trayOnly || barCustomized ? [] : snap.connected as p (p)}
         {@const win = windowOptions(windowsOf(p), widgetWindow(s, p), true)}
         <div class="item row tight">
           <button class="row link open" tabindex="-1" aria-hidden="true" onclick={() => commit(setShowsInWidget(s, p, !showsInWidget(s, p)))}>

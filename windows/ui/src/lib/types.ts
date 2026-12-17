@@ -98,6 +98,72 @@ export type CardSize = "s" | "m" | "l";
 export type CardColor = "coral" | "mono" | "lavender" | "sky";
 export type Tab = "usage" | "shelf";
 
+export type BarGauge = "none" | "bar" | "ring";
+export type BarTone = "system" | "accent" | "coral" | "mono" | "lavender" | "sky";
+
+/** How a taskbar entry looks (`burn-core/src/bar.rs`, `BarConfig.swift`). */
+export interface BarLook {
+  icon: boolean;
+  /** The account's name before the number. */
+  name: boolean;
+  percent: boolean;
+  gauge: BarGauge;
+  tone: BarTone;
+}
+
+/** One custom taskbar entry: an account, or the most used account of a group, a provider or all. */
+export interface BarItem {
+  id: string;
+  account?: AccountID | null;
+  provider?: ProviderId | null;
+  group?: string | null;
+  /** A window id, or `highest`. */
+  window: string;
+  nickname?: string | null;
+  /** Absent follows the bar's look. */
+  look?: BarLook | null;
+  lowOnly?: boolean | null;
+  lowThreshold?: number | null;
+  /** A divider goes before it. */
+  startsGroup: boolean;
+}
+
+export interface BarConfig {
+  customized: boolean;
+  items: BarItem[];
+  look: BarLook;
+  lowOnly: boolean;
+  /** Percent left at or under which low-only entries show. */
+  lowThreshold: number;
+  sortsByUsage: boolean;
+}
+
+/** One entry the taskbar widget draws (`burn-app/src/model.rs`). */
+export interface WidgetEntry {
+  provider: ProviderId;
+  used: number;
+  resetsAt: number | null;
+  logo: boolean;
+  /** A provider's further window, drawn as "/ 53%". */
+  sub: boolean;
+  name: string | null;
+  percent: boolean;
+  gauge: BarGauge;
+  tone: BarTone;
+  stale: boolean;
+  divider: boolean;
+}
+
+/** What a custom entry would show, ignoring "only when low". */
+export interface BarPreview {
+  accountId: AccountID;
+  provider: ProviderId;
+  name: string | null;
+  windowLabel: string;
+  percent: number;
+  stale: boolean;
+}
+
 export interface Settings {
   widgetHidden: ProviderId[];
   widgetWindows: Partial<Record<ProviderId, string>>;
@@ -116,6 +182,8 @@ export interface Settings {
   shelfRetentionDays: number;
   trayOnly: boolean;
   accountSettings: AccountSettings;
+  /** The user's own taskbar widget; the per-provider choices apply until it is customized. */
+  bar: BarConfig;
 }
 
 /** A copied screenshot in the shelf folder; `thumb` is a downscaled PNG that may not exist yet. */
@@ -214,6 +282,10 @@ export interface Snapshot {
   update: string | null;
   /** The update is downloading and installing. */
   updating: boolean;
+  /** What the taskbar widget shows now. */
+  widget: WidgetEntry[];
+  /** What each custom entry would show, by entry id; missing when it has no data. */
+  barPreview: Partial<Record<string, BarPreview>>;
 }
 
 export function limitsOf(s: LimitState | undefined): ProviderLimits | null {

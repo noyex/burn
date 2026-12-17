@@ -14,7 +14,7 @@
   import { holdToEdit } from "./lib/press";
   import { applyTheme } from "./lib/theme.svelte";
   import { reorder, setCardSize, setShelfExpanded, setShowsInPanel, setShowsSpending, setTab } from "./lib/settings";
-  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab } from "./lib/types";
+  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type BarConfig, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab } from "./lib/types";
   import BlockArt from "./lib/components/BlockArt.svelte";
   import CardGrid from "./lib/components/CardGrid.svelte";
   import CommandChip from "./lib/components/CommandChip.svelte";
@@ -30,7 +30,7 @@
   import TabSwitcher from "./lib/components/TabSwitcher.svelte";
   import Tip from "./lib/components/Tip.svelte";
   import { tip } from "./lib/tip.svelte";
-  import { installUpdate, isTauri, quit, setLaunchAtLogin, setSettings } from "./lib/api";
+  import { installUpdate, isTauri, quit, setBarConfig, setLaunchAtLogin, setSettings } from "./lib/api";
 
   let snap = $state<Snapshot | null>(null);
   /** False while the panel is closed, so the content animates in on every open. */
@@ -81,6 +81,13 @@
     if (!snap) return;
     snap.settings = next;
     setSettings(next);
+  }
+
+  /** The custom taskbar widget is saved on its own; the preview comes back in the next snapshot. */
+  function commitBar(next: BarConfig) {
+    if (!snap) return;
+    snap.settings = { ...snap.settings, bar: next };
+    setBarConfig(next);
   }
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
@@ -324,6 +331,7 @@
                 bind:pickingTheme
                 {selectedTheme}
                 {commit}
+                {commitBar}
                 onTheme={pickTheme}
                 onLaunch={launchAtLogin}
                 onBack={() => (view = "usage")}
