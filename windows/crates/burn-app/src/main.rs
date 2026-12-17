@@ -91,6 +91,7 @@ fn main() {
             commands::read_theme_json,
             commands::preview_theme_json,
             commands::save_theme_new,
+            commands::delete_created_theme,
             commands::duplicate_theme,
             commands::save_theme_image,
             commands::get_theme_studio_meta,

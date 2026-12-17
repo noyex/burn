@@ -395,36 +395,101 @@ export function canApplyBurnImport(
 export interface BurnImportApplyContext {
   controller: LayoutEditorController;
   snap: Snapshot;
+  getSnap?: () => Snapshot;
   selectedThemeId: string | null;
   readThemeJson: (id: string | null) => Promise<ThemeDocument>;
   saveThemeNew: (desiredId: string, document: ThemeDocument, select: boolean) => Promise<SavedTheme>;
+  deleteTheme?: (id: string) => Promise<void>;
   onThemeSaved: (id: string) => void;
+}
+
+function resolveCurrentApplyState(ctx: BurnImportApplyContext) {
+  const snap = ctx.getSnap ? ctx.getSnap() : ctx.snap;
+  const existingThemeIds = new Set<string>([
+    ...BUILT_IN_THEME_NAMES,
+    ...snap.theme.available.map((t) => t.id.toLowerCase()),
+  ]);
+  const localChoices = buildLocalAccountChoices(snap);
+  const availableLocalAccounts: BurnLocalAccount[] = localChoices.map((c) => ({
+    id: c.id,
+    kind: c.kind,
+    provider: c.provider,
+  }));
+  const activeShelf = ctx.controller.activeProfile.screens.find((screen) => screen.kind === "shelf")?.shelf;
+  const localShelfPolicy = {
+    retentionDays: snap.settings.shelfRetentionDays,
+    captureEnabled: activeShelf?.captureEnabled ?? true,
+  };
+  return { snap, existingThemeIds, availableLocalAccounts, localShelfPolicy };
+}
+
+async function cleanupOwnedTheme(
+  createdThemeId: string | null,
+  deleteTheme: BurnImportApplyContext["deleteTheme"],
+): Promise<void> {
+  if (!createdThemeId || !deleteTheme) return;
+  try {
+    await deleteTheme(createdThemeId);
+  } catch {
+    // Best-effort cleanup of import-owned theme; never mask the original apply error.
+  }
+}
+
+function relinkProfileThemeId(
+  document: LayoutDocument,
+  profileId: string,
+  fromThemeId: string,
+  toThemeId: string,
+): LayoutDocument {
+  if (fromThemeId === toThemeId) return document;
+  return {
+    ...document,
+    profiles: document.profiles.map((profile) => {
+      if (profile.id !== profileId) return profile;
+      return {
+        ...profile,
+        themeRef:
+          profile.themeRef?.themeId === fromThemeId
+            ? { ...profile.themeRef, themeId: toThemeId }
+            : profile.themeRef,
+        screens: profile.screens.map((screen) => ({
+          ...screen,
+          themeRef:
+            screen.themeRef?.themeId === fromThemeId
+              ? { ...screen.themeRef, themeId: toThemeId }
+              : screen.themeRef,
+          groups: screen.groups.map((group) => ({
+            ...group,
+            themeRef:
+              group.themeRef?.themeId === fromThemeId
+                ? { ...group.themeRef, themeId: toThemeId }
+                : group.themeRef,
+          })),
+          widgets: screen.widgets.map((widget) => ({
+            ...widget,
+            themeRef:
+              widget.themeRef?.themeId === fromThemeId
+                ? { ...widget.themeRef, themeId: toThemeId }
+                : widget.themeRef,
+          })),
+        })),
+      };
+    }),
+  };
 }
 
 export async function applyPendingBurnImport(
   pending: PendingBurnImport,
   ctx: BurnImportApplyContext,
 ): Promise<BurnOutcomeNotice> {
-  const existingThemeIds = new Set<string>([
-    ...BUILT_IN_THEME_NAMES,
-    ...ctx.snap.theme.available.map((t) => t.id.toLowerCase()),
-  ]);
-  const localChoices = buildLocalAccountChoices(ctx.snap);
-  const availableLocalAccounts: BurnLocalAccount[] = localChoices.map((c) => ({
-    id: c.id,
-    kind: c.kind,
-    provider: c.provider,
-  }));
+  const initialState = resolveCurrentApplyState(ctx);
   const omissions = summarizeBurnIssues(pending.decoded.preview.issues, "import");
-  const activeShelf = ctx.controller.activeProfile.screens.find((screen) => screen.kind === "shelf")?.shelf;
-  const localShelfPolicy = {
-    retentionDays: ctx.snap.settings.shelfRetentionDays,
-    captureEnabled: activeShelf?.captureEnabled ?? true,
-  };
 
   switch (pending.decoded.document.kind) {
     case "theme": {
-      const plan = materializeThemeImport(pending.decoded, { existingThemeIds });
+      const plan = materializeThemeImport(pending.decoded, {
+        existingThemeIds: initialState.existingThemeIds,
+      });
       const saved = await ctx.saveThemeNew(
         plan.suggestedThemeId,
         plan.themeJSON as unknown as ThemeDocument,
@@ -444,8 +509,8 @@ export async function applyPendingBurnImport(
         existingDocument: ctx.controller.document,
         strategy: "appendProfiles",
         accountMapping: pending.accountMapping,
-        availableLocalAccounts,
-        localShelfPolicy,
+        availableLocalAccounts: initialState.availableLocalAccounts,
+        localShelfPolicy: initialState.localShelfPolicy,
       });
       ctx.controller.applyImportedDocument(plan.document, {
         activateProfileId: pending.activateImported ? plan.importedProfileIds[0] : undefined,
@@ -459,41 +524,99 @@ export async function applyPendingBurnImport(
     }
 
     case "profile": {
-      const plan = materializeProfileImport(pending.decoded, ctx.controller.document, {
-        existingThemeIds,
+      const initialPlan = materializeProfileImport(pending.decoded, ctx.controller.document, {
+        existingThemeIds: initialState.existingThemeIds,
         accountMapping: pending.accountMapping,
-        availableLocalAccounts,
-        localShelfPolicy,
+        availableLocalAccounts: initialState.availableLocalAccounts,
+        localShelfPolicy: initialState.localShelfPolicy,
         activate: pending.activateImported,
       });
-      let savedThemeId: string | null = null;
-      let nextDocument = plan.document;
-      if (plan.embeddedTheme) {
-        const saved = await ctx.saveThemeNew(
-          plan.embeddedTheme.suggestedThemeId,
-          plan.embeddedTheme.themeJSON as unknown as ThemeDocument,
-          false,
-        );
-        savedThemeId = saved.id;
-        if (saved.id !== plan.embeddedTheme.suggestedThemeId) {
-          // If the host resolved another non-colliding stem, keep profile themeRef aligned.
-          nextDocument = {
-            ...nextDocument,
-            profiles: nextDocument.profiles.map((p) =>
-              p.id === plan.importedProfileId && p.themeRef?.themeId === plan.embeddedTheme?.suggestedThemeId
-                ? { ...p, themeRef: { ...p.themeRef, themeId: saved.id } }
-                : p,
-            ),
-          };
-        }
+      if (!initialPlan.embeddedTheme) {
+        ctx.controller.applyImportedDocument(initialPlan.document, {
+          activateProfileId: pending.activateImported ? initialPlan.importedProfileId : undefined,
+          announcement: `Imported profile "${pending.decoded.document.name}"`,
+        });
+        return {
+          title: `Imported profile "${pending.decoded.document.name}"`,
+          omissions,
+        };
       }
-      ctx.controller.applyImportedDocument(nextDocument, {
-        activateProfileId: pending.activateImported ? plan.importedProfileId : undefined,
-        announcement: `Imported profile "${pending.decoded.document.name}"`,
-      });
-      const suffix = savedThemeId ? ` and theme ${savedThemeId}.json` : "";
+
+      let createdThemeId: string | null = null;
+      let createdThemeText = initialPlan.embeddedTheme.themeText;
+      const saved = await ctx.saveThemeNew(
+        initialPlan.embeddedTheme.suggestedThemeId,
+        initialPlan.embeddedTheme.themeJSON as unknown as ThemeDocument,
+        false,
+      );
+      createdThemeId = saved.id;
+
+      try {
+        // Re-read current document and snapshot after await so concurrent edits/account updates survive.
+        let freshState = resolveCurrentApplyState(ctx);
+        let freshThemeIds = new Set(freshState.existingThemeIds);
+        freshThemeIds.add(createdThemeId.toLowerCase());
+        let freshPlan = materializeProfileImport(pending.decoded, ctx.controller.document, {
+          existingThemeIds: freshThemeIds,
+          accountMapping: pending.accountMapping,
+          availableLocalAccounts: freshState.availableLocalAccounts,
+          localShelfPolicy: freshState.localShelfPolicy,
+          activate: pending.activateImported,
+        });
+
+        if (freshPlan.embeddedTheme && freshPlan.embeddedTheme.themeText !== createdThemeText) {
+          // Concurrent layout changes altered colliding widget/screen IDs across await:
+          // clean up the newly created theme and re-save with the final remapped scopes.
+          const staleId = createdThemeId;
+          createdThemeId = null;
+          await cleanupOwnedTheme(staleId, ctx.deleteTheme);
+          const resaved = await ctx.saveThemeNew(
+            freshPlan.embeddedTheme.suggestedThemeId,
+            freshPlan.embeddedTheme.themeJSON as unknown as ThemeDocument,
+            false,
+          );
+          createdThemeId = resaved.id;
+          createdThemeText = freshPlan.embeddedTheme.themeText;
+
+          freshState = resolveCurrentApplyState(ctx);
+          freshThemeIds = new Set(freshState.existingThemeIds);
+          freshThemeIds.add(createdThemeId.toLowerCase());
+          freshPlan = materializeProfileImport(pending.decoded, ctx.controller.document, {
+            existingThemeIds: freshThemeIds,
+            accountMapping: pending.accountMapping,
+            availableLocalAccounts: freshState.availableLocalAccounts,
+            localShelfPolicy: freshState.localShelfPolicy,
+            activate: pending.activateImported,
+          });
+          if (freshPlan.embeddedTheme && freshPlan.embeddedTheme.themeText !== createdThemeText) {
+            throw new BurnFileError(
+              "invalidPayload",
+              "profile",
+              "Layout changed concurrently while saving the imported theme. Please try again.",
+            );
+          }
+        }
+
+        const nextDocument = freshPlan.embeddedTheme
+          ? relinkProfileThemeId(
+              freshPlan.document,
+              freshPlan.importedProfileId,
+              freshPlan.embeddedTheme.suggestedThemeId,
+              createdThemeId,
+            )
+          : freshPlan.document;
+
+        ctx.controller.applyImportedDocument(nextDocument, {
+          activateProfileId: pending.activateImported ? freshPlan.importedProfileId : undefined,
+          announcement: `Imported profile "${pending.decoded.document.name}"`,
+        });
+      } catch (err) {
+        await cleanupOwnedTheme(createdThemeId, ctx.deleteTheme);
+        throw err;
+      }
+
       return {
-        title: `Imported profile "${pending.decoded.document.name}"${suffix}`,
+        title: `Imported profile "${pending.decoded.document.name}" and theme ${createdThemeId}.json`,
         omissions,
       };
     }
@@ -503,39 +626,60 @@ export async function applyPendingBurnImport(
       if (!target) {
         throw new BurnFileError("invalidPayload", "tileStyle", "Choose a tile to style before importing.");
       }
-      const plan = materializeTileStyleImport(pending.decoded, target, ctx.controller.document);
-      let savedThemeId: string | null = null;
-      let nextDocument = plan.document;
-      if (plan.widgetInstanceOverride) {
-        const profile = ctx.controller.profiles.find((item) => item.id === target.profileId);
-        const baseThemeId = profile?.themeRef?.themeId ?? ctx.selectedThemeId;
-        const baseDoc = await ctx.readThemeJson(baseThemeId);
-        const baseTitle =
-          ctx.snap.theme.available.find((t) => t.id === baseThemeId)?.title ?? ctx.snap.theme.title ?? "Default";
-        const merged = buildMergedTileStyleThemeDocument(
-          baseDoc,
-          baseTitle,
-          plan.targetWidgetId,
-          plan.widgetInstanceOverride,
-          existingThemeIds,
-        );
-        const saved = await ctx.saveThemeNew(merged.desiredId, merged.document, false);
-        savedThemeId = saved.id;
-        nextDocument = {
-          ...plan.document,
-          profiles: plan.document.profiles.map((item) =>
+      const initialPlan = materializeTileStyleImport(pending.decoded, target, ctx.controller.document);
+      if (!initialPlan.widgetInstanceOverride) {
+        ctx.controller.applyImportedDocument(initialPlan.document, {
+          announcement: `Applied tile style "${pending.decoded.document.name}"`,
+        });
+        return {
+          title: `Applied tile style "${pending.decoded.document.name}"`,
+          omissions,
+        };
+      }
+
+      const initialProfile = ctx.controller.profiles.find((item) => item.id === target.profileId);
+      const baseThemeId = initialProfile?.themeRef?.themeId ?? ctx.selectedThemeId;
+      const baseDoc = await ctx.readThemeJson(baseThemeId);
+
+      // Re-validate target against current layout before persisting a new theme file.
+      const preSaveState = resolveCurrentApplyState(ctx);
+      const preSavePlan = materializeTileStyleImport(pending.decoded, target, ctx.controller.document);
+      const baseTitle =
+        preSaveState.snap.theme.available.find((t) => t.id === baseThemeId)?.title ??
+        preSaveState.snap.theme.title ??
+        "Default";
+      const merged = buildMergedTileStyleThemeDocument(
+        baseDoc,
+        baseTitle,
+        preSavePlan.targetWidgetId,
+        preSavePlan.widgetInstanceOverride!,
+        preSaveState.existingThemeIds,
+      );
+
+      const saved = await ctx.saveThemeNew(merged.desiredId, merged.document, false);
+      const createdThemeId = saved.id;
+
+      try {
+        // Re-read current document after await so concurrent layout/account edits survive.
+        const freshPlan = materializeTileStyleImport(pending.decoded, target, ctx.controller.document);
+        const nextDocument: LayoutDocument = {
+          ...freshPlan.document,
+          profiles: freshPlan.document.profiles.map((item) =>
             item.id === target.profileId
-              ? { ...item, themeRef: { ...item.themeRef, themeId: saved.id } }
+              ? { ...item, themeRef: { ...item.themeRef, themeId: createdThemeId } }
               : item,
           ),
         };
+        ctx.controller.applyImportedDocument(nextDocument, {
+          announcement: `Applied tile style "${pending.decoded.document.name}"`,
+        });
+      } catch (err) {
+        await cleanupOwnedTheme(createdThemeId, ctx.deleteTheme);
+        throw err;
       }
-      ctx.controller.applyImportedDocument(nextDocument, {
-        announcement: `Applied tile style "${pending.decoded.document.name}"`,
-      });
-      const suffix = savedThemeId ? ` (saved theme copy ${savedThemeId}.json)` : "";
+
       return {
-        title: `Applied tile style "${pending.decoded.document.name}"${suffix}`,
+        title: `Applied tile style "${pending.decoded.document.name}" (saved theme copy ${createdThemeId}.json)`,
         omissions,
       };
     }

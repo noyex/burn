@@ -96,6 +96,15 @@ pub async fn save_theme_new(
     themes.save_new(&desired_id, &document, select.unwrap_or(true))
 }
 
+/// Rolls back a newly created user theme from this session if a multi-step import fails.
+#[tauri::command]
+pub async fn delete_created_theme(
+    themes: State<'_, Arc<Themes>>,
+    id: String,
+) -> Result<(), String> {
+    themes.delete_created_theme(&id)
+}
+
 /// Duplicates a theme into a brand-new JSON file in the user's themes folder.
 #[tauri::command]
 pub async fn duplicate_theme(

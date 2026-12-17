@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import {
     contentResized,
+    deleteCreatedTheme,
     getState,
     hidePanel,
     installUpdate,
@@ -376,12 +377,15 @@
     if (!current || !controller || !snap || burnImportBusy) return;
     burnImportBusy = true;
     try {
+      const initialSnap = snap;
       const notice = await applyPendingBurnImport(current, {
         controller,
-        snap,
+        snap: initialSnap,
+        getSnap: () => snap ?? initialSnap,
         selectedThemeId: selectedTheme,
         readThemeJson,
         saveThemeNew,
+        deleteTheme: deleteCreatedTheme,
         onThemeSaved: handleThemeSaved,
       });
       pendingBurnImport = null;

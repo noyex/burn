@@ -4210,6 +4210,20 @@ impl ThemeDirs {
         }
     }
 
+    /// Removes a user theme file by its validated slug ID (never built-ins or paths outside `user`).
+    pub fn delete_user_theme(&self, id: &str) -> Result<(), String> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() || slugify_theme_id(trimmed) != trimmed {
+            return Err("invalid theme identifier".into());
+        }
+        let path = self.user.join(format!("{trimmed}.json"));
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("couldn't delete theme: {e}")),
+        }
+    }
+
     /// Duplicates an existing user or built-in theme (or Default) into a new user file.
     pub fn duplicate(&self, source_id: Option<&str>, desired_name: Option<&str>) -> Result<SavedTheme, String> {
         let mut value = self.read_raw_json(source_id)?;

@@ -364,6 +364,7 @@ describe("Windows .burn UI & native file integration", () => {
               id,
               title: savedThemes.get(id)?.name ?? id,
               builtIn: false,
+              swatch: snap.theme.available[0].swatch,
             })),
           ],
         },
@@ -413,5 +414,273 @@ describe("Windows .burn UI & native file integration", () => {
       expect(resolved.look.radius).toBe(10);
       expect(resolved.look.borders.width).toBe(1);
     }
+  });
+
+  it("rolls back only newly created import-owned themes when layout storage fails", async () => {
+    const snap = makeSyntheticSnap();
+    const baseAdapter = createMemoryLayoutAdapter();
+    let failSaves = false;
+    const flakyAdapter = {
+      load: () => baseAdapter.load(),
+      clear: () => baseAdapter.clear?.(),
+      save: (doc: Parameters<typeof baseAdapter.save>[0], prefs: Parameters<typeof baseAdapter.save>[1]) => {
+        if (failSaves) {
+          throw new Error("QuotaExceededError: storage full");
+        }
+        baseAdapter.save(doc, prefs);
+      },
+    };
+    const initialDoc = createInitialPanelDocument(snap);
+    const controller = createLayoutEditorController({
+      initialDocument: initialDoc,
+      persistence: flakyAdapter,
+    });
+    const beforeDocJson = controller.exportLayoutJson(false);
+
+    const existingThemes = new Map<string, ThemeDocument>([
+      ["user-owned-theme", { name: "User Owned Theme", colors: { accent: "#123456" } }],
+    ]);
+    const deletedIds: string[] = [];
+
+    // 1. Profile import with embedded theme fails during layout save -> deletes only created theme.
+    const openedProfile = createPendingBurnImport(profileWithThemeRaw, "profile-with-theme.burn");
+    const pendingProfile = openedProfile.pending!;
+    pendingProfile.accountMapping = {
+      accounts: { "account-1": "codex/demo/work" },
+      accountGroups: {},
+    };
+    failSaves = true;
+
+    await expect(
+      applyPendingBurnImport(pendingProfile, {
+        controller,
+        snap,
+        selectedThemeId: "user-owned-theme",
+        readThemeJson: async () => existingThemes.get("user-owned-theme")!,
+        saveThemeNew: async (desiredId, doc): Promise<SavedTheme> => {
+          existingThemes.set(desiredId, structuredClone(doc));
+          return { id: desiredId, path: `/themes/${desiredId}.json`, title: doc.name ?? desiredId };
+        },
+        deleteTheme: async (id) => {
+          deletedIds.push(id);
+          existingThemes.delete(id);
+        },
+        onThemeSaved: () => {},
+      }),
+    ).rejects.toThrow("QuotaExceededError");
+
+    expect(controller.exportLayoutJson(false)).toBe(beforeDocJson);
+    expect(deletedIds).toHaveLength(1);
+    expect(deletedIds[0]).not.toBe("user-owned-theme");
+    expect(existingThemes.has("user-owned-theme")).toBe(true);
+    expect(existingThemes.has(deletedIds[0])).toBe(false);
+
+    // 2. Tile style import with theme copy fails during layout save -> deletes only created copy.
+    const screen = controller.activeProfile.screens.find((s) => s.kind === "grid" && s.widgets.length > 0)!;
+    const widget = screen.widgets[0];
+    const openedTile = createPendingBurnImport(tileStyleCoralRaw, "tile.burn", {
+      profileId: controller.activeProfile.id,
+      screenId: screen.id,
+      widgetId: widget.id,
+    });
+
+    await expect(
+      applyPendingBurnImport(openedTile.pending!, {
+        controller,
+        snap,
+        selectedThemeId: "user-owned-theme",
+        readThemeJson: async () => existingThemes.get("user-owned-theme")!,
+        saveThemeNew: async (desiredId, doc): Promise<SavedTheme> => {
+          existingThemes.set(desiredId, structuredClone(doc));
+          return { id: desiredId, path: `/themes/${desiredId}.json`, title: doc.name ?? desiredId };
+        },
+        deleteTheme: async (id) => {
+          deletedIds.push(id);
+          existingThemes.delete(id);
+        },
+        onThemeSaved: () => {},
+      }),
+    ).rejects.toThrow("QuotaExceededError");
+
+    expect(controller.exportLayoutJson(false)).toBe(beforeDocJson);
+    expect(deletedIds).toHaveLength(2);
+    expect(existingThemes.has("user-owned-theme")).toBe(true);
+    expect(existingThemes.has(deletedIds[1])).toBe(false);
+  });
+
+  it("preserves concurrent layout and account updates across deferred async theme writes", async () => {
+    let liveSnap = makeSyntheticSnap();
+    const adapter = createMemoryLayoutAdapter();
+    const initialDoc = createInitialPanelDocument(liveSnap);
+    const controller = createLayoutEditorController({
+      initialDocument: initialDoc,
+      persistence: adapter,
+    });
+    const initialProfileId = controller.activeProfile.id;
+
+    const opened = createPendingBurnImport(profileWithThemeRaw, "profile-with-theme.burn");
+    const pending = opened.pending!;
+    pending.accountMapping = {
+      accounts: { "account-1": "codex/demo/work" },
+      accountGroups: {},
+    };
+
+    let resolveThemeSave!: (saved: SavedTheme) => void;
+    const savedThemes = new Map<string, ThemeDocument>();
+    const deletedIds: string[] = [];
+
+    const importPromise = applyPendingBurnImport(pending, {
+      controller,
+      snap: liveSnap,
+      getSnap: () => liveSnap,
+      selectedThemeId: null,
+      readThemeJson: async () => ({}),
+      saveThemeNew: (desiredId, doc) =>
+        new Promise<SavedTheme>((resolve) => {
+          resolveThemeSave = (saved) => {
+            savedThemes.set(saved.id, structuredClone(doc));
+            resolve(saved);
+          };
+        }),
+      deleteTheme: async (id) => {
+        deletedIds.push(id);
+        savedThemes.delete(id);
+      },
+      onThemeSaved: () => {},
+    });
+
+    // While saveThemeNew is pending, perform concurrent layout edit and account snapshot update.
+    controller.renameProfile(initialProfileId, "Concurrent Live Rename");
+    liveSnap = {
+      ...liveSnap,
+      settings: {
+        ...liveSnap.settings,
+        shelfRetentionDays: 30,
+      },
+    };
+
+    resolveThemeSave({
+      id: "focus-slate",
+      path: "/themes/focus-slate.json",
+      title: "Focus Slate",
+    });
+
+    await importPromise;
+
+    expect(deletedIds).toHaveLength(0);
+    expect(controller.profiles.find((p) => p.id === initialProfileId)?.name).toBe("Concurrent Live Rename");
+    const imported = controller.profiles.find((p) => p.id !== initialProfileId)!;
+    expect(imported.themeRef?.themeId).toBe("focus-slate");
+    expect(savedThemes.has("focus-slate")).toBe(true);
+
+    // Concurrent edit during deferred tileStyle read/save also survives without clobbering.
+    const gridScreen = controller.profiles
+      .find((p) => p.id === initialProfileId)!
+      .screens.find((s) => s.kind === "grid" && s.widgets.length > 0)!;
+    const targetWidget = gridScreen.widgets[0];
+    const tileOpened = createPendingBurnImport(tileStyleCoralRaw, "tile.burn", {
+      profileId: initialProfileId,
+      screenId: gridScreen.id,
+      widgetId: targetWidget.id,
+    });
+
+    let resolveTileSave!: (saved: SavedTheme) => void;
+    const tilePromise = applyPendingBurnImport(tileOpened.pending!, {
+      controller,
+      snap: liveSnap,
+      getSnap: () => liveSnap,
+      selectedThemeId: null,
+      readThemeJson: async () => ({ name: "Base" }),
+      saveThemeNew: (desiredId, doc) =>
+        new Promise<SavedTheme>((resolve) => {
+          resolveTileSave = (saved) => {
+            savedThemes.set(saved.id, structuredClone(doc));
+            resolve(saved);
+          };
+        }),
+      deleteTheme: async (id) => {
+        deletedIds.push(id);
+        savedThemes.delete(id);
+      },
+      onThemeSaved: () => {},
+    });
+
+    // Wait a microtask so readThemeJson completes and saveThemeNew is awaited.
+    await Promise.resolve();
+    controller.renameProfile(initialProfileId, "Renamed During Tile Style Save");
+
+    resolveTileSave({
+      id: "base-styled",
+      path: "/themes/base-styled.json",
+      title: "Base Styled",
+    });
+
+    await tilePromise;
+    expect(controller.profiles.find((p) => p.id === initialProfileId)?.name).toBe(
+      "Renamed During Tile Style Save",
+    );
+    const styledWidget = controller.profiles
+      .find((p) => p.id === initialProfileId)!
+      .screens.find((s) => s.id === gridScreen.id)!
+      .widgets.find((w) => w.id === targetWidget.id)!;
+    expect(styledWidget.themeRef?.surfaceToken).toBe("coral");
+
+    // If a mapped account disappears during deferred saveThemeNew, import aborts and rolls back only the created theme.
+    const openedRemoved = createPendingBurnImport(profileWithThemeRaw, "profile-removed.burn");
+    const pendingRemoved = openedRemoved.pending!;
+    pendingRemoved.accountMapping = {
+      accounts: { "account-1": "codex/demo/work" },
+      accountGroups: {},
+    };
+    const countBeforeRemoved = controller.profiles.length;
+    let resolveRemovedSave!: (saved: SavedTheme) => void;
+    const removedPromise = applyPendingBurnImport(pendingRemoved, {
+      controller,
+      snap: liveSnap,
+      getSnap: () => liveSnap,
+      selectedThemeId: null,
+      readThemeJson: async () => ({}),
+      saveThemeNew: (desiredId, doc) =>
+        new Promise<SavedTheme>((resolve) => {
+          resolveRemovedSave = (saved) => {
+            savedThemes.set(saved.id, structuredClone(doc));
+            resolve(saved);
+          };
+        }),
+      deleteTheme: async (id) => {
+        deletedIds.push(id);
+        savedThemes.delete(id);
+      },
+      onThemeSaved: () => {},
+    });
+
+    // Remove the mapped account from liveSnap before saveThemeNew resolves.
+    const { ["codex/demo/work"]: _removedAccount, ...remainingAccounts } = liveSnap.accounts;
+    const { ["codex/demo/work"]: _removedPref, ...remainingPrefs } = liveSnap.settings.accountSettings.preferences;
+    liveSnap = {
+      ...liveSnap,
+      accounts: remainingAccounts,
+      settings: {
+        ...liveSnap.settings,
+        accountSettings: {
+          preferences: remainingPrefs,
+          groups: liveSnap.settings.accountSettings.groups.map((g) => ({
+            ...g,
+            accountIDs: g.accountIDs.filter((id) => id !== "codex/demo/work"),
+          })),
+        },
+      },
+    };
+    resolveRemovedSave({
+      id: "focus-slate-3",
+      path: "/themes/focus-slate-3.json",
+      title: "Focus Slate",
+    });
+
+    await expect(removedPromise).rejects.toThrow(/was not found/i);
+    expect(controller.profiles.length).toBe(countBeforeRemoved);
+    expect(deletedIds).toEqual(["focus-slate-3"]);
+    expect(savedThemes.has("focus-slate-3")).toBe(false);
+    expect(savedThemes.has("focus-slate")).toBe(true);
   });
 });

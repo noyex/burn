@@ -17,6 +17,7 @@ import type {
 } from "./types";
 import type { SystemRequest, SystemSnapshot } from "./systemMetrics";
 import {
+  demoDeleteTheme,
   demoDuplicateTheme,
   demoPreviewThemeJson,
   demoReadThemeJson,
@@ -94,8 +95,17 @@ export async function previewThemeJson(document: ThemeDocument, baseId: string |
 
 /** Saves a theme JSON as a brand-new user file without ever overwriting existing files. */
 export async function saveThemeNew(desiredId: string, document: ThemeDocument, select = true): Promise<SavedTheme> {
-  if (!inTauri) return demoSaveThemeNew(desiredId, document);
+  if (!inTauri) return demoSaveThemeNew(desiredId, document, select);
   return invoke<SavedTheme>("save_theme_new", { desiredId, document, select });
+}
+
+/** Rolls back a theme newly created during this session if a multi-step import fails. */
+export async function deleteCreatedTheme(id: string): Promise<void> {
+  if (!inTauri) {
+    demoDeleteTheme(id);
+    return;
+  }
+  await invoke<void>("delete_created_theme", { id });
 }
 
 /** Duplicates a built-in, user, or Default theme into a new user JSON file without overwriting. */
