@@ -1,0 +1,165 @@
+{
+  "activeProfileId": "profile-default",
+  "documentId": "layout-windows-default",
+  "profiles": [
+    {
+      "activeScreenId": "screen-usage",
+      "id": "profile-default",
+      "name": "Default",
+      "screens": [
+        {
+          "builtInRole": "usage",
+          "grid": {
+            "columns": 12,
+            "packing": "vertical",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "gauge.with.dots.needle.50percent",
+          "id": "screen-usage",
+          "kind": "grid",
+          "name": "Usage",
+          "widgets": [
+            {
+              "frame": {
+                "h": 3,
+                "w": 12,
+                "x": 0,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-usage-provider-claude",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "l"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "claude"
+              },
+              "themeRef": {
+                "surfaceToken": "coral"
+              },
+              "title": "Claude"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 3
+              },
+              "hidden": false,
+              "id": "w-usage-provider-codex",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "m"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "highest",
+                "targetId": "codex"
+              },
+              "themeRef": {
+                "surfaceToken": "mono"
+              },
+              "title": "Codex"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 6,
+                "y": 3
+              },
+              "hidden": false,
+              "id": "w-usage-provider-cursor",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "m"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "total",
+                "targetId": "cursor"
+              },
+              "themeRef": {
+                "surfaceToken": "lavender"
+              },
+              "title": "Cursor"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 5
+              },
+              "hidden": false,
+              "id": "w-usage-provider-antigravity",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "m"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "antigravity"
+              },
+              "themeRef": {
+                "surfaceToken": "sky"
+              },
+              "title": "Antigravity"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 12,
+                "x": 0,
+                "y": 7
+              },
+              "hidden": false,
+              "id": "w-usage-spend",
+              "kind": "spendSummary",
+              "locked": false,
+              "source": {
+                "domain": "spend",
+                "scope": "today",
+                "targetId": "summary"
+              },
+              "title": "Spend"
+            }
+          ]
+        },
+        {
+          "builtInRole": "shelf",
+          "grid": {
+            "columns": 12,
+            "packing": "none",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "photo.stack",
+          "id": "screen-shelf",
+          "kind": "shelf",
+          "name": "Shelf",
+          "shelf": {
+            "captureEnabled": true,
+            "compactColumns": 2,
+            "expanded": false,
+            "expandedColumns": 4,
+            "retentionDays": 7,
+            "showFooterActions": true
+          },
+          "widgets": []
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}
