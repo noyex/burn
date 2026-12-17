@@ -15,6 +15,7 @@
 mod client;
 mod discovery;
 mod endpoint;
+mod listener;
 mod model;
 mod quota;
 mod secret;
@@ -23,6 +24,7 @@ mod transport;
 pub use client::Client;
 pub use discovery::{CONFIG_PATHS, ConfigHint, candidates, discover, probe};
 pub use endpoint::{DEFAULT_PORT, Endpoint, Host};
+pub use listener::read_listener;
 pub use model::*;
 pub use quota::{UpstreamCall, observed_quota, quota_calls};
 #[cfg(windows)]
