@@ -15,7 +15,9 @@ struct PopoverView: View {
     let model: AppModel
     let canvas: PanelCanvas
     /// `--settings` opens the preview window on Settings, for screenshots.
-    @State private var showingSettings = CommandLine.arguments.contains("--settings") || CommandLine.arguments.contains("--themes")
+    @State private var showingSettings = CommandLine.arguments.contains("--settings")
+        || CommandLine.arguments.contains("--themes")
+        || CommandLine.arguments.contains("--proxy")
     /// `--themes` opens it on the theme page.
     @State private var pickingTheme = CommandLine.arguments.contains("--themes")
     @State private var managingAccounts = false

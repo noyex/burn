@@ -83,10 +83,6 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(paths: Paths) -> Arc<Model> {
-        Self::with_account_sources(paths, Vec::new())
-    }
-
     pub fn with_account_sources(paths: Paths, additional_sources: Vec<AccountSource>) -> Arc<Model> {
         let settings = Settings::load(&settings_path(&paths));
         let mut ids = std::collections::HashSet::new();
@@ -352,30 +348,40 @@ impl Model {
 
     fn refresh_limits(self: &Arc<Self>, stale_after: Duration) {
         for source in &self.account_sources {
-            if !lock(&self.state).accounts.begin_discovery(&source.id, stale_after) {
-                continue;
-            }
-            let source = source.clone();
-            let model = self.clone();
-            std::thread::spawn(move || {
-                let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
-                    .unwrap_or(Err(LimitsError::BadResponse));
-                let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
-                if changed {
-                    model.changed();
-                }
-                for read in reads {
-                    let model = model.clone();
-                    std::thread::spawn(move || {
-                        let result = read.run();
-                        let changed = lock(&model.state).accounts.finish_read(result);
-                        if changed {
-                            model.changed();
-                        }
-                    });
-                }
-            });
+            self.refresh_source(source, stale_after);
         }
+    }
+
+    pub fn refresh_account_source(self: &Arc<Self>, id: &str) {
+        if let Some(source) = self.account_sources.iter().find(|source| source.id == id) {
+            self.refresh_source(source, Duration::ZERO);
+        }
+    }
+
+    fn refresh_source(self: &Arc<Self>, source: &AccountSource, stale_after: Duration) {
+        if !lock(&self.state).accounts.begin_discovery(&source.id, stale_after) {
+            return;
+        }
+        let source = source.clone();
+        let model = self.clone();
+        std::thread::spawn(move || {
+            let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
+                .unwrap_or(Err(LimitsError::BadResponse));
+            let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
+            if changed {
+                model.changed();
+            }
+            for read in reads {
+                let model = model.clone();
+                std::thread::spawn(move || {
+                    let result = read.run();
+                    let changed = lock(&model.state).accounts.finish_read(result);
+                    if changed {
+                        model.changed();
+                    }
+                });
+            }
+        });
     }
 
     // ---- Usage -----------------------------------------------------------------------------
@@ -541,7 +547,7 @@ mod tests {
     #[test]
     fn a_legacy_settings_edit_preserves_groups_saved_since_its_snapshot() {
         let paths = test_paths("settings");
-        let model = Model::new(paths.clone());
+        let model = Model::with_account_sources(paths.clone(), Vec::new());
         let mut old = model.snapshot().settings;
         let account_settings = AccountSettings {
             groups: vec![AccountGroup {

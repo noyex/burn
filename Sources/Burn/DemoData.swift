@@ -39,7 +39,7 @@ enum DemoData {
     /// `PanelLayoutDemo`: its own defaults suite, layout folder and Shelf, nothing of the user's read
     /// or written, nothing fetched or imported.
     @MainActor
-    static func makeSandbox(now: Date = .now) async -> PanelLayoutDemo.Sandbox {
+    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil) async -> PanelLayoutDemo.Sandbox {
         let demo = make(now: now)
         let suite = "Burn.Demo.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -47,7 +47,8 @@ enum DemoData {
             .appendingPathComponent("burn-demo-\(UUID().uuidString)", isDirectory: true)
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
         try? FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
-        let store = AccountStore(sources: demo.limits.map { limits in
+        let proxyController = proxy.map { CLIProxyController(environment: $0) }
+        let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + demo.limits.map { limits in
             AccountSource(id: Account.localSourceID(limits.provider)) {
                 [DiscoveredAccount(provider: limits.provider, key: "default") { limits }]
             }
@@ -58,10 +59,11 @@ enum DemoData {
         })
         let system = SystemMonitor()
         system.pin(PanelLayoutDemo.systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
-        let model = AppModel(accounts: store, settings: Settings(defaults: defaults),
+        let model = AppModel(accounts: store, settings: Settings(defaults: defaults), proxy: proxyController,
                              persistence: LayoutPersistence(directory: directory),
                              system: system, fixtureUsage: usage, shelfDirectory: shelf)
         model.shelf.start(capturing: false)
+        await proxyController?.refresh()
         await store.refresh()
         return PanelLayoutDemo.Sandbox(model: model, directory: directory, suite: suite)
     }

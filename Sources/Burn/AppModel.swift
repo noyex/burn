@@ -7,6 +7,8 @@ final class AppModel {
     nonisolated static let warnPercent: Double = 80
 
     let accounts: AccountStore
+    /// The local CLIProxyAPI, if any. Its accounts reach the panel through `accounts`.
+    let proxy: CLIProxyController
     var connected: [ProviderID] { ProviderID.allCases.filter { accounts.snapshots[Account.localID($0)] != nil } }
     var limits: [ProviderID: LimitState] {
         var limits: [ProviderID: LimitState] = [:]
@@ -58,21 +60,26 @@ final class AppModel {
     private(set) var layoutUsage: [Period: UsageSummary] = [:]
     let fixtureMode: Bool
 
-    convenience init(additionalAccountSources: [AccountSource] = []) {
+    convenience init(additionalAccountSources: [AccountSource] = [], proxyEnvironment: CLIProxyEnvironment = .live()) {
         let fetchers: [any LimitsFetcher] = [
             ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
         ]
-        self.init(accounts: AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources), settings: Settings(),
-                  persistence: .standard)
+        let proxy = CLIProxyController(environment: proxyEnvironment)
+        let sources = fetchers.map(AccountSource.local) + [proxy.accountSource()] + additionalAccountSources
+        self.init(accounts: AccountStore(sources: sources), settings: Settings(), proxy: proxy, persistence: .standard)
     }
 
     /// `persistence` is where the layout lives; without one (tests) it stays in memory and
-    /// never touches the user's `layout.json`.
-    init(accounts: AccountStore, settings: Settings, persistence: LayoutPersistence? = nil,
+    /// never touches the user's `layout.json`. `proxy` defaults to one that never finds a server;
+    /// pass one whose `accountSource()` is in `accounts` to show proxy accounts.
+    init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
+         persistence: LayoutPersistence? = nil,
          system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
          shelfDirectory: URL = ShelfStore.directory) {
         self.accounts = accounts
         self.settings = settings
+        let proxy = proxy ?? CLIProxyController(environment: .offline)
+        self.proxy = proxy
         self.system = system
         layoutPersistence = persistence
         fixtureMode = fixtureUsage != nil
@@ -80,6 +87,9 @@ final class AppModel {
         usage = fixtureUsage?[.all]
         shelf = ShelfStore(settings: settings, directory: shelfDirectory)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
+        proxy.onAccountsChanged = { [weak self] in
+            Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
+        }
         // `start()` loads usage once for whichever panel is shown, so this doesn't fetch it too.
         if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) {
             hasSavedLayout = true
@@ -165,6 +175,8 @@ final class AppModel {
         system.watchAlerts(settings.resourceAlerts)
         self.importingUsage = importingUsage
         Task { await refreshLimits() }
+        // Looks for a local CLIProxyAPI without a key; once connected it refreshes its accounts.
+        Task { await proxy.refresh() }
         Task {
             if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
             if importingUsage { await sync() }
@@ -268,8 +280,8 @@ final class AppModel {
 
     // MARK: Loading
 
-    private func refreshLimits(staleAfter: Duration = .zero) async {
-        await accounts.refresh(staleAfter: staleAfter) { [weak self] in self?.onMenuBarChange?() }
+    private func refreshLimits(staleAfter: Duration = .zero, sourceIDs: Set<String>? = nil) async {
+        await accounts.refresh(staleAfter: staleAfter, sourceIDs: sourceIDs) { [weak self] in self?.onMenuBarChange?() }
     }
 
     private func sync() async {

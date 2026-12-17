@@ -1,8 +1,8 @@
 //! Live rate limits of each provider. Blocking; call from a worker thread.
 
-mod antigravity;
-mod claude;
-mod codex;
+pub(crate) mod antigravity;
+pub(crate) mod claude;
+pub(crate) mod codex;
 mod cursor;
 pub(crate) mod http;
 

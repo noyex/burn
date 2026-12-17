@@ -49,15 +49,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        if args.contains("--preview"), args.contains("--layout-demo") || args.contains("--demo") {
-            // Synthetic accounts, usage and layout in a temporary folder; nothing of the user's is read.
-            // `--demo` is the classic panel on made-up providers, `--layout-demo` a full layout with groups.
+        let preview = args.contains("--preview")
+        // `--proxy` opens Settings on the proxy page; in a preview it always talks to the demo proxy.
+        let proxyDemo = preview && (CLIProxyDemo.requested != nil || args.contains("--proxy"))
+        if preview, proxyDemo || args.contains("--layout-demo") || args.contains("--demo") {
+            // Synthetic accounts, usage and layout in a temporary folder; nothing of the user's is
+            // read or written. `--layout-demo` is a full layout with groups, `--demo` the classic
+            // panel on made-up providers, and `--proxy-demo=<state>` adds the demo proxy to either.
+            let proxy = proxyDemo ? CLIProxyDemo.environment(CLIProxyDemo.requested ?? "connected") : nil
             Task {
-                let demo = args.contains("--layout-demo") ? await PanelLayoutDemo.makeSandbox() : await DemoData.makeSandbox()
+                let demo = args.contains("--layout-demo")
+                    ? await PanelLayoutDemo.makeSandbox(proxy: proxy)
+                    : await DemoData.makeSandbox(proxy: proxy)
                 self.demo = demo
                 ThemeStore.shared.onChange = { [weak model = demo.model] in model?.settingsChanged() }
-                ThemeStore.shared.start()
-                demo.model.loadLayout()
+                if args.contains("--theme-file") { ThemeStore.shared.loadPreview() } else { ThemeStore.shared.start() }
+                if args.contains("--layout-demo") { demo.model.loadLayout() }
                 if let flag = args.firstIndex(of: "--layout-screen"), let role = args.dropFirst(flag + 1).first,
                    let layout = demo.model.layout,
                    let screen = layout.profile.screens.first(where: { $0.builtInRole?.rawValue == role || $0.id == role }) {
@@ -79,7 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel()
         ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
         ThemeStore.shared.start()
-        let preview = CommandLine.arguments.contains("--preview")
         if preview {
             previewWindow = Self.makePreviewWindow(model: model)
         } else {

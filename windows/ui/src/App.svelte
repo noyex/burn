@@ -75,6 +75,8 @@
   let view = $state<"workspace" | "settings">("workspace");
   /** The provider page open in settings. */
   let settingsProvider = $state<ProviderId | null>(null);
+  let showingProxy = $state(false);
+  let proxyLogin = $state(false);
   /** The theme page is open; the panel stands next to it as a live preview. */
   let pickingTheme = $state(false);
   let pickingAccounts = $state(false);
@@ -408,22 +410,28 @@
           visible = false;
           // Close editing/settings cleanly while preserving the active profile & screen layout.
           controller?.setEditing(false);
-          view = "workspace";
-          settingsProvider = null;
-          pickingTheme = false;
-          previewLook = null;
-          pickingAccounts = false;
+          // The OAuth browser takes focus. Keep the proxy page mounted until sign-in finishes.
+          if (!showingProxy || !proxyLogin) {
+            view = "workspace";
+            settingsProvider = null;
+            pickingTheme = false;
+            previewLook = null;
+            pickingAccounts = false;
+            showingProxy = false;
+          }
           selection = [];
           confirmingClear = false;
         },
       );
 
-      // Development & QA aid for screenshots: `#settings`, `#settings/theme`, `#settings/accounts`, `#edit`, `#dashboard`, `#system`, `#shelf`.
+      // Development & QA aid for screenshots: `#settings`, `#settings/theme`, `#settings/accounts`,
+      // `#settings/proxy`, `#edit`, `#dashboard`, `#system`, `#shelf`.
       const [start, page] = location.hash.slice(1).split("/");
       if (start === "settings") {
         view = "settings";
         if (page === "theme") pickingTheme = true;
         else if (page === "accounts") pickingAccounts = true;
+        else if (page === "proxy") showingProxy = true;
         else settingsProvider = (page as ProviderId) || null;
       } else if (start === "edit") {
         ctrl.setEditing(true);
@@ -437,10 +445,12 @@
     })();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         if (view === "settings") {
           if (pickingTheme) pickingTheme = false;
           else if (pickingAccounts) pickingAccounts = false;
+          else if (showingProxy) showingProxy = false;
           else if (settingsProvider) settingsProvider = null;
           else view = "workspace";
         } else if (controller?.editing) {
@@ -487,6 +497,8 @@
                 bind:provider={settingsProvider}
                 bind:pickingTheme
                 bind:pickingAccounts
+                bind:showingProxy
+                onProxyLogin={(on) => (proxyLogin = on)}
                 {selectedTheme}
                 {scopeCatalog}
                 {commit}

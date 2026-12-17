@@ -5,6 +5,7 @@
 mod commands;
 mod model;
 mod panel;
+mod proxy;
 #[cfg(windows)]
 mod shell;
 mod system;
@@ -47,7 +48,8 @@ fn main() {
     }
     let paths = Paths::detect();
     let themes = Themes::new(&paths);
-    let model = Model::new(paths);
+    let proxy = proxy::Proxy::new(&paths);
+    let model = Model::with_account_sources(paths, vec![proxy.source()]);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -56,6 +58,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(model.clone())
+        .manage(proxy)
         .manage(themes.clone())
         .manage(std::sync::Arc::new(SystemMetrics::new()))
         .manage(Panel::new())
@@ -84,6 +87,7 @@ fn main() {
             commands::open_themes_folder,
             commands::sample_system,
             commands::reset_system_metrics,
+            proxy::cli_proxy,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

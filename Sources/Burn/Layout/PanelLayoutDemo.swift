@@ -25,7 +25,8 @@ enum PanelLayoutDemo {
         }
     }
 
-    static func makeSandbox(now: Date = .now) async -> Sandbox {
+    /// `proxy` adds a demo CLIProxyAPI whose accounts join the panel next to the made-up ones.
+    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil) async -> Sandbox {
         let suite = "Burn.LayoutDemo.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         let directory = FileManager.default.temporaryDirectory
@@ -45,7 +46,8 @@ enum PanelLayoutDemo {
         ]
         settings.setAccountSettings(accounts)
 
-        let store = AccountStore(sources: [
+        let proxyController = proxy.map { CLIProxyController(environment: $0) }
+        let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + [
             AccountSource(id: Account.localSourceID(.claude)) {
                 [DiscoveredAccount(provider: .claude, key: "default") {
                     limits(.claude, plan: "Max", [("5h", "5h", 38, 2.2), ("week", "Week", 19, 70)], now: now)
@@ -77,10 +79,12 @@ enum PanelLayoutDemo {
         system.pin(systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
         writeScreenshots(to: shelf)
-        let model = AppModel(accounts: store, settings: settings, persistence: LayoutPersistence(directory: directory),
+        let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
+                             persistence: LayoutPersistence(directory: directory),
                              system: system, fixtureUsage: usage(now: now), shelfDirectory: shelf)
         // Lists the synthetic screenshots only; no clipboard capture.
         model.shelf.start(capturing: false)
+        await proxyController?.refresh()
         await store.refresh()
         return Sandbox(model: model, directory: directory, suite: suite)
     }
