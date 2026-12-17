@@ -1,30 +1,20 @@
 import Foundation
 import Observation
 
-enum LimitState {
-    case loading
-    case loaded(ProviderLimits)
-    /// Credentials are missing or expired; the user has to sign in with the provider's CLI.
-    case signedOut
-    /// Keeps the last good value so a transient failure doesn't blank the UI.
-    case failed(String, last: ProviderLimits?)
-
-    var limits: ProviderLimits? {
-        switch self {
-        case .loading, .signedOut: nil
-        case .loaded(let l): l
-        case .failed(_, let last): last
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class AppModel {
     nonisolated static let warnPercent: Double = 80
 
-    private(set) var connected: [ProviderID] = []
-    private(set) var limits: [ProviderID: LimitState] = [:]
+    let accounts: AccountStore
+    var connected: [ProviderID] { ProviderID.allCases.filter { accounts.snapshots[Account.localID($0)] != nil } }
+    var limits: [ProviderID: LimitState] {
+        var limits: [ProviderID: LimitState] = [:]
+        for provider in ProviderID.allCases {
+            limits[provider] = accounts.snapshots[Account.localID(provider)]?.state
+        }
+        return limits
+    }
     private(set) var usage: UsageSummary?
     private(set) var lastSync: Date?
     private(set) var syncing = false
@@ -50,17 +40,16 @@ final class AppModel {
     /// Called whenever something shown in the menu bar changes.
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
 
-    @ObservationIgnored private let fetchers: [any LimitsFetcher] = [
-        ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
-    ]
     @ObservationIgnored private let db = UsageDatabase()
-    @ObservationIgnored private var limitsFetchedAt: Date?
-    @ObservationIgnored private var refreshingLimits = false
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
 
-    init() {
+    init(additionalAccountSources: [AccountSource] = []) {
+        let fetchers: [any LimitsFetcher] = [
+            ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
+        ]
+        accounts = AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources)
         shelf = ShelfStore(settings: settings)
     }
 
@@ -101,9 +90,7 @@ final class AppModel {
     }
 
     func popoverOpened() {
-        if (limitsFetchedAt.map { Date.now.timeIntervalSince($0) > 30 }) ?? true {
-            Task { await refreshLimits() }
-        }
+        Task { await refreshLimits(staleAfter: .seconds(30)) }
         if importingUsage, (lastSync.map { Date.now.timeIntervalSince($0) > 60 }) ?? true {
             Task { await sync() }
         }
@@ -183,39 +170,8 @@ final class AppModel {
 
     // MARK: Loading
 
-    private func refreshLimits() async {
-        guard !refreshingLimits else { return }
-        refreshingLimits = true
-        defer { refreshingLimits = false }
-        limitsFetchedAt = .now
-
-        // Re-detect on every refresh so signing in or out of a provider shows up without a restart.
-        // isConnected() spawns `security`, so keep it off the main actor.
-        let fetchers = fetchers
-        let now = await Task.detached { fetchers.filter { $0.isConnected() }.map(\.provider) }.value
-        if now != connected {
-            for p in connected where !now.contains(p) { limits[p] = nil }
-            for p in now where limits[p] == nil { limits[p] = .loading }
-            connected = now
-            onMenuBarChange?()
-        }
-
-        await withTaskGroup(of: (ProviderID, Result<ProviderLimits, Error>).self) { group in
-            for f in fetchers where connected.contains(f.provider) {
-                group.addTask {
-                    do { return (f.provider, .success(try await f.fetch())) }
-                    catch { return (f.provider, .failure(error)) }
-                }
-            }
-            for await (p, result) in group {
-                switch result {
-                case .success(let l): limits[p] = .loaded(l)
-                case .failure(LimitsError.tokenExpired), .failure(LimitsError.notConnected): limits[p] = .signedOut
-                case .failure(let e): limits[p] = .failed(e.localizedDescription, last: limits[p]?.limits)
-                }
-            }
-        }
-        onMenuBarChange?()
+    private func refreshLimits(staleAfter: Duration = .zero) async {
+        await accounts.refresh(staleAfter: staleAfter) { [weak self] in self?.onMenuBarChange?() }
     }
 
     private func sync() async {
