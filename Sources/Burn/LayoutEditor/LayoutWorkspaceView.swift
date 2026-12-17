@@ -12,42 +12,48 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
     var showsEditButton = true
     /// Caps the canvas height; taller screens scroll. `nil` lets the panel grow with the content.
     var maxCanvasHeight: CGFloat?
+    /// Shows a specific screen (e.g. while Theme Studio previews its scope) without changing `model.currentScreenId`.
+    var previewScreen: LayoutScreen? = nil
     @ViewBuilder let content: (LayoutWidgetContext) -> Content
     @ViewBuilder let shelf: (ShelfSemantics) -> Shelf
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var width: CGFloat = LayoutPanelWidth.narrow
 
-    private var theme: Theme { Theme(scheme) }
+    private var theme: Theme { panelTheme }
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.24) }
     /// Wide panels show sheets beside the canvas instead of above it.
     private var sideBySide: Bool { model.sheet != nil && width >= 560 }
 
+    private var activeScreen: LayoutScreen { previewScreen ?? model.screen }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if model.isEditing {
+        VStack(alignment: .leading, spacing: theme.gap) {
+            if model.isEditing, previewScreen == nil {
                 LayoutEditorBar(model: model)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            LayoutScreenSwitcher(model: model, showsEditButton: showsEditButton)
+            LayoutScreenSwitcher(model: model, showsEditButton: showsEditButton && previewScreen == nil,
+                                 displayedScreenId: activeScreen.id)
             if model.isEditing, let issue = model.saveIssue {
                 Label(issue, systemImage: "info.circle")
                     .font(.brand(11))
                     .foregroundStyle(theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if sideBySide {
-                HStack(alignment: .top, spacing: 10) {
+            if sideBySide, previewScreen == nil {
+                HStack(alignment: .top, spacing: theme.gap) {
                     screenBody.frame(maxWidth: .infinity)
                     sheetView.frame(width: min(280, width * 0.42))
                 }
             } else {
-                if model.sheet != nil { sheetView }
+                if model.sheet != nil, previewScreen == nil { sheetView }
                 screenBody
             }
-            if model.isEditing, model.screen.kind == .grid, !model.hiddenWidgets.isEmpty {
+            if model.isEditing, previewScreen == nil, activeScreen.kind == .grid, !model.hiddenWidgets.isEmpty {
                 LayoutHiddenTray(model: model)
                     .transition(.opacity)
             }
@@ -68,7 +74,7 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
         .onChange(of: model.isEditing) { _, editing in if editing { focused = true } }
         .animation(motion, value: model.isEditing)
         .animation(motion, value: model.sheet)
-        .animation(motion, value: model.currentScreenId)
+        .animation(motion, value: activeScreen.id)
         .animation(motion, value: model.notice)
     }
 
@@ -76,14 +82,14 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
 
     @ViewBuilder
     private var screenBody: some View {
-        let screen = model.screen
+        let screen = activeScreen
         Group {
             if screen.kind == .shelf {
                 shelf(screen.shelf ?? .standard)
                     .frame(maxWidth: .infinity)
                     .overlay {
-                        if model.isEditing {
-                            Bento.blockShape.strokeBorder(theme.text.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        if model.isEditing, previewScreen == nil {
+                            theme.blockShape.strokeBorder(theme.text.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                                 .allowsHitTesting(false)
                         }
                     }
@@ -97,13 +103,14 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
                 canvas(screen)
             }
         }
+        .themeScope(screen.themeScope)
         .id(screen.id)
         .transition(.opacity)
         .simultaneousGesture(TapGesture().onEnded { if model.isEditing { focused = true } })
     }
 
     private func canvas(_ screen: LayoutScreen) -> some View {
-        LayoutCanvas(screen: screen, model: model, content: content)
+        LayoutCanvas(screen: screen, model: previewScreen == nil ? model : nil, catalog: model.catalog, content: content)
     }
 
     // MARK: Sheets
@@ -129,7 +136,7 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .floating(.surface, in: Bento.blockShape)
+        .floating(.surface, in: theme.blockShape)
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
@@ -152,7 +159,7 @@ struct LayoutWorkspaceView<Content: View, Shelf: View>: View {
             .padding(.leading, 14)
             .padding(.trailing, notice.canUndo ? 6 : 14)
             .padding(.vertical, 6)
-            .floating(.surface, in: Bento.pill)
+            .floating(.surface, in: theme.pill)
             .padding(.bottom, 4)
             .id(notice.id)
             .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 8)))
@@ -240,9 +247,10 @@ extension LayoutWorkspaceView where Shelf == LayoutShelfPlaceholder {
 struct LayoutShelfPlaceholder: View {
     let semantics: ShelfSemantics
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         VStack(spacing: 6) {
             Image(systemName: "photo.stack").font(.system(size: 20, weight: .semibold))
             Text("Screenshots you copy land here").font(.brand(12))
@@ -259,9 +267,10 @@ struct LayoutShelfPlaceholder: View {
 struct LayoutEditorBar: View {
     let model: LayoutEditorModel
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         HStack(spacing: 6) {
             Button {
                 model.sheet = model.sheet == .profiles ? nil : .profiles
@@ -331,15 +340,17 @@ struct LayoutEditorBar: View {
 struct LayoutScreenSwitcher: View {
     let model: LayoutEditorModel
     var showsEditButton = true
+    var displayedScreenId: String? = nil
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var frames: [String: CGRect] = [:]
     @State private var dragged: String?
     @State private var dragOffset: CGFloat = 0
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         HStack(spacing: 6) {
             ScrollViewReader { proxy in
             ScrollView(.horizontal) {
@@ -353,8 +364,8 @@ struct LayoutScreenSwitcher: View {
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(theme.secondary)
                                 .frame(width: 28, height: 28)
-                                .background(theme.neutral, in: Bento.pill)
-                                .contentShape(Bento.pill)
+                                .background(theme.neutral, in: theme.pill)
+                                .contentShape(theme.pill)
                         }
                         .buttonStyle(PressStyle())
                         .hoverTip("New screen")
@@ -374,8 +385,8 @@ struct LayoutScreenSwitcher: View {
                                        .init(color: Theme.mask.opacity(0), location: 1)],
                                startPoint: .leading, endPoint: .trailing)
             }
-            .onAppear { proxy.scrollTo(model.currentScreenId, anchor: .center) }
-            .onChange(of: model.currentScreenId) { _, id in
+            .onAppear { proxy.scrollTo(displayedScreenId ?? model.currentScreenId, anchor: .center) }
+            .onChange(of: displayedScreenId ?? model.currentScreenId) { _, id in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
             }
@@ -402,7 +413,7 @@ struct LayoutScreenSwitcher: View {
 
     @ViewBuilder
     private func pill(_ screen: LayoutScreen, theme: Theme) -> some View {
-        let selected = screen.id == model.currentScreenId
+        let selected = screen.id == (displayedScreenId ?? model.currentScreenId)
         let hidden = model.isHidden(screen)
         if case .screen(screen.id) = model.renaming {
             LayoutRenameField(initial: screen.name, placeholder: "Screen name") { name in
@@ -415,7 +426,7 @@ struct LayoutScreenSwitcher: View {
                     if let icon = screen.icon, NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil {
                         Image(systemName: icon).font(.system(size: 11, weight: .semibold))
                     }
-                    Text(screen.name).font(.brand(12, selected ? .bold : .medium)).lineLimit(1)
+                    Text(screen.name).font(theme.font(12, selected ? .bold : .medium)).lineLimit(1)
                     if hidden {
                         Image(systemName: "eye.slash").font(.system(size: 9, weight: .semibold)).opacity(0.7)
                     }
@@ -424,8 +435,8 @@ struct LayoutScreenSwitcher: View {
                 .opacity(hidden && !selected ? 0.55 : 1)
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .background(selected ? theme.text : theme.neutral, in: Bento.pill)
-                .contentShape(Bento.pill)
+                .background(selected ? theme.text : theme.neutral, in: theme.pill)
+                .contentShape(theme.pill)
             }
             .buttonStyle(PressStyle())
             .background {
@@ -515,9 +526,10 @@ struct LayoutRenameField: View {
     @State private var done = false
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
             .font(.brand(12, .bold))
@@ -550,9 +562,10 @@ struct LayoutRenameField: View {
 struct LayoutHiddenTray: View {
     let model: LayoutEditorModel
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Hidden").font(.brand(11, .bold)).foregroundStyle(theme.secondary)
@@ -590,9 +603,10 @@ struct LayoutHiddenTray: View {
 struct LayoutEmptyScreen: View {
     let model: LayoutEditorModel
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         VStack(spacing: 10) {
             Text(model.isEditing ? "This screen is empty" : "Nothing here yet")
                 .font(.brand(13, .bold))

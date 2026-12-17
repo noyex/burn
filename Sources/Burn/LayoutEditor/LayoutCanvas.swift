@@ -127,6 +127,7 @@ struct LayoutCanvas<Content: View>: View {
     @ViewBuilder let content: (LayoutWidgetContext) -> Content
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = LayoutPanelWidth.narrow
 
@@ -147,7 +148,7 @@ struct LayoutCanvas<Content: View>: View {
 
     private func metrics(_ width: CGFloat) -> LayoutCanvasMetrics {
         LayoutCanvasMetrics(width: width, columns: LayoutCanvasMetrics.columns(forWidth: width, editing: editing),
-                            gap: Bento.gap, rowUnit: screen.grid.rowUnit)
+                            gap: panelTheme.gap, rowUnit: screen.grid.rowUnit)
     }
 
     /// Frames in the columns shown: canonical while editing, projected for narrow views.
@@ -167,7 +168,7 @@ struct LayoutCanvas<Content: View>: View {
         let placed = placements(columns: metrics.columns)
         let widgets = screen.widgets.filter { !$0.hidden && placed.frames[$0.id] != nil }
         let minRows = editing ? placed.rows + 2 : placed.rows
-        let theme = Theme(scheme)
+        let theme = panelTheme
 
         // Only the placement sizes the canvas: guides, the drop slot and group outlines are drawn
         // around it and must never feed back into the measured width.
@@ -186,9 +187,9 @@ struct LayoutCanvas<Content: View>: View {
                 }
                 if let interaction, let slot = slotFrame(interaction) {
                     let rect = metrics.rect(for: slot)
-                    Bento.blockShape
+                    theme.blockShape
                         .fill(theme.text.opacity(0.08))
-                        .overlay { Bento.blockShape.strokeBorder(theme.text.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
+                        .overlay { theme.blockShape.strokeBorder(theme.text.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
                         .frame(width: rect.width, height: rect.height)
                         .offset(x: rect.minX, y: rect.minY)
                         .accessibilityHidden(true)
@@ -227,10 +228,16 @@ struct LayoutCanvas<Content: View>: View {
         let rect = metrics.rect(for: frame)
         let context = LayoutWidgetContext(widget: widget, catalog: catalog, size: rect.size, columns: frame.w,
                                           rows: frame.h, isEditing: editing)
+        let scope = widget.themeScope(on: screen)
         if let model {
             LayoutTile(widget: widget, context: context, model: model, metrics: metrics, content: content)
+                .themeScope(scope)
         } else {
-            content(context).accessibilityElement(children: .contain)
+            content(context)
+                .frame(width: context.size.width, height: context.size.height)
+                .clipped()
+                .themeScope(scope)
+                .accessibilityElement(children: .contain)
         }
     }
 }
@@ -273,7 +280,7 @@ private struct GridGuides: View {
     var body: some View {
         Canvas { context, size in
             let live = metrics.with(width: size.width)
-            let radius = min(Bento.blockRadius, 6)
+            let radius = min(theme.style.radius, 6)
             for row in 0..<max(rows, 1) {
                 for column in 0..<live.columns {
                     let rect = live.rect(for: LayoutFrame(x: column, y: row, w: 1, h: 1))
@@ -308,7 +315,7 @@ private struct GroupOutlines: View {
         let rects = group.widgetIds.compactMap { frames[$0] }.map(metrics.rect(for:))
         if let first = rects.first {
             let union = rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -3, dy: -3)
-            Bento.blockShape
+            theme.blockShape
                 .strokeBorder(theme.secondary.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 .frame(width: union.width, height: union.height)
                 .offset(x: union.minX, y: union.minY)
@@ -329,13 +336,13 @@ private struct GroupHandle: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "square.on.square").font(.system(size: 9, weight: .semibold))
-            Text(group.name).font(.brand(10, .bold)).lineLimit(1)
+            Text(group.name).font(theme.font(10, .bold)).lineLimit(1)
         }
         .foregroundStyle(theme.base)
         .padding(.horizontal, 7)
         .frame(height: 18)
-        .background(theme.text, in: Bento.pill)
-        .contentShape(Bento.pill.inset(by: -6))
+        .background(theme.text, in: theme.pill)
+        .contentShape(theme.pill.inset(by: -6))
         .onTapGesture { model.selectGroup(group.id) }
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .named(LayoutCanvasSpace.name))
@@ -371,6 +378,7 @@ private struct LayoutTile<Content: View>: View {
     let content: (LayoutWidgetContext) -> Content
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     @State private var pushedCursor = false
@@ -382,7 +390,7 @@ private struct LayoutTile<Content: View>: View {
     private var clickable: Bool { !editing && widget.clickAction != .none }
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         let lifted = dragging
         content(context)
             .frame(width: context.size.width, height: context.size.height)
@@ -390,7 +398,7 @@ private struct LayoutTile<Content: View>: View {
             .allowsHitTesting(!editing)
             .overlay {
                 if editing {
-                    Bento.blockShape
+                    theme.blockShape
                         .strokeBorder(selected ? theme.text : theme.text.opacity(hovering ? 0.25 : 0),
                                       lineWidth: selected ? 2 : 1)
                         .padding(-2)
@@ -399,7 +407,7 @@ private struct LayoutTile<Content: View>: View {
             }
             .overlay {
                 if model.spotlight == widget.id {
-                    Bento.blockShape.strokeBorder(theme.text.opacity(0.6), lineWidth: 2).padding(-2)
+                    theme.blockShape.strokeBorder(theme.text.opacity(0.6), lineWidth: 2).padding(-2)
                         .transition(.opacity)
                         .allowsHitTesting(false)
                 }
@@ -410,7 +418,7 @@ private struct LayoutTile<Content: View>: View {
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(theme.base)
                         .frame(width: 18, height: 18)
-                        .background(theme.text, in: Bento.pill)
+                        .background(theme.text, in: theme.pill)
                         .padding(6)
                         .accessibilityHidden(true)
                 }
@@ -423,12 +431,12 @@ private struct LayoutTile<Content: View>: View {
             .overlay(alignment: .bottom) {
                 if resizing, let target = model.interaction?.target {
                     Text("\(target.w) × \(target.h)")
-                        .font(.brand(11, .bold))
-                        .monospacedDigit()
+                        .font(theme.font(11, .bold))
+                        .themeDigits(theme)
                         .foregroundStyle(theme.base)
                         .padding(.horizontal, 8)
                         .frame(height: 20)
-                        .background(theme.text, in: Bento.pill)
+                        .background(theme.text, in: theme.pill)
                         .padding(.bottom, 8)
                         .allowsHitTesting(false)
                 }
@@ -437,7 +445,7 @@ private struct LayoutTile<Content: View>: View {
             .shadow(color: lifted ? theme.shadow : .clear, radius: lifted ? 16 : 0, y: lifted ? 8 : 0)
             .offset(lifted ? model.interaction?.translation ?? .zero : .zero)
             .transaction { if lifted { $0.animation = nil } }
-            .contentShape(Bento.blockShape)
+            .contentShape(theme.blockShape)
             .onHover { hovering = $0; updateCursor($0) }
             .onDisappear { updateCursor(false) }
             .onTapGesture {

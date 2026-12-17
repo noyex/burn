@@ -44,6 +44,17 @@ enum PanelLayoutDemo {
             AccountGroup(id: "everyone", name: "Every Codex seat", accountIDs: [work, personal, research, ci],
                          presentation: "stacked", showsOnDashboard: false),
         ]
+        if proxy != nil {
+            let proxyWork = Account.id(sourceID: CLIProxyAccounts.sourceID, provider: .codex, key: "demo-codex-1")
+            let proxySide = Account.id(sourceID: CLIProxyAccounts.sourceID, provider: .codex, key: "demo-codex-2")
+            accounts.preferences[proxyWork] = AccountPreferences(label: "Work Codex", color: "sky", icon: "work")
+            accounts.preferences[proxySide] = AccountPreferences(label: "Side Codex", color: "coral", icon: "home")
+            accounts.groups.insert(
+                AccountGroup(id: "proxy-codex", name: "Proxy Codex team", accountIDs: [proxyWork, proxySide],
+                             presentation: "combined", color: "lavender"),
+                at: 0
+            )
+        }
         settings.setAccountSettings(accounts)
 
         let proxyController = proxy.map { CLIProxyController(environment: $0) }
@@ -76,7 +87,7 @@ enum PanelLayoutDemo {
             },
         ])
         let system = SystemMonitor()
-        system.pin(systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        system.pin(sampleReadings, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
         writeScreenshots(to: shelf)
         let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
@@ -110,7 +121,7 @@ enum PanelLayoutDemo {
                        fetchedAt: now)
     }
 
-    nonisolated static let systemSnapshot = SystemSnapshot(
+    nonisolated static let sampleReadings = SystemSnapshot(
         disk: .init(total: 994_000_000_000, free: 412_000_000_000),
         memory: .init(used: 21_400_000_000, total: 36_000_000_000, pressure: .normal),
         cpu: 23,

@@ -72,9 +72,10 @@ struct AccountTileCard: View {
     var style: LayoutStyleToken?
     var fills = false
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         let ink = style.map { theme.color($0.ink) } ?? member.color.map(theme.ink) ?? theme.text
         AccountTileRow(member: member, ink: ink)
             .frame(maxWidth: fills ? .infinity : nil, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
@@ -90,8 +91,9 @@ private struct AccountGroupTile: View {
     var fills = false
     @State private var expanded = false
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
-    private var theme: Theme { Theme(scheme) }
+    private var theme: Theme { panelTheme }
     private var color: CardColor? { group.color.flatMap(CardColor.init) }
     private var ink: Color { style.map { theme.color($0.ink) } ?? color.map(theme.ink) ?? theme.text }
     private var fill: ThemeToken { style?.fill ?? color?.tokens.fill ?? .neutral }
@@ -120,7 +122,7 @@ private struct AccountGroupTile: View {
     private func content(showing shown: Int) -> some View {
         let hidden = members.count - shown
         if group.mode == .separate {
-            VStack(alignment: .leading, spacing: Bento.gap) {
+            VStack(alignment: .leading, spacing: theme.gap) {
                 title.block(fill, padding: 10)
                 ForEach(members.prefix(shown)) { member in
                     AccountTileCard(member: member)
@@ -178,7 +180,7 @@ private struct AccountGroupTile: View {
         if let showAll {
             Button { showAll(group.id) } label: {
                 HStack(spacing: 4) {
-                    Text("Show all \(members.count) accounts").font(.brand(11, .bold))
+                    Text("Show all \(members.count) accounts").font(theme.font(11, .bold))
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                 }
@@ -189,14 +191,14 @@ private struct AccountGroupTile: View {
             .buttonStyle(PressStyle())
             .accessibilityHint("\(hidden) more not shown here")
         } else {
-            Text("\(hidden) more").font(.brand(11)).foregroundStyle(ink.opacity(0.75))
+            Text("\(hidden) more").font(theme.font(11)).foregroundStyle(ink.opacity(0.75))
         }
     }
 
     private var title: some View {
         HStack(spacing: 6) {
             AccountGroupGlyph(group: group)
-            Text(group.name).font(.brand(13, .bold)).lineLimit(1)
+            Text(group.name).font(theme.font(13, .bold)).lineLimit(1)
         }
         .foregroundStyle(ink)
         .padding(.trailing, group.mode == .combined ? 18 : 0)
@@ -210,11 +212,11 @@ private struct AccountGroupTile: View {
         let unknown = states.count { $0 == .unknown }
         return VStack(alignment: .leading, spacing: 3) {
             Text("\(available) of \(members.count) accounts available")
-                .font(.brand(16, .bold))
+                .font(theme.font(16, .bold))
             if limited > 0 || unknown > 0 {
                 Text([limited > 0 ? "\(limited) at limit" : nil, unknown > 0 ? "\(unknown) unknown" : nil]
                     .compactMap { $0 }.joined(separator: " · "))
-                    .font(.brand(11))
+                    .font(theme.font(11))
                     .foregroundStyle(ink.opacity(0.75))
             }
         }
@@ -229,6 +231,7 @@ private struct AccountTileRow: View {
     var showMemberColor = false
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
     @State private var expanded = false
 
     var body: some View {
@@ -257,7 +260,7 @@ private struct AccountTileRow: View {
                     // The rest of the UI is English whatever the system language.
                     Text(lastUsed.formatted(.relative(presentation: .named).locale(Locale(identifier: "en_US"))))
                 }
-                .font(.brand(10))
+                .font(panelTheme.font(10))
                 .foregroundStyle(ink.opacity(0.75))
                 .accessibilityElement(children: .combine)
             }
@@ -266,23 +269,23 @@ private struct AccountTileRow: View {
     }
 
     private var heading: some View {
-        let theme = Theme(scheme)
+        let theme = panelTheme
         return HStack(spacing: 6) {
             if showMemberColor, let color = member.color {
                 AccountTileGlyph(member: member, ink: theme.ink(color))
                     .frame(width: 20, height: 20)
-                    .themedFill(color.tokens.fill, in: Bento.smallShape, theme: theme)
+                    .themedFill(color.tokens.fill, in: theme.smallShape, theme: theme)
             } else {
                 AccountTileGlyph(member: member, ink: ink)
             }
-            Text(member.name).font(.brand(12, .bold)).lineLimit(1).layoutPriority(1)
+            Text(member.name).font(theme.font(12, .bold)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 4)
             if let plan = member.state?.limits?.plan {
-                Text(plan).font(.brand(11)).lineLimit(1)
+                Text(plan).font(theme.font(11)).lineLimit(1)
             }
             if !compact || member.status != "Connected" || member.state?.limits?.plan == nil {
                 Text(member.status)
-                    .font(.brand(10))
+                    .font(theme.font(10))
                     .foregroundStyle(ink.opacity(0.75))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -300,9 +303,9 @@ private struct AccountTileRow: View {
                 Text(resetText).foregroundStyle(ink.opacity(0.75)).lineLimit(1)
             }
             Spacer(minLength: 4)
-            Text(remaining).font(.brand(11, .bold)).monospacedDigit()
+            Text(remaining).font(panelTheme.font(11, .bold)).themeDigits(panelTheme)
         }
-        .font(.brand(11))
+        .font(panelTheme.font(11))
         .accessibilityElement(children: .combine)
     }
 }

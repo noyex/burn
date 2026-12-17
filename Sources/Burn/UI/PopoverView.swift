@@ -47,12 +47,39 @@ struct PopoverView: View {
         if let layout = model.layout { return layoutWidth(layout) }
         return model.settings.tab == .shelf ? shelfWidth : Self.usageWidth
     }
-    private var previewWidth: CGFloat { model.layout.map(layoutWidth) ?? Self.usageWidth }
+    private var previewWidth: CGFloat {
+        if let layout = model.layout {
+            return layoutWidth(layout, screen: studioPreviewScreen)
+        }
+        return classicPreviewTab == .shelf ? shelfWidth : Self.usageWidth
+    }
+
+    /// The screen Theme Studio edits in layout mode, or nil to stay on the current screen.
+    private var studioPreviewScreen: LayoutScreen? {
+        model.layout?.screen(for: ThemeStore.shared.previewScope)
+    }
+
+    /// The tab Theme Studio edits in classic mode, else the tab the user came from.
+    private var classicPreviewTab: PopoverTab {
+        switch ThemeStore.shared.previewScreen {
+        case .dashboard?: .dashboard
+        case .usage?: .usage
+        case .system?: .system
+        case .shelf?: .shelf
+        default: model.settings.tab
+        }
+    }
+
+    /// The active layout profile's own theme override, if any.
+    private var activeProfilePresentation: ThemePresentation? {
+        model.layout.flatMap { ThemeStore.shared.presentation(for: $0.profile.themeRef) }
+    }
 
     /// The profile's panel width; an expanded Shelf screen grows to the wide preset.
-    private func layoutWidth(_ layout: LayoutEditorModel) -> CGFloat {
+    private func layoutWidth(_ layout: LayoutEditorModel, screen: LayoutScreen? = nil) -> CGFloat {
         let base = CGFloat(LayoutPanelWidth.clamp(layout.panelWidth))
-        if layout.screen.kind == .shelf, layout.screen.shelf?.expanded == true { return max(base, Self.expandedWidth) }
+        let shown = screen ?? layout.screen
+        if shown.kind == .shelf, shown.shelf?.expanded == true { return max(base, Self.expandedWidth) }
         return base
     }
     /// While a theme is being picked, the panel stands next to Settings as a live preview.
@@ -82,25 +109,34 @@ struct PopoverView: View {
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
-                        // The screen Theme Studio edits, else the tab the user came from.
-                        let onDashboard = ThemeStore.shared.previewScreen.map { $0 == .dashboard } ?? (model.settings.tab == .dashboard)
                         VStack(alignment: .leading, spacing: Bento.gap) {
                             if let layout = model.layout {
-                                layoutWorkspace(layout)
+                                layoutWorkspace(layout, previewScreen: studioPreviewScreen)
                             } else {
-                                IconSwitcher(selection: .constant(onDashboard ? .dashboard : .usage)).padding(.bottom, 2)
-                                if onDashboard {
+                                let previewTab = classicPreviewTab
+                                IconSwitcher(selection: .constant(previewTab)).padding(.bottom, 2)
+                                switch previewTab {
+                                case .dashboard:
                                     accountScrollable { DashboardView(model: model, visible: model.popoverVisible) {} }
                                         .themeScope(.init(screen: .dashboard))
-                                } else {
+                                case .usage:
                                     VStack(alignment: .leading, spacing: usageGap) { usage }
                                         .themeScope(.init(screen: .usage))
+                                case .system:
+                                    SystemView(monitor: model.system, visible: model.popoverVisible)
+                                        .themeScope(.init(screen: .system))
+                                case .shelf:
+                                    ShelfView(shelf: model.shelf, width: shelfWidth,
+                                              columns: model.settings.shelfExpanded ? 4 : 2,
+                                              maxHeight: model.settings.shelfExpanded ? 560 : 380,
+                                              selection: .constant([]))
+                                        .themeScope(.init(screen: .shelf))
                                 }
                             }
                         }
                         .frame(width: previewWidth)
-                        // What Theme Studio is editing or the pointer rests on, never saved by itself.
-                        .environment(\.themePresentation, ThemeStore.shared.preview)
+                        // What Theme Studio is editing or the pointer rests on, else the profile's theme.
+                        .environment(\.themePresentation, ThemeStore.shared.preview ?? activeProfilePresentation)
                         .environment(\.colorScheme, previewScheme)
                         // Only there to be looked at.
                         .allowsHitTesting(false)
@@ -110,9 +146,15 @@ struct PopoverView: View {
                 }
                 .transition(tabTransition)
             } else if let layout = model.layout, let detail = model.layoutDetail {
-                groupDetail(detail, layout: layout).transition(tabTransition)
+                groupDetail(detail, layout: layout)
+                    .environment(\.themePresentation, activeProfilePresentation)
+                    .environment(\.colorScheme, activePanelScheme)
+                    .transition(tabTransition)
             } else if let layout = model.layout {
-                layoutMain(layout).transition(tabTransition)
+                layoutMain(layout)
+                    .environment(\.themePresentation, activeProfilePresentation)
+                    .environment(\.colorScheme, activePanelScheme)
+                    .transition(tabTransition)
             } else {
                 main.transition(tabTransition)
             }
@@ -136,10 +178,9 @@ struct PopoverView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Animated theme patterns stand still while the panel is closed.
         .environment(\.patternsMoving, visible)
-        // Reads every couple of seconds only while the System tab, or a dashboard with readings,
-        // is on screen. Here, not on `main`, which leaves the tree when Settings opens and would
-        // never see that change.
-        .onChange(of: visible && readingsShown && !showingSettings, initial: true) { _, live in
+        // Reads every couple of seconds only while a screen with readings is visible (including
+        // the Theme Studio preview; demo sandboxes pin the monitor so live polling stays off).
+        .onChange(of: visible && readingsShown, initial: true) { _, live in
             model.system.setLive(live)
         }
         .onChange(of: visible) { _, visible in
@@ -162,10 +203,18 @@ struct PopoverView: View {
         .onChange(of: layoutCatalog, initial: true) { _, catalog in
             if let catalog { model.layout?.catalog = catalog }
         }
+        .onChange(of: layoutThemeScopes, initial: true) { _, scopes in
+            ThemeStore.shared.registerScopes(scopes, from: "layout")
+        }
+        .onDisappear {
+            ThemeStore.shared.registerScopes([], from: "layout")
+        }
     }
 
     /// Rebuilt from live accounts, so names, groups and limit windows in the editor stay current.
     private var layoutCatalog: LayoutWidgetCatalog? { model.layout == nil ? nil : model.panelWidgetCatalog }
+    /// Real screens and widgets of the active layout profile offered to Theme Studio's scope picker.
+    private var layoutThemeScopes: [ThemeStudioScope] { model.layout?.themeStudioScopes ?? [] }
 
     /// Space between the Usage cards: the draft's while the preview next to Settings shows one.
     private var usageGap: CGFloat {
@@ -175,15 +224,19 @@ struct PopoverView: View {
 
     /// Day or night when the user picked one for Burn, else the system's.
     private var panelScheme: ColorScheme { ThemeStore.shared.appearance.scheme ?? scheme }
+    /// Profile appearance override when a layout profile specifies one.
+    private var activePanelScheme: ColorScheme { model.layout?.profile.themeRef?.appearance?.colorScheme ?? panelScheme }
     /// Theme Studio can look at the other appearance without changing the panel's.
-    private var previewScheme: ColorScheme { ThemeStore.shared.previewAppearance?.scheme ?? panelScheme }
+    private var previewScheme: ColorScheme { ThemeStore.shared.previewAppearance?.scheme ?? activePanelScheme }
 
     private var readingsShown: Bool {
+        if showingSettings && !previewShown { return false }
         if let layout = model.layout {
-            let screen = layout.displayedScreen
+            let screen = previewShown ? (studioPreviewScreen ?? layout.displayedScreen) : layout.displayedScreen
             return screen.kind == .grid && screen.widgets.contains { !$0.hidden && $0.source.domain == .system }
         }
-        return switch model.settings.tab {
+        let tab = previewShown ? classicPreviewTab : model.settings.tab
+        return switch tab {
         case .system: true
         case .dashboard: !model.settings.dashboardStats.isEmpty
         case .usage, .shelf: false
@@ -390,7 +443,7 @@ struct PopoverView: View {
 
     /// The panel once the user has a layout: their screens, widgets and profiles.
     private func layoutMain(_ layout: LayoutEditorModel) -> some View {
-        VStack(alignment: .leading, spacing: Bento.gap) {
+        VStack(alignment: .leading, spacing: theme.gap) {
             layoutWorkspace(layout)
             if !layout.isEditing {
                 footer.padding(.top, 2).transition(.opacity)
@@ -402,13 +455,15 @@ struct PopoverView: View {
         .onChange(of: layout.currentScreenId) { _, _ in selection = [] }
     }
 
-    private func layoutWorkspace(_ layout: LayoutEditorModel) -> some View {
-        LayoutWorkspaceView(model: layout, maxCanvasHeight: 600) { context in
+    private func layoutWorkspace(_ layout: LayoutEditorModel, previewScreen: LayoutScreen? = nil) -> some View {
+        let shown = previewScreen ?? layout.screen
+        return LayoutWorkspaceView(model: layout, maxCanvasHeight: 600, previewScreen: previewScreen) { context in
             PanelLayoutWidget(app: model, context: context) { tool in runTool(tool) }
         } shelf: { semantics in
-            ShelfView(shelf: model.shelf, width: layoutWidth(layout),
+            ShelfView(shelf: model.shelf, width: layoutWidth(layout, screen: shown),
                       columns: semantics.expanded ? semantics.expandedColumns : semantics.compactColumns,
-                      maxHeight: semantics.expanded ? 560 : 380, selection: $selection)
+                      maxHeight: semantics.expanded ? 560 : 380,
+                      selection: previewScreen == nil ? $selection : .constant([]))
         }
         .environment(\.showAccountGroup) { id in
             withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = .group(id) }
@@ -567,9 +622,9 @@ struct PopoverView: View {
                 .transition(.opacity)
             }
         }
-        .font(.brand(11))
+        .font(theme.font(11))
         .padding(4)
-        .floating(theme.surface, in: Bento.pill)
+        .floating(.surface, in: theme.pill)
         .animation(.easeOut(duration: 0.2), value: updateShown)
     }
 

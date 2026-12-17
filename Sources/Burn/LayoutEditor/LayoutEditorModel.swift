@@ -914,6 +914,13 @@ final class LayoutEditorModel {
         updatePreferences("Burn opens with this profile") { $0.defaultProfileId = id }
     }
 
+    /// Sets or clears a profile's own theme override. Nil follows the app's selected theme.
+    func setProfileTheme(_ themeId: String?, for profileId: String) {
+        let trimmed = themeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ref = trimmed.flatMap { $0.isEmpty ? nil : LayoutThemeReference(themeId: $0) }
+        apply { try LayoutEngine.updateProfileTheme(in: $0, profileId: profileId, themeRef: ref) }
+    }
+
     func setPanelWidth(_ width: Double) {
         let profileId = profile.id
         updatePreferences { $0.setPanelWidth(width, for: profileId) }
