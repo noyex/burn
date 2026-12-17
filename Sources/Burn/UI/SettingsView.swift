@@ -150,8 +150,8 @@ struct SettingsView: View {
                     Text("Keep screenshots")
                     Spacer()
                     Picker("Keep screenshots", selection: Binding(
-                        get: { model.settings.shelfRetentionDays },
-                        set: { model.settings.shelfRetentionDays = $0; model.shelf.prune() })) {
+                        get: { model.shelfRetentionDays },
+                        set: { model.shelfRetentionDays = $0 })) {
                         Text("1 day").tag(1)
                         Text("7 days").tag(7)
                         Text("30 days").tag(30)
@@ -195,6 +195,25 @@ struct SettingsView: View {
     @ViewBuilder
     private var panelRows: some View {
         @Bindable var settings = model.settings
+        // Card size presets and order belong to the classic panel; a layout places widgets itself.
+        if model.layout == nil {
+            classicPanelRows
+        }
+        Button(action: onArrange) {
+            HStack {
+                Text("Edit layout…")
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+            }
+            .frame(height: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var classicPanelRows: some View {
+        @Bindable var settings = model.settings
         HStack {
             Text("Layout")
             Spacer()
@@ -216,16 +235,6 @@ struct SettingsView: View {
         }
         .frame(height: 32)
         Divider().opacity(0.6)
-        Button(action: onArrange) {
-            HStack {
-                Text("Arrange cards…")
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
-            }
-            .frame(height: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func providerListRow(_ p: ProviderID) -> some View {
