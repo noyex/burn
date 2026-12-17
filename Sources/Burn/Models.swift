@@ -117,4 +117,7 @@ struct UsageSummary: Sendable {
     /// Contiguous buckets (zero-filled) covering the period, oldest first.
     let buckets: [UsageBucket]
     let unit: BucketUnit
+    var tokensByProvider: [ProviderID: Int64] = [:]
+    var costByModel: [String: Double] = [:]
+    var tokensByModel: [String: Int64] = [:]
 }

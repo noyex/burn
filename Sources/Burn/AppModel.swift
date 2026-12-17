@@ -27,15 +27,20 @@ final class AppModel {
     var popoverVisible = true
     /// Cards wiggle and can be dragged, hidden or resized. Ends when the panel closes.
     var editingPanel = false
+    private(set) var layout: LayoutEditorModel?
 
     var period: Period = .all {
-        didSet { if period != oldValue { Task { await loadUsage() } } }
+        didSet {
+            guard period != oldValue else { return }
+            if let cached = layoutUsage[period] { usage = cached }
+            else if !fixtureMode { Task { await loadUsage() } }
+        }
     }
 
     let settings: Settings
     let shelf: ShelfStore
     let updater = Updater()
-    let system = SystemMonitor()
+    let system: SystemMonitor
 
     /// Called whenever something shown in the menu bar changes.
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
@@ -44,18 +49,87 @@ final class AppModel {
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
+    @ObservationIgnored private let layoutPersistence: LayoutPersistence?
+    @ObservationIgnored private var layoutUsageTask: Task<Void, Never>?
+    private(set) var layoutUsage: [Period: UsageSummary] = [:]
+    let fixtureMode: Bool
 
     convenience init(additionalAccountSources: [AccountSource] = []) {
         let fetchers: [any LimitsFetcher] = [
             ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
         ]
-        self.init(accounts: AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources), settings: Settings())
+        self.init(accounts: AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources), settings: Settings(),
+                  persistence: .standard)
     }
 
-    init(accounts: AccountStore, settings: Settings) {
+    /// `persistence` is where the layout lives; without one (tests) it stays in memory and
+    /// never touches the user's `layout.json`.
+    init(accounts: AccountStore, settings: Settings, persistence: LayoutPersistence? = nil,
+         system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil) {
         self.accounts = accounts
         self.settings = settings
+        self.system = system
+        layoutPersistence = persistence
+        fixtureMode = fixtureUsage != nil
+        layoutUsage = fixtureUsage ?? [:]
+        usage = fixtureUsage?[.all]
         shelf = ShelfStore(settings: settings)
+        shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
+        // `start()` loads usage once for whichever panel is shown, so this doesn't fetch it too.
+        if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) { loadLayout(loadingUsage: false) }
+    }
+
+    /// The live panel stays on its existing layout until the user first opens the editor.
+    /// From then on `layout.json` exists and the panel always renders the layout.
+    func loadLayout(loadingUsage: Bool = true) {
+        guard layout == nil else { return }
+        let model = layoutPersistence.map {
+            LayoutEditorModel.load(from: $0, catalog: panelWidgetCatalog, legacy: migratedPanelLayout)
+        } ?? LayoutEditorModel(document: migratedPanelLayout(), catalog: panelWidgetCatalog)
+        model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
+        layout = model
+        if loadingUsage, !fixtureMode { Task { await loadLayoutUsage() } }
+    }
+
+    /// The "Edit layout" entry of the classic panel: converts it to a layout once, then edits it.
+    func openLayoutEditor() {
+        editingPanel = false
+        loadLayout()
+        layout?.beginEditing()
+    }
+
+    /// Re-reads `layout.json`, e.g. after a `.burn` import replaced it. Edits not yet written are
+    /// dropped rather than saved over the new file. Call `layout?.detachFromDisk()` before writing it.
+    func reloadLayout() {
+        layout?.detachFromDisk()
+        layout = nil
+        loadLayout()
+    }
+
+    /// Lets later features (proxy, imports) add sources and library entries to the editor.
+    @ObservationIgnored var extendLayoutCatalog: ((inout LayoutWidgetCatalog) -> Void)?
+
+    /// How long screenshots stay. A layout keeps its own value on its Shelf screen; Settings edits that one.
+    var shelfRetentionDays: Int {
+        get { activeShelfSemantics?.retentionDays ?? settings.shelfRetentionDays }
+        set {
+            settings.shelfRetentionDays = newValue
+            if let layout, let screen = layout.profile.screens.first(where: { $0.kind == .shelf }) {
+                layout.updateShelf(on: screen.id) { $0.retentionDays = newValue }
+            }
+            shelf.prune()
+        }
+    }
+
+    var activeShelfSemantics: ShelfSemantics? {
+        layout?.profile.screens.first(where: { $0.kind == .shelf })?.shelf
+    }
+
+    func refreshPanelData() {
+        guard !fixtureMode else { return }
+        Task { await refreshLimits() }
+        if importingUsage { Task { await sync() } }
+        else { Task { await loadUsage() } }
     }
 
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
@@ -65,7 +139,7 @@ final class AppModel {
         self.importingUsage = importingUsage
         Task { await refreshLimits() }
         Task {
-            await loadUsage()
+            if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
             if importingUsage { await sync() }
         }
         schedule(every: 120) { [weak self] in await self?.refreshLimits() }
@@ -172,7 +246,7 @@ final class AppModel {
     }
 
     private func sync() async {
-        guard !syncing else { return }
+        guard !syncing, !fixtureMode else { return }
         syncing = true
         do {
             _ = try await UsageImporter.shared.run { [weak self] p in
@@ -189,10 +263,42 @@ final class AppModel {
         }
         syncing = false
         importPercent = nil
-        await loadUsage()
+        if layout == nil { await loadUsage() }
+        else { await loadLayoutUsage() }
+    }
+
+    private func loadLayoutUsage() async {
+        guard !fixtureMode else { return }
+        if let layoutUsageTask {
+            await layoutUsageTask.value
+            return
+        }
+        let db = db
+        let task = Task {
+            let result = await Task.detached {
+                Result {
+                    let now = Date.now
+                    let summaries = try Period.allCases.map { ($0, try db.summary(for: $0, now: now)) }
+                    return (Dictionary(uniqueKeysWithValues: summaries), try db.hasAnyUsage())
+                }
+            }.value
+            switch result {
+            case .success(let (summaries, hasUsage)):
+                self.hasUsage = hasUsage
+                layoutUsage = summaries
+                usage = summaries[period]
+                usageError = nil
+            case .failure(let error):
+                usageError = error.localizedDescription
+            }
+        }
+        layoutUsageTask = task
+        await task.value
+        layoutUsageTask = nil
     }
 
     private func loadUsage() async {
+        guard !fixtureMode else { return }
         let period = period
         let db = db
         let (result, any) = await Task.detached {

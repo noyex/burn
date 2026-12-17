@@ -26,7 +26,10 @@ struct LayoutSourceOption: Identifiable, Hashable, Sendable {
     var id: String { Self.key(source) }
 
     static func key(_ source: LayoutSourceRef) -> String {
-        "\(source.domain.rawValue):\(source.targetId)"
+        if let qualifier = source.qualifier {
+            return "\(source.domain.rawValue):member:\(source.targetId.utf8.count):\(source.targetId):\(qualifier)"
+        }
+        return "\(source.domain.rawValue):source:\(source.targetId)"
     }
 }
 
@@ -103,7 +106,7 @@ struct LayoutCatalogItem: Identifiable, Hashable, Sendable {
 
 /// Everything the editor can offer: library entries, bindable sources and suggested links.
 /// The host builds one from live data (connected providers, accounts, proxies); `standard` needs none.
-struct LayoutWidgetCatalog: Sendable {
+struct LayoutWidgetCatalog: Equatable, Sendable {
     var categories: [LayoutCatalogCategory]
     var items: [LayoutCatalogItem]
     var sources: [LayoutSourceOption]

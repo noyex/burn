@@ -45,6 +45,7 @@ final class LayoutEditorModel {
     @ObservationIgnored private let persistence: LayoutPersistence?
     @ObservationIgnored private let canSave: Bool
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var detached = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var spotlightTask: Task<Void, Never>?
 
@@ -841,8 +842,9 @@ final class LayoutEditorModel {
         apply { try LayoutEngine.updateScreenGrid(in: $0, profileId: profileId, screenId: screenId, rowUnit: rowUnit) }
     }
 
-    func updateShelf(_ mutate: @escaping (inout ShelfSemantics) -> Void) {
-        let (profileId, screenId) = (profile.id, screen.id)
+    /// Changes the Shelf screen `screenId` of the current profile, the shown screen by default.
+    func updateShelf(on screenId: String? = nil, _ mutate: @escaping (inout ShelfSemantics) -> Void) {
+        let (profileId, screenId) = (profile.id, screenId ?? screen.id)
         apply { try LayoutEngine.updateShelfSemantics(in: $0, profileId: profileId, screenId: screenId, mutate: mutate) }
     }
 
@@ -953,9 +955,16 @@ final class LayoutEditorModel {
         save()
     }
 
+    /// Stops all writes, pending ones included, e.g. before the host replaces the saved file.
+    func detachFromDisk() {
+        saveTask?.cancel()
+        saveTask = nil
+        detached = true
+    }
+
     private func scheduleSave(immediately: Bool = false) {
         onChange?(document, preferences)
-        guard persistence != nil, canSave else { return }
+        guard persistence != nil, canSave, !detached else { return }
         saveTask?.cancel()
         if immediately {
             save()
@@ -969,7 +978,7 @@ final class LayoutEditorModel {
     }
 
     private func save() {
-        guard let persistence, canSave else { return }
+        guard let persistence, canSave, !detached else { return }
         do {
             try persistence.save(documentForSaving, preferences: preferences)
             saveIssue = nil

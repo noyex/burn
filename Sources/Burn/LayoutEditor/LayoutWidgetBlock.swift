@@ -6,6 +6,7 @@ struct LayoutWidgetBlock<Body: View>: View {
     let context: LayoutWidgetContext
     /// Optional trailing detail in the title row, e.g. a plan name.
     var detail: String?
+    var provider: ProviderID?
     @ViewBuilder let content: (Color) -> Body
 
     @Environment(\.colorScheme) private var scheme
@@ -17,7 +18,9 @@ struct LayoutWidgetBlock<Body: View>: View {
         VStack(alignment: .leading, spacing: small ? 4 : 8) {
             if context.widget.showsTitle {
                 HStack(spacing: 5) {
-                    if context.size.width >= 120 {
+                    if let provider, context.widget.iconSymbol == nil, context.size.width >= 105 {
+                        ProviderGlyph(provider: provider, size: 12, color: ink)
+                    } else if context.size.width >= 120 {
                         Image(systemName: context.symbol).font(.system(size: 11, weight: .semibold))
                     }
                     Text(context.title).font(.brand(12, .bold)).lineLimit(1).minimumScaleFactor(0.8)

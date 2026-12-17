@@ -385,6 +385,8 @@ private struct LayoutTile<Content: View>: View {
         let theme = Theme(scheme)
         let lifted = dragging
         content(context)
+            .frame(width: context.size.width, height: context.size.height)
+            .clipped()
             .allowsHitTesting(!editing)
             .overlay {
                 if editing {

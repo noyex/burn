@@ -33,6 +33,7 @@ final class ShelfStore {
     /// Captures run one after another so file names and the duplicate check never race.
     @ObservationIgnored private var captureQueue: Task<Void, Never>?
     @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored var layoutPolicy: (() -> ShelfSemantics?)?
 
     init(settings: Settings) {
         self.settings = settings
@@ -83,7 +84,7 @@ final class ShelfStore {
 
     /// Drops screenshots past the retention period and beyond `maxItems`.
     func prune() {
-        let days = settings.shelfRetentionDays
+        let days = layoutPolicy?()?.retentionDays ?? settings.shelfRetentionDays
         let cutoff = days > 0 ? Date.now.addingTimeInterval(-Double(days) * 86400) : .distantPast
         let doomed = items.enumerated().filter { i, item in i >= Self.maxItems || item.date < cutoff }.map(\.element)
         if !doomed.isEmpty { delete(doomed) }
@@ -95,6 +96,7 @@ final class ShelfStore {
         let count = pasteboard.changeCount
         guard count != changeCount else { return }
         changeCount = count
+        guard layoutPolicy?()?.captureEnabled != false else { return }
         let types = Set(pasteboard.types ?? [])
         // Text, files and rich documents often carry an image rendition too; only take plain images.
         guard types.isDisjoint(with: Self.skippedTypes),

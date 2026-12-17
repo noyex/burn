@@ -3,12 +3,19 @@ import SwiftUI
 /// A rendered account or group that a panel layout can place using `AccountTile.id`.
 struct AccountTileView: View {
     let tile: AccountTile
+    /// Set when a layout places the tile: it fills its cell and takes the widget's own style, if any.
+    var layout: LayoutWidgetContext?
 
     var body: some View {
-        switch tile.content {
-        case .account(let member): AccountTileCard(member: member)
-        case .group(let group, let members): AccountGroupTile(group: group, members: members)
+        let style = layout?.widget.themeRef?.surfaceToken == nil ? nil : layout?.style
+        Group {
+            switch tile.content {
+            case .account(let member): AccountTileCard(member: member, style: style, fills: layout != nil)
+            case .group(let group, let members):
+                AccountGroupTile(group: group, members: members, style: style, fills: layout != nil)
+            }
         }
+        .frame(maxWidth: layout == nil ? nil : .infinity, maxHeight: layout == nil ? nil : .infinity, alignment: .topLeading)
     }
 }
 
@@ -61,13 +68,17 @@ struct AccountGroupGlyph: View {
 
 struct AccountTileCard: View {
     let member: AccountTileMember
+    /// A layout widget's own block style, replacing the account color.
+    var style: LayoutStyleToken?
+    var fills = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let theme = Theme(scheme)
-        let ink = member.color.map(theme.ink) ?? theme.text
+        let ink = style.map { theme.color($0.ink) } ?? member.color.map(theme.ink) ?? theme.text
         AccountTileRow(member: member, ink: ink)
-            .block(member.color?.tokens.fill ?? .neutral)
+            .frame(maxWidth: fills ? .infinity : nil, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
+            .block(style?.fill ?? member.color?.tokens.fill ?? .neutral)
             .environment(\.blockLevel, member.windows.first.map { Double($0.left) / 100 })
     }
 }
@@ -75,13 +86,15 @@ struct AccountTileCard: View {
 private struct AccountGroupTile: View {
     let group: AccountGroup
     let members: [AccountTileMember]
+    var style: LayoutStyleToken?
+    var fills = false
     @State private var expanded = false
     @Environment(\.colorScheme) private var scheme
 
     private var theme: Theme { Theme(scheme) }
     private var color: CardColor? { group.color.flatMap(CardColor.init) }
-    private var ink: Color { color.map(theme.ink) ?? theme.text }
-    private var fill: ThemeToken { color?.tokens.fill ?? .neutral }
+    private var ink: Color { style.map { theme.color($0.ink) } ?? color.map(theme.ink) ?? theme.text }
+    private var fill: ThemeToken { style?.fill ?? color?.tokens.fill ?? .neutral }
 
     var body: some View {
         if group.mode == .separate {
@@ -92,6 +105,7 @@ private struct AccountGroupTile: View {
                         .id(AccountTileID.member(group: group.id, account: member.id))
                 }
             }
+            .frame(maxWidth: fills ? .infinity : nil, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if group.mode == .combined {
@@ -123,6 +137,7 @@ private struct AccountGroupTile: View {
                     }
                 }
             }
+            .frame(maxWidth: fills ? .infinity : nil, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
             .block(fill)
         }
     }
