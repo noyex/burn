@@ -33,23 +33,25 @@ enum DemoAccounts {
     static var isOn: Bool { CommandLine.arguments.contains("--demo-accounts") || CommandLine.arguments.contains("--demo-bar") }
 
     @MainActor
-    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil, customBar: Bool = CommandLine.arguments.contains("--demo-bar")) async -> PanelLayoutDemo.Sandbox {
+    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil, customBar: Bool = false) async -> PanelLayoutDemo.Sandbox {
         let suite = "Burn.DemoAccounts.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        guard let defaults = UserDefaults(suiteName: suite), defaults !== UserDefaults.standard else {
+            preconditionFailure("Could not create isolated UserDefaults suite '\(suite)'")
+        }
+        defaults.removePersistentDomain(forName: suite)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("burn-demo-accounts-\(UUID().uuidString)", isDirectory: true)
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
-        try? FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
+        try! FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
         let proxyController = proxy.map { CLIProxyController(environment: $0) }
         let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + sources)
-        let settings = Settings(defaults: defaults)
+        let settings = Settings(defaults: defaults, managesLoginItem: false)
         settings.setAccountSettings(accountSettings)
         if customBar { settings.setBarConfig(config) }
-        let system = SystemMonitor()
-        system.pin(PanelLayoutDemo.systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        let system = PanelLayoutDemo.makePinnedSystemMonitor()
         let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
                              persistence: LayoutPersistence(directory: directory),
-                             system: system, fixtureUsage: PanelLayoutDemo.usage(now: now), shelfDirectory: shelf)
+                             system: system, fixtureUsage: PanelLayoutDemo.usage(now: now), shelfDirectory: shelf, isolated: true)
         model.shelf.start(capturing: false)
         await proxyController?.refresh()
         await store.refresh()
@@ -133,19 +135,26 @@ enum DemoAccounts {
 /// menu bar, to `<prefix>-light.png` and `<prefix>-dark.png`, then quits.
 enum BarSnapshot {
     @MainActor
-    static func render(model: AppModel, prefix: String) async {
+    static func render(model: AppModel, prefix: String) async throws {
         await model.accounts.refresh()
         let entries = model.menuBarEntries
         let pad: CGFloat = 16, scale = 3
         for (name, dark) in [("light", false), ("dark", true)] {
-            guard let image = MenuBarImage.bitmap(entries: entries, dark: dark, scale: scale) else { continue }
+            let outputPath = "\(prefix)-\(name).png"
+            guard let image = MenuBarImage.bitmap(entries: entries, dark: dark, scale: scale) else {
+                throw PreviewSandboxError.barExportFailed(outputPath)
+            }
             let size = NSSize(width: image.size.width + pad * 2, height: 28)
             guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale,
                                              pixelsHigh: Int(size.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
                                              hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                             bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+                                             bytesPerRow: 0, bitsPerPixel: 0) else {
+                throw PreviewSandboxError.barExportFailed(outputPath)
+            }
             rep.size = size
-            guard let context = NSGraphicsContext(bitmapImageRep: rep) else { continue }
+            guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
+                throw PreviewSandboxError.barExportFailed(outputPath)
+            }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
             NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
@@ -155,7 +164,14 @@ enum BarSnapshot {
                            operation: .sourceOver, fraction: 1)
             }
             NSGraphicsContext.restoreGraphicsState()
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
+            guard let png = rep.representation(using: .png, properties: [:]) else {
+                throw PreviewSandboxError.barExportFailed(outputPath)
+            }
+            do {
+                try png.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
+            } catch {
+                throw PreviewSandboxError.barExportFailed(outputPath)
+            }
         }
     }
 }

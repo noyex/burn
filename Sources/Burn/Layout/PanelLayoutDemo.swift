@@ -25,13 +25,7 @@ enum PanelLayoutDemo {
         }
     }
 
-    /// `proxy` adds a demo CLIProxyAPI whose accounts join the panel next to the made-up ones.
-    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil) async -> Sandbox {
-        let suite = "Burn.LayoutDemo.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("burn-layout-demo-\(UUID().uuidString)", isDirectory: true)
-        let settings = Settings(defaults: defaults)
+    static var defaultAccountSettings: AccountSettings {
         var accounts = AccountSettings()
         accounts.preferences[work] = AccountPreferences(label: "Work", color: "sky", icon: "work")
         accounts.preferences[personal] = AccountPreferences(label: "Personal", color: "coral", icon: "home")
@@ -44,10 +38,11 @@ enum PanelLayoutDemo {
             AccountGroup(id: "everyone", name: "Every Codex seat", accountIDs: [work, personal, research, ci],
                          presentation: "stacked", showsOnDashboard: false),
         ]
-        settings.setAccountSettings(accounts)
+        return accounts
+    }
 
-        let proxyController = proxy.map { CLIProxyController(environment: $0) }
-        let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + [
+    static func sources(now: Date = .now) -> [AccountSource] {
+        [
             AccountSource(id: Account.localSourceID(.claude)) {
                 [DiscoveredAccount(provider: .claude, key: "default") {
                     limits(.claude, plan: "Max", [("5h", "5h", 38, 2.2), ("week", "Week", 19, 70)], now: now)
@@ -74,14 +69,29 @@ enum PanelLayoutDemo {
                     },
                 ]
             },
-        ])
-        let system = SystemMonitor()
-        system.pin(systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        ]
+    }
+
+    /// `proxy` adds a demo CLIProxyAPI whose accounts join the panel next to the made-up ones.
+    static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil) async -> Sandbox {
+        let suite = "Burn.LayoutDemo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite), defaults !== UserDefaults.standard else {
+            preconditionFailure("Could not create isolated UserDefaults suite '\(suite)'")
+        }
+        defaults.removePersistentDomain(forName: suite)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("burn-layout-demo-\(UUID().uuidString)", isDirectory: true)
+        let settings = Settings(defaults: defaults, managesLoginItem: false)
+        settings.setAccountSettings(defaultAccountSettings)
+
+        let proxyController = proxy.map { CLIProxyController(environment: $0) }
+        let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + sources(now: now))
+        let system = makePinnedSystemMonitor()
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
         writeScreenshots(to: shelf)
         let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
                              persistence: LayoutPersistence(directory: directory),
-                             system: system, fixtureUsage: usage(now: now), shelfDirectory: shelf)
+                             system: system, fixtureUsage: usage(now: now), shelfDirectory: shelf, isolated: true)
         // Lists the synthetic screenshots only; no clipboard capture.
         model.shelf.start(capturing: false)
         await proxyController?.refresh()
@@ -90,7 +100,7 @@ enum PanelLayoutDemo {
     }
 
     /// Made-up screenshots drawn from theme tokens, so the Shelf screen has something to show.
-    private static func writeScreenshots(to folder: URL) {
+    static func writeScreenshots(to folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let tokens: [ThemeToken] = [.accent, .sky, .lavender, .coral]
         for (index, token) in tokens.enumerated() {
@@ -108,6 +118,12 @@ enum PanelLayoutDemo {
                        windows: windows.map { LimitWindow(id: $0.0, label: $0.1, percent: $0.2,
                                                           resetsAt: now.addingTimeInterval($0.3 * 3600)) },
                        fetchedAt: now)
+    }
+
+    static func makePinnedSystemMonitor() -> SystemMonitor {
+        let system = SystemMonitor()
+        system.pin(systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
+        return system
     }
 
     nonisolated static let systemSnapshot = SystemSnapshot(

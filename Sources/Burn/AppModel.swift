@@ -45,8 +45,10 @@ final class AppModel {
 
     let settings: Settings
     let shelf: ShelfStore
-    let updater = Updater()
+    let updater: Updater
     let system: SystemMonitor
+    /// True in previews/demos: blocks background timers, live network/system polling, clipboard and external actions.
+    let isIsolated: Bool
 
     /// Called whenever something shown in the menu bar changes.
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
@@ -75,17 +77,19 @@ final class AppModel {
     init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
          persistence: LayoutPersistence? = nil,
          system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
-         shelfDirectory: URL = ShelfStore.directory) {
+         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false) {
         self.accounts = accounts
         self.settings = settings
         let proxy = proxy ?? CLIProxyController(environment: .offline)
         self.proxy = proxy
         self.system = system
+        self.isIsolated = isolated
+        self.updater = Updater(disabled: isolated)
         layoutPersistence = persistence
         fixtureMode = fixtureUsage != nil
         layoutUsage = fixtureUsage ?? [:]
         usage = fixtureUsage?[.all]
-        shelf = ShelfStore(settings: settings, directory: shelfDirectory)
+        shelf = ShelfStore(settings: settings, directory: shelfDirectory, isolated: isolated)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
         proxy.onAccountsChanged = { [weak self] in
             Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
@@ -163,13 +167,14 @@ final class AppModel {
     }
 
     func refreshPanelData() {
-        guard !fixtureMode else { return }
+        guard !fixtureMode, !isIsolated else { return }
         Task { await refreshLimits() }
         if importingUsage { Task { await sync() } }
         else { Task { await loadUsage() } }
     }
 
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
+        guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
         system.watchAlerts(settings.resourceAlerts)
@@ -208,6 +213,7 @@ final class AppModel {
     }
 
     func popoverOpened() {
+        guard !isIsolated else { return }
         Task { await refreshLimits(staleAfter: .seconds(30)) }
         if importingUsage, (lastSync.map { Date.now.timeIntervalSince($0) > 60 }) ?? true {
             Task { await sync() }
@@ -254,6 +260,12 @@ final class AppModel {
 
     func setBarConfig(_ config: BarConfig) {
         settings.setBarConfig(config)
+        onMenuBarChange?()
+    }
+
+    /// Saves account labels, visibility and groups, and redraws the menu bar right away.
+    func setAccountSettings(_ value: AccountSettings) {
+        settings.setAccountSettings(value)
         onMenuBarChange?()
     }
 

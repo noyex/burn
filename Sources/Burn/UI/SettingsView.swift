@@ -8,10 +8,9 @@ struct SettingsView: View {
     /// The theme page is open; the popover shows the panel next to it while it is.
     @Binding var pickingTheme: Bool
     @Binding var managingAccounts: Bool
-    @State private var showingProxy = CommandLine.arguments.contains("--proxy")
+    @Binding var showingProxy: Bool
+    @Binding var customizingBar: Bool
     @State private var provider: ProviderID?
-    /// `--menu-bar` opens the preview window on the menu bar page.
-    @State private var customizingBar = CommandLine.arguments.contains("--menu-bar")
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
     @State private var dragTranslation: CGFloat = 0

@@ -42,11 +42,14 @@ enum DemoData {
     static func makeSandbox(now: Date = .now, proxy: CLIProxyEnvironment? = nil) async -> PanelLayoutDemo.Sandbox {
         let demo = make(now: now)
         let suite = "Burn.Demo.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        guard let defaults = UserDefaults(suiteName: suite), defaults !== UserDefaults.standard else {
+            preconditionFailure("Could not create isolated UserDefaults suite '\(suite)'")
+        }
+        defaults.removePersistentDomain(forName: suite)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("burn-demo-\(UUID().uuidString)", isDirectory: true)
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
-        try? FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
+        try! FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
         let proxyController = proxy.map { CLIProxyController(environment: $0) }
         let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + demo.limits.map { limits in
             AccountSource(id: Account.localSourceID(limits.provider)) {
@@ -57,11 +60,11 @@ enum DemoData {
             (period, UsageSummary(period: period, cost: demo.usage.cost, tokens: demo.usage.tokens,
                                   byProvider: demo.usage.byProvider, buckets: demo.usage.buckets, unit: demo.usage.unit))
         })
-        let system = SystemMonitor()
-        system.pin(PanelLayoutDemo.systemSnapshot, history: (0..<30).map { 18 + 14 * sin(Double($0) / 3) })
-        let model = AppModel(accounts: store, settings: Settings(defaults: defaults), proxy: proxyController,
+        let system = PanelLayoutDemo.makePinnedSystemMonitor()
+        let model = AppModel(accounts: store, settings: Settings(defaults: defaults, managesLoginItem: false),
+                             proxy: proxyController,
                              persistence: LayoutPersistence(directory: directory),
-                             system: system, fixtureUsage: usage, shelfDirectory: shelf)
+                             system: system, fixtureUsage: usage, shelfDirectory: shelf, isolated: true)
         model.shelf.start(capturing: false)
         await proxyController?.refresh()
         await store.refresh()

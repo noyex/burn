@@ -190,14 +190,14 @@ private struct AccountGroupEditor: View {
         } else {
             settings.groups.append(group)
         }
-        model.settings.setAccountSettings(settings)
+        model.setAccountSettings(settings)
         onBack()
     }
 
     private func delete() {
         var settings = model.settings.accountSettings
         settings.groups.removeAll { $0.id == draft.id }
-        model.settings.setAccountSettings(settings)
+        model.setAccountSettings(settings)
         onBack()
     }
 }
@@ -258,7 +258,7 @@ private struct AccountEditor: View {
         updated.showsInPanel = draft.showsInPanel
         updated.cardWindow = draft.cardWindow
         settings.preferences[member.id] = updated == AccountPreferences() ? nil : updated
-        model.settings.setAccountSettings(settings)
+        model.setAccountSettings(settings)
         onBack()
     }
 }

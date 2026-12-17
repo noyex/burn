@@ -930,6 +930,7 @@ struct CLIProxySettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button {
+                guard !PreviewRuntime.isIsolated else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 copiedSnippet = id

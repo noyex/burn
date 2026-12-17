@@ -29,10 +29,15 @@ final class Updater {
     /// When the last check started, answered or not, so a failing one isn't retried on every open.
     @ObservationIgnored private(set) var attemptedAt: Date?
     @ObservationIgnored private var checking = false
+    @ObservationIgnored private let disabled: Bool
+
+    init(disabled: Bool = false) {
+        self.disabled = disabled
+    }
 
     func check() async {
         // Builds without a release tag report 0.0.0; there's nothing sensible to compare them with.
-        guard Self.current != "0.0.0", state == .idle, !checking else { return }
+        guard !disabled, Self.current != "0.0.0", state == .idle, !checking else { return }
         checking = true
         attemptedAt = .now
         defer { checking = false }
@@ -48,7 +53,7 @@ final class Updater {
     /// Downloads the release, swaps it in once this process exits and relaunches.
     /// Falls back to the release page when the app can't replace itself.
     func install() {
-        guard let release = available, state == .idle else { return }
+        guard !disabled, let release = available, state == .idle else { return }
         let dest = Bundle.main.bundleURL
         let fm = FileManager.default
         // A translocated or read-only copy (e.g. run straight from the DMG) can't be swapped in place.

@@ -62,8 +62,8 @@ struct ShelfView: View {
             toggle: { selection.formSymmetricDifference([item.id]) },
             copy: { shelf.copy(group()) },
             copyOne: { shelf.copy([item]) },
-            open: { NSWorkspace.shared.open(item.url) },
-            reveal: { NSWorkspace.shared.activateFileViewerSelecting(group().map(\.url)) },
+            open: { guard !shelf.isIsolated else { return }; NSWorkspace.shared.open(item.url) },
+            reveal: { guard !shelf.isIsolated else { return }; NSWorkspace.shared.activateFileViewerSelecting(group().map(\.url)) },
             delete: {
                 let doomed = group()
                 selection.subtract(doomed.map(\.id))
