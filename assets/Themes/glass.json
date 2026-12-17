@@ -9,7 +9,7 @@
     "lavender": "#E6DFFFB8", "lavender-ink": "#1E1640", "sky": "#D6ECFFB8", "sky-ink": "#0C2C42"
   },
   "shape": { "radius": 22, "gap": 8 },
-  "fonts": { "text": ["Avenir Next", "Segoe UI Variable Text"], "display": ["Avenir Next", "Segoe UI Variable Display"] },
+  "fonts": { "text": ["Avenir Next", "Segoe UI Variable Text", "Segoe UI"], "display": ["Avenir Next", "Segoe UI Variable Display", "Segoe UI"] },
   "backgrounds": {
     "accent": { "gradient": { "colors": ["#FFFFFF80", "#FFFFFF00"], "angle": 170 } },
     "coral": { "gradient": { "colors": ["#FFFFFF73", "#FFFFFF00"], "angle": 170 } },
