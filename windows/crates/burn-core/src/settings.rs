@@ -250,10 +250,9 @@ mod tests {
 
     #[test]
     fn normalizes_appearance_and_favorite_themes() {
-        let mut s: Settings = serde_json::from_str(
-            r#"{"appearance": "dark", "favoriteThemes": ["aurora", "AURORA", "  ", "ember"]}"#,
-        )
-        .unwrap();
+        let mut s: Settings =
+            serde_json::from_str(r#"{"appearance": "dark", "favoriteThemes": ["aurora", "AURORA", "  ", "ember"]}"#)
+                .unwrap();
         s.normalize();
         assert_eq!(s.appearance, AppearanceMode::Dark);
         assert_eq!(s.favorite_themes, vec!["aurora", "ember"]);

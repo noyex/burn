@@ -114,7 +114,12 @@ impl Themes {
     }
 
     /// Duplicates a built-in, user or Default theme into a brand-new user JSON file.
-    pub fn duplicate(&self, source_id: Option<&str>, desired_name: Option<&str>, select: bool) -> Result<SavedTheme, String> {
+    pub fn duplicate(
+        &self,
+        source_id: Option<&str>,
+        desired_name: Option<&str>,
+        select: bool,
+    ) -> Result<SavedTheme, String> {
         let saved = self.dirs.duplicate(source_id, desired_name)?;
         if select {
             self.dirs.select(Some(&saved.id)).map_err(|e| format!("couldn't activate duplicated theme: {e}"))?;
