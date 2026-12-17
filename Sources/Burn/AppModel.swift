@@ -28,6 +28,8 @@ final class AppModel {
     /// Cards wiggle and can be dragged, hidden or resized. Ends when the panel closes.
     var editingPanel = false
     private(set) var layout: LayoutEditorModel?
+    /// An account group opened in full from a layout widget too small to show every account.
+    var layoutDetail: AccountTileID?
 
     var period: Period = .all {
         didSet {

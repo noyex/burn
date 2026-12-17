@@ -103,6 +103,8 @@ struct PopoverView: View {
                     }
                 }
                 .transition(tabTransition)
+            } else if let layout = model.layout, let detail = model.layoutDetail {
+                groupDetail(detail, layout: layout).transition(tabTransition)
             } else if let layout = model.layout {
                 layoutMain(layout).transition(tabTransition)
             } else {
@@ -146,6 +148,7 @@ struct PopoverView: View {
                 selection = []
                 confirmingClear = false
                 if model.layout?.isEditing == true { model.layout?.endEditing() }
+                model.layoutDetail = nil
             }
         }
         .onChange(of: layoutCatalog, initial: true) { _, catalog in
@@ -382,6 +385,37 @@ struct PopoverView: View {
                       columns: semantics.expanded ? semantics.expandedColumns : semantics.compactColumns,
                       maxHeight: semantics.expanded ? 560 : 380, selection: $selection)
         }
+        .environment(\.showAccountGroup) { id in
+            withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = .group(id) }
+        }
+    }
+
+    /// Every account of a group at its natural height, for a layout cell too small to hold them.
+    /// Its own page like Settings, so nothing on the grid moves and nothing scrolls inside a widget.
+    private func groupDetail(_ id: AccountTileID, layout: LayoutEditorModel) -> some View {
+        let tile = model.layoutAccountTile(for: id.layoutSource).map { tile -> AccountTile in
+            // The summary already sent the user here; show the accounts themselves.
+            guard case .group(var group, let members) = tile.content, group.mode == .combined else { return tile }
+            group.presentation = AccountGroupMode.stacked.rawValue
+            return AccountTile(id: tile.id, content: .group(group, members))
+        }
+        let back = {
+            withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = nil }
+        }
+        return VStack(alignment: .leading, spacing: Bento.gap) {
+            HStack(spacing: Bento.gap) {
+                RoundIconButton(systemName: "chevron.left", label: "Back", action: back)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+            }
+            if let tile {
+                AccountPanelScroll(maxHeight: 600, shadowPadding: 14) { AccountTileView(tile: tile) }
+            } else {
+                Text("This group no longer exists.").font(.brand(12)).foregroundStyle(theme.secondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .onChange(of: layout.isEditing) { _, editing in if editing { back() } }
     }
 
     private func runTool(_ tool: String) {

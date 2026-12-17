@@ -96,24 +96,48 @@ private struct AccountGroupTile: View {
     private var ink: Color { style.map { theme.color($0.ink) } ?? color.map(theme.ink) ?? theme.text }
     private var fill: ThemeToken { style?.fill ?? color?.tokens.fill ?? .neutral }
 
+    @Environment(\.showAccountGroup) private var showAll
+
+    /// The combined summary opens the full group instead of expanding inside a fixed layout cell.
+    private var opensInFull: Bool { fills && showAll != nil }
+
     var body: some View {
+        if fills {
+            // A layout cell has a fixed height: show the accounts that fit, then a way to see all of them.
+            ViewThatFits(in: .vertical) {
+                ForEach(Array((0...members.count).reversed()), id: \.self) { shown in
+                    content(showing: shown)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .modifier(GroupBlock(fill: fill, applies: group.mode != .separate))
+        } else {
+            content(showing: members.count).modifier(GroupBlock(fill: fill, applies: group.mode != .separate))
+        }
+    }
+
+    @ViewBuilder
+    private func content(showing shown: Int) -> some View {
+        let hidden = members.count - shown
         if group.mode == .separate {
             VStack(alignment: .leading, spacing: Bento.gap) {
                 title.block(fill, padding: 10)
-                ForEach(members) { member in
+                ForEach(members.prefix(shown)) { member in
                     AccountTileCard(member: member)
                         .id(AccountTileID.member(group: group.id, account: member.id))
                 }
+                if hidden > 0 { more(hidden).block(fill, padding: 10) }
             }
-            .frame(maxWidth: fills ? .infinity : nil, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if group.mode == .combined {
-                    Button { expanded.toggle() } label: {
+                    Button {
+                        if opensInFull { showAll?(group.id) } else { expanded.toggle() }
+                    } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             title
                                 .overlay(alignment: .trailing) {
-                                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                    Image(systemName: opensInFull ? "chevron.right" : expanded ? "chevron.up" : "chevron.down")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(ink)
                                 }
@@ -125,20 +149,47 @@ private struct AccountGroupTile: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
-                    .accessibilityHint(expanded ? "Hide account details" : "Show account details")
-                    .accessibilityAddTraits(expanded ? .isSelected : [])
+                    .accessibilityHint(opensInFull ? "Show every account" : expanded ? "Hide account details" : "Show account details")
+                    .accessibilityAddTraits(expanded && !opensInFull ? .isSelected : [])
                 } else {
                     title
                 }
-                if group.mode != .combined || expanded {
-                    ForEach(members) { member in
-                        Rectangle().fill(ink.opacity(0.17)).frame(height: 1).padding(.vertical, 8)
+                if group.mode != .combined || (expanded && !opensInFull) {
+                    ForEach(members.prefix(shown)) { member in
+                        divider
                         AccountTileRow(member: member, ink: ink, compact: group.mode == .compact, showMemberColor: true)
+                    }
+                    if hidden > 0 {
+                        divider
+                        more(hidden)
                     }
                 }
             }
-            .frame(maxWidth: fills ? .infinity : nil, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
-            .block(fill)
+        }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(ink.opacity(0.17)).frame(height: 1).padding(.vertical, 8)
+    }
+
+    /// Shown when the cell cuts accounts off; opens the whole group where the host allows it.
+    @ViewBuilder
+    private func more(_ hidden: Int) -> some View {
+        if let showAll {
+            Button { showAll(group.id) } label: {
+                HStack(spacing: 4) {
+                    Text("Show all \(members.count) accounts").font(.brand(11, .bold))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityHint("\(hidden) more not shown here")
+        } else {
+            Text("\(hidden) more").font(.brand(11)).foregroundStyle(ink.opacity(0.75))
         }
     }
 
@@ -254,4 +305,19 @@ private struct AccountTileRow: View {
         .font(.brand(11))
         .accessibilityElement(children: .combine)
     }
+}
+
+/// The group's single block, for every mode but separate tiles (each account is its own block there).
+private struct GroupBlock: ViewModifier {
+    let fill: ThemeToken
+    let applies: Bool
+
+    func body(content: Content) -> some View {
+        if applies { content.block(fill) } else { content }
+    }
+}
+
+extension EnvironmentValues {
+    /// Opens an account group in full, for layout cells too small to show every account.
+    @Entry var showAccountGroup: ((String) -> Void)? = nil
 }
