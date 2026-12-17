@@ -1,0 +1,83 @@
+{
+  "accounts": [
+    {
+      "id": "account-1",
+      "kind": "account",
+      "provider": "codex"
+    }
+  ],
+  "format": "burn",
+  "kind": "profile",
+  "name": "Focus Desk",
+  "profile": {
+    "activeScreenId": "screen-focus",
+    "id": "profile-focus",
+    "name": "Focus Desk",
+    "screens": [
+      {
+        "builtInRole": "dashboard",
+        "grid": {
+          "columns": 12,
+          "packing": "vertical",
+          "rowUnit": "compact"
+        },
+        "groups": [],
+        "id": "screen-focus",
+        "kind": "grid",
+        "name": "Focus",
+        "widgets": [
+          {
+            "frame": {
+              "h": 2,
+              "w": 12,
+              "x": 0,
+              "y": 0
+            },
+            "hidden": false,
+            "id": "widget-account-1",
+            "kind": "accountCard",
+            "locked": false,
+            "source": {
+              "domain": "account",
+              "scope": "5h",
+              "targetId": "account-1"
+            },
+            "themeRef": {
+              "surfaceToken": "mono"
+            }
+          }
+        ]
+      }
+    ],
+    "themeRef": {
+      "appearance": "dark",
+      "themeId": "burn:embedded"
+    }
+  },
+  "theme": {
+    "colors": {
+      "accent": "#8B5CF6",
+      "mono": "#1A1B26"
+    },
+    "name": "Focus Slate",
+    "overrides": {
+      "widget-instances": {
+        "widget-account-1": {
+          "borders": {
+            "color": "accent",
+            "style": "solid",
+            "width": 1
+          },
+          "shape": {
+            "radius": 10
+          }
+        }
+      }
+    },
+    "shape": {
+      "gap": 6,
+      "radius": 12
+    }
+  },
+  "version": 1
+}
