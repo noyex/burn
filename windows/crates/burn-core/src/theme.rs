@@ -3817,6 +3817,69 @@ pub fn font_installed(name: &str) -> bool {
     installed_family(name).is_some()
 }
 
+/// Every installed system font family name, sorted case-insensitively and deduplicated.
+pub fn installed_families() -> Vec<String> {
+    with_system_fonts(|fonts| {
+        let mut names: Vec<String> = fonts.families.values().cloned().collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names
+    })
+}
+
+/// Sanitizes an arbitrary theme name into a safe lowercase file stem without path characters.
+pub fn slugify_theme_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() || lower == '_' {
+            out.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches(['-', '_', '.']);
+    if trimmed.is_empty() { "custom-theme".to_string() } else { trimmed.chars().take(64).collect() }
+}
+
+/// Decodes standard RFC 4648 base64 (ignoring ASCII whitespace) for small theme image uploads.
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    let mut saw_pad = false;
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if byte == b'=' {
+            saw_pad = true;
+            continue;
+        }
+        if saw_pad {
+            return Err("invalid base64 padding".into());
+        }
+        let val: u32 = match byte {
+            b'A'..=b'Z' => (byte - b'A') as u32,
+            b'a'..=b'z' => (byte - b'a' + 26) as u32,
+            b'0'..=b'9' => (byte - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err("invalid base64 character".into()),
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
 /// The database of installed fonts, for drawing with one of them.
 pub fn system_fonts() -> Arc<resvg::usvg::fontdb::Database> {
     with_system_fonts(|fonts| fonts.db.clone())
@@ -3881,15 +3944,21 @@ pub struct Loaded {
     pub selected: Option<String>,
     /// What's wrong with the selected theme.
     pub issues: Vec<String>,
+    /// Structured diagnostics for the selected theme.
+    pub diagnostics: Vec<Diagnostic>,
     /// The folder of the active theme file, where its pictures live.
     pub theme_dir: Option<PathBuf>,
 }
 
-fn read_theme(path: &Path, font_exists: &dyn Fn(&str) -> bool) -> Option<(ResolvedTheme, Vec<String>)> {
+fn read_theme_detailed(path: &Path, font_exists: &dyn Fn(&str) -> bool) -> Option<ParseResult> {
     let data = fs::read(path).ok()?;
     let name = path.file_stem()?.to_string_lossy();
     let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    Some(ResolvedTheme::parse(&data, &name, font_exists, &|file| folder.join(file).is_file()))
+    Some(ResolvedTheme::parse_detailed(&data, &name, font_exists, &|file| folder.join(file).is_file()))
+}
+
+fn read_theme(path: &Path, font_exists: &dyn Fn(&str) -> bool) -> Option<(ResolvedTheme, Vec<String>)> {
+    read_theme_detailed(path, font_exists).map(|parsed| (parsed.theme.clone(), parsed.issues()))
 }
 
 fn list(dir: &Path, built_in: bool, font_exists: &dyn Fn(&str) -> bool) -> Vec<Entry> {
@@ -3960,23 +4029,41 @@ impl ThemeDirs {
 
         let mut theme = ResolvedTheme::standard();
         let mut issues = Vec::new();
+        let mut diagnostics = Vec::new();
         let mut theme_dir = None;
         if let Some(n) = &name {
             // A name, never a path out of the themes folder.
             if n.contains(['/', '\\', ':']) || n.starts_with('.') {
-                issues.push("active.txt must hold a theme's file name, not a path.".to_string());
+                let message = "active.txt must hold a theme's file name, not a path.".to_string();
+                issues.push(message.clone());
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    code: DiagnosticCode::InvalidRoot,
+                    path: "active.txt".into(),
+                    scope: ThemeScope::Global,
+                    message,
+                });
             } else {
                 let file = self.file_for(n);
-                if let Some((loaded, problems)) = read_theme(&file, font_exists) {
-                    theme = loaded;
-                    issues = problems;
+                if let Some(parsed) = read_theme_detailed(&file, font_exists) {
+                    issues = parsed.issues();
+                    theme = parsed.theme;
+                    diagnostics = parsed.diagnostics;
                     theme_dir = file.parent().map(Path::to_path_buf);
                 } else {
-                    issues.push(format!("Theme \"{n}\" isn't in the themes folder."));
+                    let message = format!("Theme \"{n}\" isn't in the themes folder.");
+                    issues.push(message.clone());
+                    diagnostics.push(Diagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        code: DiagnosticCode::InvalidRoot,
+                        path: "active.txt".into(),
+                        scope: ThemeScope::Global,
+                        message,
+                    });
                 }
             }
         }
-        Loaded { theme, available, selected: name, issues, theme_dir }
+        Loaded { theme, available, selected: name, issues, diagnostics, theme_dir }
     }
 
     /// Turns a theme on (or the built-in look with `None`) by writing `active.txt` atomically.
@@ -4049,6 +4136,242 @@ impl ThemeDirs {
         }
         (1, out)
     }
+
+    /// Reads the raw JSON document for an existing user or built-in theme, or `{}` for Default.
+    pub fn read_raw_json(&self, id: Option<&str>) -> Result<Value, String> {
+        let Some(id) = id else {
+            return Ok(Value::Object(Map::new()));
+        };
+        if id.is_empty() || id.contains(['/', '\\', ':']) || id.starts_with('.') {
+            return Err("invalid theme identifier".into());
+        }
+        let path = self.file_for(id);
+        let data = fs::read(&path).map_err(|e| format!("couldn't read theme \"{id}\": {e}"))?;
+        let decoded = decode(&data);
+        let parsed: Value =
+            serde_json::from_slice(&decoded).map_err(|e| format!("theme \"{id}\" isn't valid JSON: {e}"))?;
+        if !parsed.is_object() {
+            return Err(format!("theme \"{id}\" must be a JSON object"));
+        }
+        Ok(parsed)
+    }
+
+    /// Saves a theme JSON object as a brand-new file in the user's themes folder without ever
+    /// overwriting an existing file (case-insensitively on Windows and macOS alike).
+    pub fn save_new(&self, desired_id: &str, value: &Value) -> Result<SavedTheme, String> {
+        use std::io::Write;
+        if !value.is_object() {
+            return Err("theme document must be a JSON object".into());
+        }
+        fs::create_dir_all(&self.user).map_err(|e| format!("couldn't create themes folder: {e}"))?;
+        let base = slugify_theme_id(desired_id);
+        let existing: BTreeSet<String> = fs::read_dir(&self.user)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok().map(|s| s.to_lowercase()))
+            .collect();
+        let mut pretty = serde_json::to_string_pretty(value).map_err(|e| format!("couldn't serialize theme: {e}"))?;
+        pretty.push('\n');
+
+        let mut attempt = 1u32;
+        loop {
+            let id = if attempt == 1 { base.clone() } else { format!("{base}-{attempt}") };
+            let file_name = format!("{id}.json");
+            if existing.contains(&file_name.to_lowercase()) {
+                attempt += 1;
+                if attempt > 9999 {
+                    return Err("couldn't allocate a unique theme filename".into());
+                }
+                continue;
+            }
+            let path = self.user.join(&file_name);
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    file.write_all(pretty.as_bytes()).map_err(|e| format!("couldn't write theme: {e}"))?;
+                    let title = value
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                        .unwrap_or_else(|| id.clone());
+                    return Ok(SavedTheme { id, path, title });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    if attempt > 9999 {
+                        return Err("couldn't allocate a unique theme filename".into());
+                    }
+                }
+                Err(e) => return Err(format!("couldn't save theme: {e}")),
+            }
+        }
+    }
+
+    /// Duplicates an existing user or built-in theme (or Default) into a new user file.
+    pub fn duplicate(&self, source_id: Option<&str>, desired_name: Option<&str>) -> Result<SavedTheme, String> {
+        let mut value = self.read_raw_json(source_id)?;
+        let obj = value.as_object_mut().ok_or_else(|| "theme document must be a JSON object".to_string())?;
+        let base_title = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| source_id.map(ToOwned::to_owned))
+            .unwrap_or_else(|| "Default".to_string());
+        let next_title = desired_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("{base_title} Copy"));
+        obj.insert("name".into(), Value::String(next_title.clone()));
+        let desired_slug = source_id.map(|id| format!("{id}-copy")).unwrap_or_else(|| next_title.clone());
+        self.save_new(&desired_slug, &value)
+    }
+
+    /// Stores a local PNG or JPEG image in the user's themes folder without overwriting existing files.
+    pub fn save_image(&self, file_name: &str, bytes: &[u8]) -> Result<SavedImage, String> {
+        use std::io::Write;
+        if bytes.is_empty() {
+            return Err("image file is empty".into());
+        }
+        if bytes.len() as u64 > MAX_IMAGE_BYTES {
+            return Err("image file exceeds the 25 MB limit".into());
+        }
+        let detected_ext = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "png"
+        } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            "jpg"
+        } else {
+            return Err("only PNG and JPEG images are supported".into());
+        };
+        let stem = Path::new(file_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(slugify_theme_id)
+            .unwrap_or_else(|| "background".into());
+        fs::create_dir_all(&self.user).map_err(|e| format!("couldn't create themes folder: {e}"))?;
+        let existing: BTreeSet<String> = fs::read_dir(&self.user)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok().map(|s| s.to_lowercase()))
+            .collect();
+
+        let mut attempt = 1u32;
+        loop {
+            let candidate = if attempt == 1 {
+                format!("{stem}.{detected_ext}")
+            } else {
+                format!("{stem}-{attempt}.{detected_ext}")
+            };
+            if existing.contains(&candidate.to_lowercase()) {
+                attempt += 1;
+                if attempt > 9999 {
+                    return Err("couldn't allocate a unique image filename".into());
+                }
+                continue;
+            }
+            let path = self.user.join(&candidate);
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    file.write_all(bytes).map_err(|e| format!("couldn't write image: {e}"))?;
+                    let version = fs::metadata(&path)
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_millis() as u64);
+                    return Ok(SavedImage { file: candidate, path: path.to_string_lossy().into_owned(), version });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    if attempt > 9999 {
+                        return Err("couldn't allocate a unique image filename".into());
+                    }
+                }
+                Err(e) => return Err(format!("couldn't save image: {e}")),
+            }
+        }
+    }
+
+    /// Lists PNG and JPEG background images available in the user's themes folder.
+    pub fn list_images(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(&self.user) else { return Vec::new() };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
+            })
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(ToOwned::to_owned))
+            .collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// Parses an unsaved theme JSON document for live studio preview without touching disk.
+    pub fn preview_json(
+        &self,
+        value: &Value,
+        base_id: Option<&str>,
+        font_exists: &dyn Fn(&str) -> bool,
+    ) -> ThemePreviewState {
+        let bytes = serde_json::to_vec(value).unwrap_or_default();
+        let fallback = base_id.unwrap_or("Draft");
+        let base_dir = base_id.and_then(|id| {
+            let p = self.file_for(id);
+            p.parent().map(Path::to_path_buf)
+        });
+        let parsed = ResolvedTheme::parse_detailed(&bytes, fallback, font_exists, &|file| {
+            self.user.join(file).is_file() || base_dir.as_ref().is_some_and(|d| d.join(file).is_file())
+        });
+        let image_dir = |file: &str| -> Option<PathBuf> {
+            if self.user.join(file).is_file() {
+                Some(self.user.clone())
+            } else if let Some(d) = &base_dir
+                && d.join(file).is_file()
+            {
+                Some(d.clone())
+            } else {
+                None
+            }
+        };
+        let look = look_state_with_resolver(&parsed.theme, &image_dir);
+        let swatch = swatch_state(&parsed.theme);
+        let issues = parsed.issues();
+        let diagnostics = parsed.diagnostics.iter().map(diagnostic_state).collect();
+        ThemePreviewState { look, swatch, issues, diagnostics }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTheme {
+    pub id: String,
+    pub path: PathBuf,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedImage {
+    pub file: String,
+    pub path: String,
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeStudioMeta {
+    pub installed_fonts: Vec<String>,
+    pub images: Vec<String>,
 }
 
 // MARK: panel state
@@ -4107,7 +4430,233 @@ pub struct BackgroundState {
     pub pattern: Option<PatternState>,
 }
 
-/// The active theme as the panel's CSS needs it: only what the theme sets, colors as hex.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypographyState {
+    pub scale: f64,
+    pub display_scale: f64,
+    pub weight: String,
+    pub display_weight: String,
+    pub tabular_numbers: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpacingState {
+    pub density: String,
+    pub padding: f64,
+    pub item_gap: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BorderState {
+    pub width: f64,
+    pub style: String,
+    pub color: String,
+    pub opacity: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectsState {
+    pub shadow: String,
+    pub shadow_radius: f64,
+    pub shadow_y: f64,
+    pub shadow_opacity: f64,
+    pub material: String,
+    pub blur: f64,
+    pub opacity: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionState {
+    pub preset: String,
+    pub duration_scale: f64,
+    pub animated_patterns: bool,
+    pub respect_reduce_motion: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeterState {
+    pub style: String,
+    pub chart_style: String,
+    pub thickness: f64,
+    pub radius: f64,
+    pub track_opacity: f64,
+    pub show_labels: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypographyOverrideState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_weight: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tabular_numbers: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpacingOverrideState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub density: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_gap: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BorderOverrideState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectsOverrideState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_y: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blur: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionOverrideState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub animated_patterns: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub respect_reduce_motion: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeterOverrideState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_labels: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeOverrideState {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub resets: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub light: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub dark: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pill: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_font: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub backgrounds: BTreeMap<String, BackgroundState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typography: Option<TypographyOverrideState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<SpacingOverrideState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borders: Option<BorderOverrideState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<EffectsOverrideState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionOverrideState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meters: Option<MeterOverrideState>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeOverridesState {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub screens: BTreeMap<String, ThemeOverrideState>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub widget_types: BTreeMap<String, ThemeOverrideState>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub widget_instances: BTreeMap<String, ThemeOverrideState>,
+}
+
+impl ThemeOverridesState {
+    fn is_empty(&self) -> bool {
+        self.screens.is_empty() && self.widget_types.is_empty() && self.widget_instances.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticState {
+    pub severity: String,
+    pub code: String,
+    pub path: String,
+    pub scope: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePreviewState {
+    pub look: LookState,
+    pub swatch: SwatchState,
+    pub issues: Vec<String>,
+    pub diagnostics: Vec<DiagnosticState>,
+}
+
+/// The active theme as the panel's CSS needs it: colors as hex, extended styling and scoped overrides.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LookState {
@@ -4119,6 +4668,14 @@ pub struct LookState {
     pub text_font: Option<String>,
     pub display_font: Option<String>,
     pub backgrounds: BTreeMap<String, BackgroundState>,
+    pub typography: TypographyState,
+    pub spacing: SpacingState,
+    pub borders: BorderState,
+    pub effects: EffectsState,
+    pub motion: MotionState,
+    pub meters: MeterState,
+    #[serde(skip_serializing_if = "ThemeOverridesState::is_empty")]
+    pub overrides: ThemeOverridesState,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -4129,10 +4686,205 @@ pub struct ThemeState {
     pub available: Vec<EntryState>,
     pub default_swatch: SwatchState,
     pub issues: Vec<String>,
+    pub diagnostics: Vec<DiagnosticState>,
     pub folder: String,
     pub agent_prompt: String,
     pub ideas_prompt: String,
     pub look: LookState,
+}
+
+fn scope_label(scope: &ThemeScope) -> String {
+    match scope {
+        ThemeScope::Global => "global".into(),
+        ThemeScope::Screen(id) => format!("screen:{id}"),
+        ThemeScope::WidgetType(id) => format!("widget-type:{id}"),
+        ThemeScope::WidgetInstance(id) => format!("widget-instance:{id}"),
+    }
+}
+
+fn diagnostic_state(d: &Diagnostic) -> DiagnosticState {
+    DiagnosticState {
+        severity: d.severity.key().into(),
+        code: d.code.key().into(),
+        path: d.path.clone(),
+        scope: scope_label(&d.scope),
+        message: d.message.clone(),
+    }
+}
+
+fn backgrounds_state(
+    map: &BTreeMap<Token, BlockBackground>,
+    resolve_image_dir: &dyn Fn(&str) -> Option<PathBuf>,
+) -> BTreeMap<String, BackgroundState> {
+    map.iter()
+        .map(|(slot, background)| {
+            let image = background.image.as_ref().and_then(|image| {
+                let dir = resolve_image_dir(&image.file)?;
+                let (path, version) = picture(&dir, &image.file)?;
+                Some(ImageState { path, opacity: image.opacity, version })
+            });
+            let state = BackgroundState {
+                gradient: background
+                    .gradient
+                    .as_ref()
+                    .map(|g| GradientState { colors: g.colors.iter().map(paint_css).collect(), angle: g.angle }),
+                image,
+                pattern: background.pattern.as_ref().map(|p| PatternState {
+                    kind: p.kind.key().into(),
+                    color: paint_css(&p.color),
+                    highlight: p.highlight.as_ref().map(paint_css),
+                    opacity: p.opacity,
+                    spacing: p.spacing,
+                    size: p.size,
+                    fade: p.fade.map(|f| f.key().into()),
+                }),
+            };
+            (slot.key().to_string(), state)
+        })
+        .collect()
+}
+
+fn override_state(
+    layer: &ThemeOverride,
+    resolve_image_dir: &dyn Fn(&str) -> Option<PathBuf>,
+) -> ThemeOverrideState {
+    let colors = |set: &BTreeMap<Token, Rgba>| set.iter().map(|(t, c)| (t.key().to_string(), c.hex())).collect();
+    ThemeOverrideState {
+        resets: layer.resets.iter().map(|r| r.key()).collect(),
+        light: colors(&layer.light),
+        dark: colors(&layer.dark),
+        radius: layer.radius,
+        gap: layer.gap,
+        pill: layer.pill,
+        text_font: layer.text_font.clone(),
+        display_font: layer.display_font.clone(),
+        backgrounds: backgrounds_state(&layer.backgrounds, resolve_image_dir),
+        typography: (!layer.typography.is_empty()).then(|| TypographyOverrideState {
+            scale: layer.typography.scale,
+            display_scale: layer.typography.display_scale,
+            weight: layer.typography.weight.map(|w| w.key().into()),
+            display_weight: layer.typography.display_weight.map(|w| w.key().into()),
+            tabular_numbers: layer.typography.tabular_numbers,
+        }),
+        spacing: (!layer.spacing.is_empty()).then(|| SpacingOverrideState {
+            density: layer.spacing.density.map(|d| d.key().into()),
+            padding: layer.spacing.padding,
+            item_gap: layer.spacing.item_gap,
+        }),
+        borders: (!layer.borders.is_empty()).then(|| BorderOverrideState {
+            width: layer.borders.width,
+            style: layer.borders.style.map(|s| s.key().into()),
+            color: layer.borders.color.as_ref().map(paint_css),
+            opacity: layer.borders.opacity,
+        }),
+        effects: (!layer.effects.is_empty()).then(|| EffectsOverrideState {
+            shadow: layer.effects.shadow.map(|s| s.key().into()),
+            shadow_radius: layer.effects.shadow_radius,
+            shadow_y: layer.effects.shadow_y,
+            shadow_opacity: layer.effects.shadow_opacity,
+            material: layer.effects.material.map(|m| m.key().into()),
+            blur: layer.effects.blur,
+            opacity: layer.effects.opacity,
+        }),
+        motion: (!layer.motion.is_empty()).then(|| MotionOverrideState {
+            preset: layer.motion.preset.map(|p| p.key().into()),
+            duration_scale: layer.motion.duration_scale,
+            animated_patterns: layer.motion.animated_patterns,
+            respect_reduce_motion: layer.motion.respect_reduce_motion,
+        }),
+        meters: (!layer.meters.is_empty()).then(|| MeterOverrideState {
+            style: layer.meters.style.map(|s| s.key().into()),
+            chart_style: layer.meters.chart_style.map(|s| s.key().into()),
+            thickness: layer.meters.thickness,
+            radius: layer.meters.radius,
+            track_opacity: layer.meters.track_opacity,
+            show_labels: layer.meters.show_labels,
+            fill: layer.meters.fill.as_ref().map(paint_css),
+            track: layer.meters.track.as_ref().map(paint_css),
+        }),
+    }
+}
+
+fn look_state_with_resolver(theme: &ResolvedTheme, resolve_image_dir: &dyn Fn(&str) -> Option<PathBuf>) -> LookState {
+    let colors = |set: &BTreeMap<Token, Rgba>| set.iter().map(|(t, c)| (t.key().to_string(), c.hex())).collect();
+    LookState {
+        light: colors(&theme.light),
+        dark: colors(&theme.dark),
+        radius: theme.radius,
+        gap: theme.gap,
+        pill: theme.pill,
+        text_font: theme.text_font.clone(),
+        display_font: theme.display_font.clone(),
+        backgrounds: backgrounds_state(&theme.backgrounds, resolve_image_dir),
+        typography: TypographyState {
+            scale: theme.typography.scale,
+            display_scale: theme.typography.display_scale,
+            weight: theme.typography.weight.key().into(),
+            display_weight: theme.typography.display_weight.key().into(),
+            tabular_numbers: theme.typography.tabular_numbers,
+        },
+        spacing: SpacingState {
+            density: theme.spacing.density.key().into(),
+            padding: theme.spacing.padding,
+            item_gap: theme.spacing.item_gap,
+        },
+        borders: BorderState {
+            width: theme.borders.width,
+            style: theme.borders.style.key().into(),
+            color: paint_css(&theme.borders.color),
+            opacity: theme.borders.opacity,
+        },
+        effects: EffectsState {
+            shadow: theme.effects.shadow.key().into(),
+            shadow_radius: theme.effects.shadow_radius,
+            shadow_y: theme.effects.shadow_y,
+            shadow_opacity: theme.effects.shadow_opacity,
+            material: theme.effects.material.key().into(),
+            blur: theme.effects.blur,
+            opacity: theme.effects.opacity,
+        },
+        motion: MotionState {
+            preset: theme.motion.preset.key().into(),
+            duration_scale: theme.motion.duration_scale,
+            animated_patterns: theme.motion.animated_patterns,
+            respect_reduce_motion: theme.motion.respect_reduce_motion,
+        },
+        meters: MeterState {
+            style: theme.meters.style.key().into(),
+            chart_style: theme.meters.chart_style.key().into(),
+            thickness: theme.meters.thickness,
+            radius: theme.meters.radius,
+            track_opacity: theme.meters.track_opacity,
+            show_labels: theme.meters.show_labels,
+            fill: theme.meters.fill.as_ref().map(paint_css),
+            track: theme.meters.track.as_ref().map(paint_css),
+        },
+        overrides: ThemeOverridesState {
+            screens: theme
+                .overrides
+                .screens
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), override_state(v, resolve_image_dir)))
+                .collect(),
+            widget_types: theme
+                .overrides
+                .widget_types
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), override_state(v, resolve_image_dir)))
+                .collect(),
+            widget_instances: theme
+                .overrides
+                .widget_instances
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), override_state(v, resolve_image_dir)))
+                .collect(),
+        },
+    }
+}
+
+/// Converts a resolved theme (global or scoped) to panel CSS state.
+pub fn look_state(theme: &ResolvedTheme, theme_dir: Option<&Path>) -> LookState {
+    look_state_with_resolver(theme, &|_| theme_dir.map(Path::to_path_buf))
 }
 
 fn swatch_state(theme: &ResolvedTheme) -> SwatchState {
@@ -4160,35 +4912,6 @@ fn picture(folder: &Path, file: &str) -> Option<(String, u64)> {
 
 impl Loaded {
     pub fn state(&self, dirs: &ThemeDirs) -> ThemeState {
-        let theme = &self.theme;
-        let colors = |set: &BTreeMap<Token, Rgba>| set.iter().map(|(t, c)| (t.key().to_string(), c.hex())).collect();
-        let backgrounds = theme
-            .backgrounds
-            .iter()
-            .map(|(slot, background)| {
-                let image = background.image.as_ref().and_then(|image| {
-                    let (path, version) = picture(self.theme_dir.as_deref()?, &image.file)?;
-                    Some(ImageState { path, opacity: image.opacity, version })
-                });
-                let state = BackgroundState {
-                    gradient: background
-                        .gradient
-                        .as_ref()
-                        .map(|g| GradientState { colors: g.colors.iter().map(paint_css).collect(), angle: g.angle }),
-                    image,
-                    pattern: background.pattern.as_ref().map(|p| PatternState {
-                        kind: p.kind.key().into(),
-                        color: paint_css(&p.color),
-                        highlight: p.highlight.as_ref().map(paint_css),
-                        opacity: p.opacity,
-                        spacing: p.spacing,
-                        size: p.size,
-                        fade: p.fade.map(|f| f.key().into()),
-                    }),
-                };
-                (slot.key().to_string(), state)
-            })
-            .collect();
         let title = match &self.selected {
             None => "Default".to_string(),
             Some(id) => self.available.iter().find(|e| &e.id == id).map_or_else(|| id.clone(), |e| e.title.clone()),
@@ -4208,19 +4931,11 @@ impl Loaded {
                 .collect(),
             default_swatch: swatch_state(&ResolvedTheme::standard()),
             issues: self.issues.clone(),
+            diagnostics: self.diagnostics.iter().map(diagnostic_state).collect(),
             folder: dirs.user.to_string_lossy().into_owned(),
             agent_prompt: dirs.agent_prompt(),
             ideas_prompt: dirs.ideas_prompt(),
-            look: LookState {
-                light: colors(&theme.light),
-                dark: colors(&theme.dark),
-                radius: theme.radius,
-                gap: theme.gap,
-                pill: theme.pill,
-                text_font: theme.text_font.clone(),
-                display_font: theme.display_font.clone(),
-                backgrounds,
-            },
+            look: look_state(&self.theme, self.theme_dir.as_deref()),
         }
     }
 }
@@ -4830,6 +5545,7 @@ mod tests {
             ],
             "defaultSwatch": {"light": ["#D97757", "#DFF26B", "#C9C5FF"], "dark": ["#D97757", "#DFF26B", "#C9C5FF"]},
             "issues": [],
+            "diagnostics": [],
             "folder": d.user.to_string_lossy(),
             "agentPrompt": d.agent_prompt(),
             "ideasPrompt": d.ideas_prompt(),
@@ -4843,7 +5559,26 @@ mod tests {
                     "image": {"path": d.user.join("paper.png").to_string_lossy(), "opacity": 0.4, "version": version},
                     "pattern": {"type": "dots", "color": "var(--accent-ink)", "opacity": 0.25,
                                 "spacing": 8.0, "size": 1.5, "fade": "top"}
-                }}
+                }},
+                "typography": {
+                    "scale": 1.0, "displayScale": 1.0,
+                    "weight": "medium", "displayWeight": "heavy",
+                    "tabularNumbers": true
+                },
+                "spacing": { "density": "comfortable", "padding": 12.0, "itemGap": 8.0 },
+                "borders": { "width": 0.5, "style": "solid", "color": "var(--hairline)", "opacity": 1.0 },
+                "effects": {
+                    "shadow": "medium", "shadowRadius": 20.0, "shadowY": 4.0, "shadowOpacity": 1.0,
+                    "material": "solid", "blur": 0.0, "opacity": 1.0
+                },
+                "motion": {
+                    "preset": "standard", "durationScale": 1.0,
+                    "animatedPatterns": true, "respectReduceMotion": true
+                },
+                "meters": {
+                    "style": "bar", "chartStyle": "bar", "thickness": 6.0,
+                    "radius": 999.0, "trackOpacity": 0.16, "showLabels": true
+                }
             }
         });
         assert_eq!(value, expected);
@@ -5299,5 +6034,106 @@ mod tests {
         assert_eq!(ResetTarget::parse("backgrounds.text"), None);
         assert_eq!(ResetTarget::parse("colors.nope"), None);
         assert_eq!(ResetTarget::parse("shape.nope"), None);
+    }
+
+    #[test]
+    fn save_new_and_duplicate_never_overwrite_existing_files() {
+        let tmp = Tmp::new();
+        tmp.write("user/midnight.json", r##"{"name": "Original Midnight", "colors": {"accent": "#112233"}}"##);
+        tmp.write("built-in/aurora.json", r##"{"name": "Aurora", "colors": {"coral": "#FF5500"}}"##);
+        let d = dirs(&tmp);
+
+        let first = d.save_new("Midnight", &json!({"name": "New Midnight", "colors": {"accent": "#445566"}})).unwrap();
+        assert_eq!(first.id, "midnight-2");
+        assert_eq!(first.title, "New Midnight");
+        // Original user file is completely untouched.
+        let orig = d.read_raw_json(Some("midnight")).unwrap();
+        assert_eq!(orig["name"], "Original Midnight");
+        assert_eq!(orig["colors"]["accent"], "#112233");
+
+        let second = d.save_new("MIDNIGHT", &json!({"name": "Third"})).unwrap();
+        assert_eq!(second.id, "midnight-3");
+
+        let dup_built_in = d.duplicate(Some("aurora"), None).unwrap();
+        assert_eq!(dup_built_in.id, "aurora-copy");
+        assert_eq!(dup_built_in.title, "Aurora Copy");
+        let dup_raw = d.read_raw_json(Some(&dup_built_in.id)).unwrap();
+        assert_eq!(dup_raw["colors"]["coral"], "#FF5500");
+
+        let dup_again = d.duplicate(Some("aurora"), None).unwrap();
+        assert_eq!(dup_again.id, "aurora-copy-2");
+
+        // Path traversal rejected cleanly.
+        assert!(d.read_raw_json(Some("../secret")).is_err());
+        assert_eq!(d.read_raw_json(None).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn save_image_validates_format_and_never_overwrites() {
+        let tmp = Tmp::new();
+        let d = dirs(&tmp);
+        assert!(d.save_image("bad.png", b"not an image").is_err());
+        assert!(d.save_image("empty.png", b"").is_err());
+
+        let png = b"\x89PNG\r\n\x1a\nfake-png-body";
+        let first = d.save_image("My Wallpaper.PNG", png).unwrap();
+        assert_eq!(first.file, "my-wallpaper.png");
+        let second = d.save_image("my-wallpaper.png", png).unwrap();
+        assert_eq!(second.file, "my-wallpaper-2.png");
+        assert_eq!(d.list_images(), vec!["my-wallpaper-2.png", "my-wallpaper.png"]);
+
+        let decoded = decode_base64("SGVsbG8=").unwrap();
+        assert_eq!(decoded, b"Hello");
+        assert!(decode_base64("!!!").is_err());
+    }
+
+    #[test]
+    fn preview_json_serializes_extended_styling_and_scoped_overrides() {
+        let tmp = Tmp::new();
+        let d = dirs(&tmp);
+        let doc = json!({
+            "name": "Studio Preview",
+            "typography": { "scale": 1.15, "display-scale": 1.2, "weight": "semibold", "display-weight": "bold", "tabular-numbers": false },
+            "spacing": { "density": "compact", "padding": 10, "item-gap": 6 },
+            "borders": { "width": 2, "style": "dashed", "color": "accent", "opacity": 0.8 },
+            "effects": { "shadow": "strong", "shadow-radius": 28, "shadow-y": 8, "shadow-opacity": 0.9, "material": "glass", "blur": 16, "opacity": 0.85 },
+            "motion": { "preset": "snappy", "duration-scale": 0.5, "animated-patterns": false, "respect-reduce-motion": true },
+            "meters": { "style": "segmented", "chart-style": "area", "thickness": 8, "radius": 4, "track-opacity": 0.25, "show-labels": false, "fill": "accent", "track": "secondary" },
+            "overrides": {
+                "screens": { "usage": { "shape": { "gap": 10 } } },
+                "widget-types": { "provider-card": { "meters": { "style": "ring" } } },
+                "widget-instances": { "claude": { "reset": ["borders"], "shape": { "radius": 4 } } }
+            }
+        });
+        let preview = d.preview_json(&doc, None, &all_fonts);
+        assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+        assert!(preview.diagnostics.is_empty());
+        assert_eq!(preview.look.typography.scale, 1.15);
+        assert_eq!(preview.look.typography.weight, "semibold");
+        assert!(!preview.look.typography.tabular_numbers);
+        assert_eq!(preview.look.spacing.density, "compact");
+        assert_eq!(preview.look.borders.style, "dashed");
+        assert_eq!(preview.look.borders.color, "var(--accent)");
+        assert_eq!(preview.look.effects.material, "glass");
+        assert_eq!(preview.look.motion.preset, "snappy");
+        assert!(!preview.look.motion.animated_patterns);
+        assert_eq!(preview.look.meters.style, "segmented");
+        assert_eq!(preview.look.meters.chart_style, "area");
+        assert_eq!(preview.look.meters.fill.as_deref(), Some("var(--accent)"));
+        assert_eq!(preview.look.overrides.screens.get("usage").and_then(|o| o.gap), Some(10.0));
+        assert_eq!(
+            preview
+                .look
+                .overrides
+                .widget_types
+                .get("provider-card")
+                .and_then(|o| o.meters.as_ref())
+                .and_then(|m| m.style.as_deref()),
+            Some("ring")
+        );
+        assert_eq!(
+            preview.look.overrides.widget_instances.get("claude").map(|o| o.resets.clone()),
+            Some(vec!["borders".to_string()])
+        );
     }
 }

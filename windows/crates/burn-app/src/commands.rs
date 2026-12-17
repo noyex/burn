@@ -5,6 +5,8 @@ use crate::panel::Panel;
 use crate::themes::Themes;
 use burn_core::Period;
 use burn_core::settings::Settings;
+use burn_core::theme::{LookState, SavedImage, SavedTheme, ThemePreviewState, ThemeStudioMeta};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -57,6 +59,71 @@ pub fn quit(app: AppHandle) {
 #[tauri::command]
 pub async fn set_theme(themes: State<'_, Arc<Themes>>, name: Option<String>) -> Result<(), String> {
     themes.select(name.as_deref())
+}
+
+/// Reads the raw JSON document for an existing theme, or `{}` for the built-in default.
+#[tauri::command]
+pub async fn read_theme_json(themes: State<'_, Arc<Themes>>, id: Option<String>) -> Result<Value, String> {
+    themes.read_raw_json(id.as_deref())
+}
+
+/// Parses an unsaved theme draft JSON for live preview and diagnostics without writing to disk.
+#[tauri::command]
+pub async fn preview_theme_json(
+    themes: State<'_, Arc<Themes>>,
+    document: Value,
+    base_id: Option<String>,
+) -> Result<ThemePreviewState, String> {
+    Ok(themes.preview_json(&document, base_id.as_deref()))
+}
+
+/// Saves a theme JSON as a new file in the user's themes folder without overwriting existing files.
+#[tauri::command]
+pub async fn save_theme_new(
+    themes: State<'_, Arc<Themes>>,
+    desired_id: String,
+    document: Value,
+    select: Option<bool>,
+) -> Result<SavedTheme, String> {
+    themes.save_new(&desired_id, &document, select.unwrap_or(true))
+}
+
+/// Duplicates a theme into a brand-new JSON file in the user's themes folder.
+#[tauri::command]
+pub async fn duplicate_theme(
+    themes: State<'_, Arc<Themes>>,
+    source_id: Option<String>,
+    desired_name: Option<String>,
+    select: Option<bool>,
+) -> Result<SavedTheme, String> {
+    themes.duplicate(source_id.as_deref(), desired_name.as_deref(), select.unwrap_or(true))
+}
+
+/// Saves a PNG or JPEG background image into the user's themes folder without overwriting.
+#[tauri::command]
+pub async fn save_theme_image(
+    themes: State<'_, Arc<Themes>>,
+    file_name: String,
+    data_base64: String,
+) -> Result<SavedImage, String> {
+    themes.save_image(&file_name, &data_base64)
+}
+
+/// Lists installed font families and user background images for Theme Studio pickers.
+#[tauri::command]
+pub async fn get_theme_studio_meta(themes: State<'_, Arc<Themes>>) -> Result<ThemeStudioMeta, String> {
+    Ok(themes.studio_meta())
+}
+
+/// Resolves the active theme for a screen / widget type / widget instance scope.
+#[tauri::command]
+pub fn resolve_theme_scope(
+    themes: State<'_, Arc<Themes>>,
+    screen: Option<String>,
+    widget_type: Option<String>,
+    widget_instance: Option<String>,
+) -> LookState {
+    themes.resolve_scope(screen.as_deref(), widget_type.as_deref(), widget_instance.as_deref())
 }
 
 /// Shows the user's themes folder in the file manager.
