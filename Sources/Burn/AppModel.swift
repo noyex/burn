@@ -34,6 +34,8 @@ final class AppModel {
     private(set) var hasSavedLayout = false
     /// An account group opened in full from a layout widget too small to show every account.
     var layoutDetail: AccountTileID?
+    /// Coordinates portable `.burn` export, OS double-click intake, preview, and explicit import.
+    let burnFiles = BurnFileCoordinator()
 
     var period: Period = .all {
         didSet {
@@ -141,6 +143,37 @@ final class AppModel {
         layout?.detachFromDisk()
         layout = nil
         useLayoutPanel()
+    }
+
+    /// Reads the saved layout even while the classic panel is active.
+    var portableLayoutDocument: LayoutDocument {
+        layout?.documentForSaving
+            ?? layoutPersistence?.load(legacy: migratedPanelLayout).document
+            ?? migratedPanelLayout()
+    }
+
+    /// Commits the import synchronously on the main actor, then replaces the old editor before
+    /// any queued autosave can run. If saving fails, the current editor stays attached.
+    func applyImportedLayout(
+        _ document: LayoutDocument,
+        preferences: LayoutEditorPreferences? = nil,
+        activateProfileId: String? = nil
+    ) throws {
+        let currentPrefs = preferences ?? layout?.preferences ?? layoutPersistence?.loadPreferences() ?? LayoutEditorPreferences()
+        let pruned = currentPrefs.pruned(for: document)
+        if let layoutPersistence {
+            try layoutPersistence.save(document, preferences: pruned)
+            reloadLayout()
+        } else {
+            settings.classicPanel = false
+            let model = LayoutEditorModel(document: document, preferences: pruned, catalog: panelWidgetCatalog)
+            model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
+            layout = model
+            hasSavedLayout = true
+        }
+        if let activateProfileId {
+            layout?.showProfile(activateProfileId)
+        }
     }
 
     /// Lets later features (proxy, imports) add sources and library entries to the editor.

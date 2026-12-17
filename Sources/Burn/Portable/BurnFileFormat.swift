@@ -32,8 +32,9 @@ enum BurnFileFormat {
     /// Built-in theme names (docs/themes.md). An imported theme never takes one of these names,
     /// because a user file with the same name would replace the built-in theme.
     static let builtInThemeNames: Set<String> = [
-        "aurora", "circuit", "ember", "frost", "glow-dots", "neon", "nyx", "obsidian",
-        "pastel", "prism", "rain", "raster", "tide", "titanium",
+        "aurora", "canvas", "circuit", "ember", "frost", "glass", "glow-dots",
+        "graphite", "midnight", "neon", "nyx", "obsidian", "paper", "pastel",
+        "porcelain", "prism", "rain", "raster", "terminal", "tide", "titanium",
     ]
 
     /// Known provider ids allowed as anonymous hints on exported account placeholders.

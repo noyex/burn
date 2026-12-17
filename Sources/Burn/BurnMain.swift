@@ -44,8 +44,21 @@ enum BurnMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var previewWindow: NSWindow?
+    private var appModel: AppModel?
+    /// `.burn` files double-clicked in Finder before `applicationDidFinishLaunching` finished wiring the model.
+    private var pendingOpenedURLs: [URL] = []
 
     private var demo: PanelLayoutDemo.Sandbox?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let burnURLs = urls.filter(BurnNativeFileIO.isBurnFileURL)
+        guard !burnURLs.isEmpty else { return }
+        if let appModel {
+            appModel.burnFiles.receiveOpenedURLs(burnURLs)
+        } else {
+            pendingOpenedURLs.append(contentsOf: burnURLs)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
@@ -79,17 +92,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if args.contains("--layout-classic") { demo.model.useClassicPanel() }
                 if args.contains("--layout-edit") { demo.model.layout?.beginEditing() }
+                if let flag = args.firstIndex(of: "--open-burn"),
+                   let path = args.dropFirst(flag + 1).first {
+                    demo.model.burnFiles.openFile(at: URL(fileURLWithPath: path))
+                }
+                self.appModel = demo.model
                 previewWindow = Self.makePreviewWindow(model: demo.model)
             }
             return
         }
         let model = AppModel()
+        self.appModel = model
         ThemeStore.shared.onChange = { [weak model] in model?.settingsChanged() }
         ThemeStore.shared.start()
         if preview {
+            if let flag = args.firstIndex(of: "--open-burn"),
+               let path = args.dropFirst(flag + 1).first {
+                model.burnFiles.openFile(at: URL(fileURLWithPath: path))
+            }
             previewWindow = Self.makePreviewWindow(model: model)
         } else {
-            statusItem = StatusItemController(model: model)
+            let controller = StatusItemController(model: model)
+            statusItem = controller
+            model.burnFiles.onRequestPresentation = { [weak controller] in
+                controller?.openForImport()
+            }
+        }
+        if !pendingOpenedURLs.isEmpty {
+            let queued = pendingOpenedURLs
+            pendingOpenedURLs = []
+            model.burnFiles.receiveOpenedURLs(queued)
         }
         // A preview next to the installed app would save every copied image twice,
         // rewrite usage.sqlite with a different branch's schema, and updating it would replace the build it runs from.

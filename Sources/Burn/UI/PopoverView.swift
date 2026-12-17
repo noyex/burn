@@ -18,6 +18,7 @@ struct PopoverView: View {
     @State private var showingSettings = CommandLine.arguments.contains("--settings")
         || CommandLine.arguments.contains("--themes")
         || CommandLine.arguments.contains("--proxy")
+        || CommandLine.arguments.contains("--burn-files")
     /// `--themes` opens it on the theme page.
     @State private var pickingTheme = CommandLine.arguments.contains("--themes")
     @State private var managingAccounts = false
@@ -43,6 +44,7 @@ struct PopoverView: View {
     private var shelfWidth: CGFloat { model.settings.shelfExpanded ? Self.expandedWidth : Self.usageWidth }
     /// Width of the blocks; the panel adds room for their shadows around it.
     private var width: CGFloat {
+        if model.burnFiles.hasActivePresentation { return 340 }
         if showingSettings { return previewShown ? Self.usageWidth + Self.previewGap + previewWidth : Self.usageWidth }
         if let layout = model.layout { return layoutWidth(layout) }
         return model.settings.tab == .shelf ? shelfWidth : Self.usageWidth
@@ -68,7 +70,12 @@ struct PopoverView: View {
     var body: some View {
         let visible = model.popoverVisible
         ZStack(alignment: .topLeading) {
-            if showingSettings {
+            if model.burnFiles.hasActivePresentation {
+                BurnImportPreviewView(model: model)
+                    .block(.surface)
+                    .frame(width: 340)
+                    .transition(tabTransition)
+            } else if showingSettings {
                 HStack(alignment: .top, spacing: Self.previewGap) {
                     SettingsView(model: model, onBack: {
                         withAnimation(.snappy(duration: 0.25)) { showingSettings = false }
@@ -100,7 +107,7 @@ struct PopoverView: View {
                         }
                         .frame(width: previewWidth)
                         // What Theme Studio is editing or the pointer rests on, never saved by itself.
-                        .environment(\.themePresentation, ThemeStore.shared.preview)
+                        .environment(\.themePresentation, ThemeStore.shared.preview ?? model.layout.flatMap(profileTheme))
                         .environment(\.colorScheme, previewScheme)
                         // Only there to be looked at.
                         .allowsHitTesting(false)
@@ -110,9 +117,13 @@ struct PopoverView: View {
                 }
                 .transition(tabTransition)
             } else if let layout = model.layout, let detail = model.layoutDetail {
-                groupDetail(detail, layout: layout).transition(tabTransition)
+                groupDetail(detail, layout: layout)
+                    .environment(\.themePresentation, profileTheme(layout))
+                    .transition(tabTransition)
             } else if let layout = model.layout {
-                layoutMain(layout).transition(tabTransition)
+                layoutMain(layout)
+                    .environment(\.themePresentation, profileTheme(layout))
+                    .transition(tabTransition)
             } else {
                 main.transition(tabTransition)
             }
@@ -388,6 +399,13 @@ struct PopoverView: View {
 
     // MARK: Layout
 
+    private func profileTheme(_ layout: LayoutEditorModel) -> ThemePresentation? {
+        guard let id = layout.profile.themeRef?.themeId,
+              let entry = ThemeStore.shared.available.first(where: { $0.id == id })
+        else { return nil }
+        return ThemePresentation(look: entry.look, directory: ThemeStore.file(for: id).deletingLastPathComponent())
+    }
+
     /// The panel once the user has a layout: their screens, widgets and profiles.
     private func layoutMain(_ layout: LayoutEditorModel) -> some View {
         VStack(alignment: .leading, spacing: Bento.gap) {
@@ -403,7 +421,7 @@ struct PopoverView: View {
     }
 
     private func layoutWorkspace(_ layout: LayoutEditorModel) -> some View {
-        LayoutWorkspaceView(model: layout, maxCanvasHeight: 600) { context in
+        LayoutWorkspaceView(model: layout, maxCanvasHeight: 600, burnActions: burnEditorActions(for: layout)) { context in
             PanelLayoutWidget(app: model, context: context) { tool in runTool(tool) }
         } shelf: { semantics in
             ShelfView(shelf: model.shelf, width: layoutWidth(layout),
@@ -413,6 +431,42 @@ struct PopoverView: View {
         .environment(\.showAccountGroup) { id in
             withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = .group(id) }
         }
+    }
+
+    private func burnEditorActions(for layout: LayoutEditorModel) -> BurnLayoutEditorActions {
+        BurnLayoutEditorActions(
+            exportLayout: {
+                if model.burnFiles.exportLayoutInteractive(from: model),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            exportProfile: { profile, includeTheme in
+                let themeId = profile.themeRef?.themeId ?? ThemeStore.shared.selected
+                if model.burnFiles.exportProfileInteractive(profile, includeTheme: includeTheme, themeId: themeId, from: model),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            exportTileStyle: { widget in
+                if model.burnFiles.exportTileStyleInteractive(widget: widget, themeId: layout.profile.themeRef?.themeId),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            importBurnFile: { targetTile in
+                model.burnFiles.promptAndImport(targetTile: targetTile)
+            }
+        )
     }
 
     /// Every account of a group at its natural height, for a layout cell too small to hold them.

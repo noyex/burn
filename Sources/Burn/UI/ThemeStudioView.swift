@@ -5,6 +5,7 @@ import SwiftUI
 /// Nothing reaches the themes folder until Save, and Save always writes a new file.
 struct ThemeStudioView: View {
     let draft: ThemeDraft
+    var burnFiles: BurnFileCoordinator?
 
     @State private var scope: ThemeScope = .global
     @State private var section: Part = .colors
@@ -576,7 +577,10 @@ struct ThemeStudioView: View {
     private var footer: some View {
         HStack(spacing: 6) {
             Menu {
-                Button("Export…", action: export)
+                Button("Export JSON…", action: export)
+                if burnFiles != nil {
+                    Button("Export .burn…", action: exportBurn)
+                }
                 Divider()
                 Button("Reset \(scope.title)") { draft.resetScope(scope) }
                     .disabled(!draft.hasLayer(scope))
@@ -623,6 +627,19 @@ struct ThemeStudioView: View {
     private func export() {
         guard let url = StudioFiles.exportLocation(name: ThemeStore.freeName(for: draft.name)) else { return }
         do { try store.export(draft, to: url) } catch { message = error.localizedDescription }
+    }
+
+    private func exportBurn() {
+        guard let burnFiles else { return }
+        if burnFiles.exportThemeInteractive(themeId: nil, rawData: draft.data, name: draft.name, themeStore: store) {
+            if let notice = burnFiles.lastNotice, !notice.omissions.isEmpty {
+                message = "\(notice.title). \(notice.omissions.joined(separator: " "))"
+            } else {
+                message = nil
+            }
+        } else if let error = burnFiles.lastError {
+            message = error
+        }
     }
 
     private func shuffle() {

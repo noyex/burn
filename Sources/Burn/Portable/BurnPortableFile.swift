@@ -1152,26 +1152,17 @@ enum BurnPortableFileStore {
         let directory = url.deletingLastPathComponent()
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let targetURL: URL
-        if fm.fileExists(atPath: url.path) {
-            if allowOverwrite {
-                if case let .newerVersion(version) = probeFileVersion(at: url) {
-                    throw BurnFileError(
-                        .unsupportedVersion,
-                        path: "version",
-                        message: "Refusing to overwrite .burn file from newer Burn version \(version)."
-                    )
-                }
-                targetURL = url
-            } else {
-                targetURL = nonCollidingURL(for: url)
-            }
-        } else {
-            targetURL = url
+        guard allowOverwrite else { return try writeNewFile(result.data, to: url) }
+        if fm.fileExists(atPath: url.path),
+           case let .newerVersion(version) = probeFileVersion(at: url) {
+            throw BurnFileError(
+                .unsupportedVersion,
+                path: "version",
+                message: "Refusing to overwrite .burn file from newer Burn version \(version)."
+            )
         }
-
-        try result.data.write(to: targetURL, options: .atomic)
-        return targetURL
+        try result.data.write(to: url, options: .atomic)
+        return url
     }
 
     /// Saves an imported theme JSON into `themesDirectory` without ever overwriting an existing or built-in theme.
@@ -1185,12 +1176,28 @@ enum BurnPortableFileStore {
             name.hasSuffix(".json") ? String(name.dropLast(".json".count)).lowercased() : nil
         })
         let safeId = BurnText.slugifyThemeId(plan.suggestedThemeId, existing: existingIds)
-        var targetURL = themesDirectory.appendingPathComponent("\(safeId).json")
-        if fm.fileExists(atPath: targetURL.path) {
-            targetURL = nonCollidingURL(for: targetURL)
+        return try writeNewFile(plan.themeData, to: themesDirectory.appendingPathComponent("\(safeId).json"))
+    }
+
+    private static func writeNewFile(_ data: Data, to url: URL) throws -> URL {
+        let fm = FileManager.default
+        let directory = url.deletingLastPathComponent()
+        let temp = directory.appendingPathComponent(".burn-\(UUID().uuidString).tmp")
+        try data.write(to: temp, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: temp) }
+        let stem = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        for suffix in 1...10_000 {
+            let name = suffix == 1 ? stem : "\(stem)-\(suffix)"
+            let candidate = directory.appendingPathComponent(name).appendingPathExtension(ext)
+            do {
+                try fm.linkItem(at: temp, to: candidate)
+                return candidate
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                continue
+            }
         }
-        try plan.themeData.write(to: targetURL, options: .atomic)
-        return targetURL
+        throw CocoaError(.fileWriteFileExists)
     }
 
     static func nonCollidingURL(for url: URL) -> URL {

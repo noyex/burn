@@ -1,0 +1,363 @@
+import Foundation
+import Testing
+@testable import Burn
+
+@MainActor
+struct BurnFileIntegrationTests {
+    private static var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private static var fixturesDir: URL {
+        repoRoot.appendingPathComponent("fixtures/burn", isDirectory: true)
+    }
+
+    private static var builtInThemesDir: URL {
+        repoRoot.appendingPathComponent("assets/Themes", isDirectory: true)
+    }
+
+    private func makeTempDir(_ label: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("burn-integration-\(label)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func loadFixture(_ name: String) throws -> Data {
+        try Data(contentsOf: Self.fixturesDir.appendingPathComponent(name))
+    }
+
+    // MARK: - All 21 Built-In Themes
+
+    @Test func all21BuiltInThemesExportInspectAndMaterializeWithoutCollision() async throws {
+        let tempThemesDir = try makeTempDir("all-21-themes")
+        defer { try? FileManager.default.removeItem(at: tempThemesDir) }
+
+        let themeURLs = try FileManager.default.contentsOfDirectory(
+            at: Self.builtInThemesDir,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        #expect(themeURLs.count == 21)
+
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+
+        for url in themeURLs {
+            let builtInId = url.deletingPathExtension().lastPathComponent
+            let rawData = try BurnNativeFileIO.readBoundedData(at: url)
+            let exported = try BurnFileCoordinator.prepareThemeExport(themeId: nil, rawData: rawData, name: builtInId)
+
+            let coordinator = BurnFileCoordinator()
+            coordinator.openData(exported.data, fileName: "\(builtInId).burn")
+            let pending = try #require(coordinator.pendingImport)
+            #expect(pending.decoded.document.kind == .theme)
+
+            let applied = coordinator.applyPendingImport(
+                into: sandbox.model,
+                themesDirectory: tempThemesDir
+            )
+            #expect(applied)
+            // Must never overwrite or claim a built-in theme filename.
+            let savedFiles = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+            #expect(!savedFiles.contains("\(builtInId).json"))
+        }
+
+        let importedFiles = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+            .filter { $0.hasSuffix(".json") }
+        #expect(importedFiles.count == 21)
+    }
+
+    // MARK: - Bounded Native I/O & Untrusted Input Safety
+
+    @Test func boundedNativeIORejectsRemoteURLsDirectoriesOversizedAndProtectsFutureVersion() throws {
+        let dir = try makeTempDir("bounded-io")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Remote URL rejected
+        let remoteURL = try #require(URL(string: "https://example.com/evil.burn"))
+        #expect(throws: BurnFileError.self) {
+            _ = try BurnNativeFileIO.readBoundedData(at: remoteURL)
+        }
+
+        // Directory rejected
+        #expect(throws: BurnFileError.self) {
+            _ = try BurnNativeFileIO.readBoundedData(at: dir)
+        }
+
+        // Oversized file rejected before loading
+        let oversized = dir.appendingPathComponent("huge.burn")
+        try Data(repeating: 0x61, count: BurnFileFormat.maxBytes + 1).write(to: oversized)
+        do {
+            _ = try BurnNativeFileIO.inspectFile(at: oversized)
+            Issue.record("Expected tooLarge error")
+        } catch let error as BurnFileError {
+            #expect(error.code == .tooLarge)
+        }
+
+        // Future version on disk is never overwritten even when allowOverwrite is true
+        let futureURL = dir.appendingPathComponent("future.burn")
+        let futureData = try loadFixture("invalid-future-version.burn")
+        try futureData.write(to: futureURL)
+
+        let themeData = try Data(contentsOf: Self.builtInThemesDir.appendingPathComponent("aurora.json"))
+        let export = try BurnPortableCodec.exportTheme(themeData)
+        do {
+            _ = try BurnNativeFileIO.writeExport(export, to: futureURL, allowOverwrite: true)
+            Issue.record("Expected unsupportedVersion protection error")
+        } catch let error as BurnFileError {
+            #expect(error.code == .unsupportedVersion)
+        }
+        #expect(try Data(contentsOf: futureURL) == futureData)
+
+        // Non-colliding sibling write when allowOverwrite is false
+        let normalURL = dir.appendingPathComponent("aurora.burn")
+        let first = try BurnNativeFileIO.writeExport(export, to: normalURL, allowOverwrite: false)
+        let second = try BurnNativeFileIO.writeExport(export, to: normalURL, allowOverwrite: false)
+        #expect(first.lastPathComponent == "aurora.burn")
+        #expect(second.lastPathComponent == "aurora-2.burn")
+    }
+
+    // MARK: - Preview, Cancel, Reopen, Invalid Files & OS Double-Click
+
+    @Test func openPreviewCancelReopenAndInvalidFilesNeverMutateStateUnsolicited() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+        let beforeDoc = try #require(sandbox.model.layout?.documentForSaving)
+
+        let coordinator = BurnFileCoordinator()
+        var presentationRequests = 0
+        coordinator.onRequestPresentation = { presentationRequests += 1 }
+
+        // OS double-click ignores non-.burn URLs and remote URLs
+        let remoteURL = try #require(URL(string: "https://example.com/theme.burn"))
+        coordinator.receiveOpenedURLs([remoteURL, Self.builtInThemesDir.appendingPathComponent("aurora.json")])
+        #expect(!coordinator.hasActivePresentation)
+        #expect(presentationRequests == 0)
+
+        // Valid profile file opens into preview without mutating layout
+        let profileURL = Self.fixturesDir.appendingPathComponent("profile-with-theme.burn")
+        coordinator.receiveOpenedURLs([profileURL])
+        #expect(presentationRequests == 1)
+        #expect(coordinator.pendingImport != nil)
+        #expect(coordinator.importFailure == nil)
+        #expect(sandbox.model.layout?.documentForSaving == beforeDoc)
+
+        // Cancel clears pending state and leaves everything untouched
+        coordinator.cancelImport()
+        #expect(!coordinator.hasActivePresentation)
+        #expect(sandbox.model.layout?.documentForSaving == beforeDoc)
+
+        // Invalid / future version files show failure without mutating anything
+        coordinator.openFile(at: Self.fixturesDir.appendingPathComponent("invalid-future-version.burn"))
+        #expect(coordinator.pendingImport == nil)
+        #expect(coordinator.importFailure != nil)
+        #expect(sandbox.model.layout?.documentForSaving == beforeDoc)
+
+        coordinator.openFile(at: Self.fixturesDir.appendingPathComponent("invalid-not-burn.json"))
+        #expect(coordinator.pendingImport == nil)
+        #expect(coordinator.importFailure != nil)
+
+        // Reopen valid file after cancel/failure works cleanly with fresh state
+        coordinator.openFile(at: profileURL)
+        #expect(coordinator.importFailure == nil)
+        #expect(coordinator.pendingImport?.accountMapping == .empty)
+    }
+
+    // MARK: - Explicit Account/Group Remapping & Non-Destructive Profile+Theme Apply
+
+    @Test func profileWithThemeRequiresExplicitAccountAndGroupMappingAndPreservesPriorProfiles() async throws {
+        let tempThemesDir = try makeTempDir("profile-remap")
+        defer { try? FileManager.default.removeItem(at: tempThemesDir) }
+
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+
+        let initialProfileIds = Set((sandbox.model.layout?.document.profiles ?? []).map(\.id))
+        let messyExport = try loadFixture("expected-messy-profile-export.burn")
+
+        let coordinator = BurnFileCoordinator()
+        coordinator.openData(messyExport, fileName: "messy-profile.burn")
+
+        let pending = try #require(coordinator.pendingImport)
+        #expect(pending.decoded.preview.requiresAccountMapping)
+        #expect(pending.decoded.preview.includesEmbeddedTheme)
+        // Must NOT allow apply before explicit remapping!
+        #expect(!coordinator.canApplyPendingImport(in: sandbox.model))
+        #expect(!coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+
+        // Map only account-1 (group still unmapped) -> still blocked!
+        coordinator.setAccountMapping(
+            slot: BurnAccountSlot(kind: .account, id: "account-1"),
+            localId: PanelLayoutDemo.work
+        )
+        #expect(!coordinator.canApplyPendingImport(in: sandbox.model))
+
+        // Map account-group-1 -> now allowed!
+        coordinator.setAccountMapping(
+            slot: BurnAccountSlot(kind: .accountGroup, id: "account-group-1"),
+            localId: "team"
+        )
+        #expect(coordinator.canApplyPendingImport(in: sandbox.model))
+
+        let applied = coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir)
+        #expect(applied)
+        #expect(coordinator.pendingImport == nil)
+
+        // Prior profiles are preserved and imported profile is added + activated
+        let updatedDoc = try #require(sandbox.model.layout?.documentForSaving)
+        let updatedProfileIds = Set(updatedDoc.profiles.map(\.id))
+        #expect(initialProfileIds.isSubset(of: updatedProfileIds))
+        #expect(updatedDoc.profiles.count == initialProfileIds.count + 1)
+
+        // Embedded theme saved safely in temp themes directory
+        let savedThemes = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+            .filter { $0.hasSuffix(".json") }
+        #expect(savedThemes.count == 1)
+
+        // Verify remapped account & group member qualifier in materialized profile
+        let importedProfile = try #require(updatedDoc.profiles.first { !initialProfileIds.contains($0.id) })
+        let allWidgets = importedProfile.screens.flatMap(\.widgets)
+        let remappedMember = try #require(allWidgets.first { $0.source.domain == .account })
+        #expect(remappedMember.source.targetId == PanelLayoutDemo.work)
+        #expect(remappedMember.source.qualifier == "team")
+        let remappedGroup = try #require(allWidgets.first { $0.source.domain == .accountGroup })
+        #expect(remappedGroup.source.targetId == "team")
+    }
+
+    // MARK: - Stale Autosave Race Prevention
+
+    @Test func portableLayoutReadsSavedProfilesWhileClassicPanelIsActive() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+        let editor = try #require(sandbox.model.layout)
+        editor.renameProfile(editor.currentProfileId, to: "Saved in layout mode")
+        editor.flush()
+        sandbox.model.useClassicPanel()
+
+        #expect(sandbox.model.layout == nil)
+        let export = try BurnFileCoordinator.prepareLayoutExport(from: sandbox.model)
+        let preview = try BurnPortableCodec.inspect(export.data)
+        #expect(preview.document.canonicalText().contains("Saved in layout mode"))
+    }
+
+    @Test func layoutImportCancelsPendingDebouncedAutosaveSoStaleEditsNeverOverwriteDisk() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+
+        // Trigger a debounced 400ms autosave by renaming the active profile in the live editor.
+        let activeId = try #require(sandbox.model.layout?.currentProfileId)
+        sandbox.model.layout?.renameProfile(activeId, to: "Stale Unsaved Name")
+
+        // Immediately import a layout file before the 400ms debounce timer fires!
+        let layoutData = try loadFixture("layout-studio.burn")
+        let coordinator = BurnFileCoordinator()
+        coordinator.openData(layoutData, fileName: "layout-studio.burn")
+        coordinator.setAccountMapping(
+            slot: BurnAccountSlot(kind: .account, id: "account-1"),
+            localId: PanelLayoutDemo.work
+        )
+        coordinator.setAccountMapping(
+            slot: BurnAccountSlot(kind: .accountGroup, id: "account-group-1"),
+            localId: "team"
+        )
+        #expect(coordinator.applyPendingImport(into: sandbox.model))
+
+        let importedCount = sandbox.model.layout?.document.profiles.count ?? 0
+        #expect(importedCount >= 2)
+
+        // Wait past the old 400ms debounce window to confirm stale autosave did NOT clobber layout.json!
+        try await Task.sleep(for: .milliseconds(550))
+
+        let persistence = LayoutPersistence(directory: sandbox.directory)
+        let reloaded = persistence.load(legacy: { LegacyLayoutConverter.defaultDocument(platform: .macos) })
+        #expect(reloaded.origin == .stored)
+        #expect(reloaded.document.profiles.count == importedCount)
+        // Backup of prior layout exists too
+        #expect(FileManager.default.fileExists(atPath: persistence.backupURL.path))
+    }
+
+    // MARK: - Tile Style Export/Import & Omissions Surfacing
+
+    @Test func tileStyleExportAndImportPreservesUserThemeAndSurfacesOmissions() async throws {
+        let tempThemesDir = try makeTempDir("tile-style")
+        defer { try? FileManager.default.removeItem(at: tempThemesDir) }
+
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+
+        let doc = try #require(sandbox.model.layout?.documentForSaving)
+        let profile = doc.profiles[0]
+        let screen = try #require(profile.screens.first { $0.kind == .grid && !$0.widgets.isEmpty })
+        let widget = screen.widgets[0]
+
+        let sourceThemeJSON = """
+        {
+          "name": "Studio Base",
+          "colors": { "accent": "#7C5CFF" },
+          "backgrounds": {
+            "surface": { "image": { "file": "paper.png", "opacity": 0.4 } }
+          },
+          "overrides": {
+            "widget-instances": {
+              "\(widget.id)": {
+                "shape": { "radius": 20 },
+                "backgrounds": {
+                  "coral": { "image": { "file": "tile-bg.png", "opacity": 0.5 }, "pattern": { "type": "dots" } }
+                }
+              }
+            }
+          }
+        }
+        """
+        let sourceThemeData = Data(sourceThemeJSON.utf8)
+
+        // Export tile style -> image omitted, pattern & shape preserved!
+        let exported = try BurnFileCoordinator.prepareTileStyleExport(
+            widget: widget,
+            themeData: sourceThemeData
+        )
+        let omissionLines = BurnIssueSummary.summarize(exported.issues, context: .export)
+        #expect(omissionLines.contains { $0.contains("background image") })
+
+        // Import tile style back onto the widget -> creates non-colliding theme copy, never mutates original
+        let coordinator = BurnFileCoordinator()
+        coordinator.openData(
+            exported.data,
+            fileName: "tile.burn",
+            targetTile: BurnTileTarget(profileId: profile.id, screenId: screen.id, widgetId: widget.id)
+        )
+        #expect(coordinator.canApplyPendingImport(in: sandbox.model))
+        #expect(coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+
+        let savedFiles = try FileManager.default.contentsOfDirectory(atPath: tempThemesDir.path)
+            .filter { $0.hasSuffix(".json") }
+        #expect(savedFiles.count == 1)
+        let savedJSON = try String(contentsOf: tempThemesDir.appendingPathComponent(savedFiles[0]), encoding: .utf8)
+        #expect(savedJSON.contains(widget.id))
+        #expect(savedJSON.contains("\"radius\": 20"))
+    }
+
+    @Test func omissionSummarySurfacesImagesAndExternalLinksOnMessyExport() throws {
+        let scenarioData = try loadFixture("cross-platform-scenarios.json")
+        let root = try BurnJSON.parse(scenarioData, maxBytes: BurnFileFormat.maxBytes, maxDepth: BurnFileFormat.maxDepth)
+        let scenario = try #require(root.objectValue)
+        let profile = try JSONDecoder().decode(LayoutProfile.self, from: try #require(scenario["messyProfile"]).canonicalData())
+        let theme = try #require(scenario["messyTheme"])
+
+        let exported = try BurnPortableCodec.exportProfile(profile, themeJSON: theme)
+        let lines = BurnIssueSummary.summarize(exported.issues, context: .export)
+        #expect(lines.contains { $0.localizedCaseInsensitiveContains("background image") })
+        #expect(lines.contains { $0.localizedCaseInsensitiveContains("external link") })
+        #expect(lines.contains { $0.localizedCaseInsensitiveContains("anonymous placeholder") })
+        #expect(lines.contains { $0.localizedCaseInsensitiveContains("Shelf") })
+    }
+}

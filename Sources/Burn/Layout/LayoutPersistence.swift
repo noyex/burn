@@ -194,7 +194,8 @@ struct LayoutPersistence: Sendable {
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
 
         let data = try LayoutCodec.encode(LayoutEngine.normalize(document), pretty: true)
-        if let existing = try? Data(contentsOf: documentURL) {
+        let existing = try? Data(contentsOf: documentURL)
+        if let existing {
             if existing != data {
                 switch Self.decode(existing) {
                 case .success:
@@ -204,10 +205,7 @@ struct LayoutPersistence: Sendable {
                 case .failure:
                     try quarantine(existing)
                 }
-                try data.write(to: documentURL, options: .atomic)
             }
-        } else {
-            try data.write(to: documentURL, options: .atomic)
         }
 
         let encoder = JSONEncoder()
@@ -215,6 +213,9 @@ struct LayoutPersistence: Sendable {
         let prefs = try encoder.encode(preferences.pruned(for: document))
         if (try? Data(contentsOf: preferencesURL)) != prefs {
             try prefs.write(to: preferencesURL, options: .atomic)
+        }
+        if existing != data {
+            try data.write(to: documentURL, options: .atomic)
         }
     }
 
