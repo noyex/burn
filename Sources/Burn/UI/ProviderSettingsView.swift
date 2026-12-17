@@ -5,13 +5,23 @@ struct ProviderSettingsView: View {
     let model: AppModel
     let provider: ProviderID
     let onBack: () -> Void
+    @State private var managingAccounts = false
     @Environment(\.colorScheme) private var scheme
 
     private var theme: Theme { Theme(scheme) }
 
     var body: some View {
+        if managingAccounts {
+            AccountManagementView(model: model, provider: provider) { managingAccounts = false }
+        } else {
+            providerForm
+        }
+    }
+
+    private var providerForm: some View {
         let p = provider
-        VStack(alignment: .leading, spacing: Bento.gap) {
+        let accounts = model.panelAccounts.filter { $0.provider == p }
+        return VStack(alignment: .leading, spacing: Bento.gap) {
             HStack(spacing: 10) {
                 RoundIconButton(systemName: "chevron.left", label: "Back", action: onBack)
                 ProviderGlyph(provider: p, color: theme.text)
@@ -71,6 +81,20 @@ struct ProviderSettingsView: View {
                 .frame(height: 32)
                 Divider().opacity(0.6)
                 accountRow
+                if !accounts.isEmpty {
+                    Divider().opacity(0.6)
+                    Button { managingAccounts = true } label: {
+                        HStack {
+                            Text(accounts.count == 1 ? "Edit account" : "Manage accounts")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(theme.secondary)
+                        }
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }

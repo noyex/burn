@@ -7,6 +7,7 @@ struct SettingsView: View {
     let onArrange: () -> Void
     /// The theme page is open; the popover shows the panel next to it while it is.
     @Binding var pickingTheme: Bool
+    @Binding var managingAccounts: Bool
     @State private var provider: ProviderID?
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
@@ -23,6 +24,11 @@ struct SettingsView: View {
             if pickingTheme {
                 ThemeSettingsView {
                     withAnimation(.snappy(duration: 0.25)) { pickingTheme = false }
+                }
+                .transition(pageTransition)
+            } else if managingAccounts {
+                AccountManagementView(model: model) {
+                    withAnimation(.snappy(duration: 0.25)) { managingAccounts = false }
                 }
                 .transition(pageTransition)
             } else if let provider {
@@ -77,7 +83,25 @@ struct SettingsView: View {
             }
 
             SettingsSectionTitle("USAGE CARDS")
-            SettingsGroup { panelRows }
+            SettingsGroup {
+                panelRows
+                if model.supportsAccountManagement {
+                    Divider().opacity(0.6)
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) { managingAccounts = true }
+                    } label: {
+                        HStack {
+                            Text("Accounts & groups")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(theme.secondary)
+                        }
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             if !model.connected.isEmpty {
                 SettingsSectionTitle("MENU BAR")

@@ -18,6 +18,7 @@ struct PopoverView: View {
     @State private var showingSettings = CommandLine.arguments.contains("--settings") || CommandLine.arguments.contains("--themes")
     /// `--themes` opens it on the theme page.
     @State private var pickingTheme = CommandLine.arguments.contains("--themes")
+    @State private var managingAccounts = false
     @State private var selection: Set<URL> = []
     @State private var confirmingClear = false
     @State private var copiedSelection = false
@@ -65,7 +66,7 @@ struct PopoverView: View {
                             model.settings.tab = .usage
                             model.editingPanel = true
                         }
-                    }, pickingTheme: $pickingTheme)
+                    }, pickingTheme: $pickingTheme, managingAccounts: $managingAccounts)
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
@@ -74,7 +75,7 @@ struct PopoverView: View {
                         VStack(alignment: .leading, spacing: Bento.gap) {
                             IconSwitcher(selection: .constant(onDashboard ? .dashboard : .usage)).padding(.bottom, 2)
                             if onDashboard {
-                                DashboardView(model: model, visible: model.popoverVisible) {}
+                                accountScrollable { DashboardView(model: model, visible: model.popoverVisible) {} }
                             } else {
                                 usage
                             }
@@ -124,6 +125,7 @@ struct PopoverView: View {
             withTransaction(instant) {
                 showingSettings = false
                 pickingTheme = false
+                managingAccounts = false
                 selection = []
                 confirmingClear = false
             }
@@ -154,8 +156,10 @@ struct PopoverView: View {
             ZStack(alignment: .topLeading) {
                 switch settings.tab {
                 case .dashboard:
-                    DashboardView(model: model, visible: model.popoverVisible) {
-                        withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
+                    accountScrollable {
+                        DashboardView(model: model, visible: model.popoverVisible) {
+                            withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
+                        }
                     }
                     .frame(width: Self.usageWidth)
                     .transition(tabTransition)
@@ -205,16 +209,22 @@ struct PopoverView: View {
 
     // MARK: Usage
 
-    @ViewBuilder
     private var usage: some View {
+        accountScrollable { VStack(alignment: .leading, spacing: Bento.gap) { usageContent } }
+    }
+
+    @ViewBuilder
+    private var usageContent: some View {
         let visible = model.popoverVisible
         let editing = model.editingPanel
-        let shown = model.panelProviders
+        let placements = model.accountTiles(for: .usage)
+        let shown = placements.compactMap(\.legacyProvider)
+        let accounts = placements.filter { $0.legacyProvider == nil }
         let cards = shown.filter(model.hasCard)
         let issues = shown.filter { !cards.contains($0) }
         let sizes = model.settings.cardSizes(for: cards)
         let rows = PanelArrangement.rows(cards, sizes: sizes)
-        if model.connected.isEmpty {
+        if model.accounts.snapshots.isEmpty {
             SignInBlock().reveal(visible, index: 0)
         } else {
             if !cards.isEmpty {
@@ -239,11 +249,25 @@ struct PopoverView: View {
                     .reveal(visible, index: rows.count)
             }
         }
+        ForEach(accounts) { tile in
+            AccountTileView(tile: tile)
+                .allowsHitTesting(!editing)
+                .reveal(visible, index: rows.count)
+        }
         spend
             .allowsHitTesting(!editing)
             .startsEditing { startEditing() }
             .wiggle(editing, seed: 5.3, amplitude: 0.35)
             .reveal(visible, index: rows.count + 1)
+    }
+
+    @ViewBuilder
+    private func accountScrollable<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if model.supportsAccountManagement {
+            AccountPanelScroll(maxHeight: 560, shadowPadding: 14, content: content)
+        } else {
+            content()
+        }
     }
 
     @ViewBuilder
@@ -384,8 +408,19 @@ struct PopoverView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
             }
             if !editing {
+                if onLimits && model.supportsAccountManagement {
+                    RoundIconButton(systemName: "person.2", label: "Accounts & groups") {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            managingAccounts = true
+                            showingSettings = true
+                        }
+                    }
+                }
                 RoundIconButton(systemName: "gearshape", label: "Settings") {
-                    withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
+                    withAnimation(.snappy(duration: 0.25)) {
+                        managingAccounts = false
+                        showingSettings = true
+                    }
                 }
                 .transition(.opacity)
             }

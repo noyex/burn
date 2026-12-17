@@ -32,7 +32,7 @@ final class AppModel {
         didSet { if period != oldValue { Task { await loadUsage() } } }
     }
 
-    let settings = Settings()
+    let settings: Settings
     let shelf: ShelfStore
     let updater = Updater()
     let system = SystemMonitor()
@@ -45,11 +45,16 @@ final class AppModel {
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
 
-    init(additionalAccountSources: [AccountSource] = []) {
+    convenience init(additionalAccountSources: [AccountSource] = []) {
         let fetchers: [any LimitsFetcher] = [
             ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
         ]
-        accounts = AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources)
+        self.init(accounts: AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources), settings: Settings())
+    }
+
+    init(accounts: AccountStore, settings: Settings) {
+        self.accounts = accounts
+        self.settings = settings
         shelf = ShelfStore(settings: settings)
     }
 
@@ -123,8 +128,10 @@ final class AppModel {
     // MARK: Panel
 
     /// Window shown big on the provider's card.
-    func cardWindow(for limits: ProviderLimits) -> LimitWindow? {
-        Self.window(settings.cardWindow(limits.provider), in: limits)
+    func cardWindow(for limits: ProviderLimits) -> LimitWindow? { cardWindow(for: limits, choice: nil) }
+
+    func cardWindow(for limits: ProviderLimits, choice: String?) -> LimitWindow? {
+        Self.window(choice ?? settings.cardWindow(limits.provider), in: limits)
     }
 
     private static func window(_ choice: String, in limits: ProviderLimits) -> LimitWindow? {
@@ -142,18 +149,8 @@ final class AppModel {
         }
     }
 
-    /// Every connected provider, in order: the Usage tab shows them all.
-    var panelProviders: [ProviderID] {
-        orderedProviders.filter { connected.contains($0) }
-    }
-
-    /// Connected providers the user put on the dashboard, in order.
-    var dashboardProviders: [ProviderID] {
-        panelProviders.filter { settings.showsOnDashboard($0) }
-    }
-
-    /// Shown providers that get a card; the rest get a compact row about signing in or the error.
-    var cardProviders: [ProviderID] { panelProviders.filter(hasCard) }
+    /// Providers still placed and sized by the provider grid in Usage.
+    var cardProviders: [ProviderID] { accountTiles(for: .usage).compactMap(\.legacyProvider).filter(hasCard) }
 
     func hasCard(_ p: ProviderID) -> Bool {
         switch limits[p] ?? .loading {

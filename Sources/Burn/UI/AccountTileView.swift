@@ -1,0 +1,242 @@
+import SwiftUI
+
+/// A rendered account or group that a panel layout can place using `AccountTile.id`.
+struct AccountTileView: View {
+    let tile: AccountTile
+
+    var body: some View {
+        switch tile.content {
+        case .account(let member): AccountTileCard(member: member)
+        case .group(let group, let members): AccountGroupTile(group: group, members: members)
+        }
+    }
+}
+
+enum AccountIcon: String, CaseIterable, Identifiable {
+    case person, work, home, star, team, code
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .person: "person.crop.circle"
+        case .work: "briefcase"
+        case .home: "house"
+        case .star: "star"
+        case .team: "person.2"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+}
+
+struct AccountTileGlyph: View {
+    let member: AccountTileMember
+    let ink: Color
+
+    var body: some View {
+        Group {
+            if let icon = member.icon.flatMap(AccountIcon.init) {
+                Image(systemName: icon.symbol).font(.system(size: 12, weight: .semibold))
+            } else if let provider = member.provider {
+                ProviderGlyph(provider: provider, size: 12, color: ink)
+            } else {
+                Image(systemName: "person.crop.circle").font(.system(size: 12, weight: .semibold))
+            }
+        }
+        .foregroundStyle(ink)
+        .accessibilityHidden(true)
+    }
+}
+
+struct AccountGroupGlyph: View {
+    let group: AccountGroup
+
+    var body: some View {
+        Image(systemName: group.icon.flatMap(AccountIcon.init)?.symbol ?? "square.stack")
+            .font(.system(size: 12, weight: .semibold))
+            .accessibilityHidden(true)
+    }
+}
+
+struct AccountTileCard: View {
+    let member: AccountTileMember
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let theme = Theme(scheme)
+        let ink = member.color.map(theme.ink) ?? theme.text
+        AccountTileRow(member: member, ink: ink)
+            .block(member.color?.tokens.fill ?? .neutral)
+            .environment(\.blockLevel, member.windows.first.map { Double($0.left) / 100 })
+    }
+}
+
+private struct AccountGroupTile: View {
+    let group: AccountGroup
+    let members: [AccountTileMember]
+    @State private var expanded = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var theme: Theme { Theme(scheme) }
+    private var color: CardColor? { group.color.flatMap(CardColor.init) }
+    private var ink: Color { color.map(theme.ink) ?? theme.text }
+    private var fill: ThemeToken { color?.tokens.fill ?? .neutral }
+
+    var body: some View {
+        if group.mode == .separate {
+            VStack(alignment: .leading, spacing: Bento.gap) {
+                title.block(fill, padding: 10)
+                ForEach(members) { member in
+                    AccountTileCard(member: member)
+                        .id(AccountTileID.member(group: group.id, account: member.id))
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                if group.mode == .combined {
+                    Button { expanded.toggle() } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            title
+                                .overlay(alignment: .trailing) {
+                                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(ink)
+                                }
+                            TimelineView(.periodic(from: .now, by: 30)) { context in
+                                availability(at: context.date)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityHint(expanded ? "Hide account details" : "Show account details")
+                    .accessibilityAddTraits(expanded ? .isSelected : [])
+                } else {
+                    title
+                }
+                if group.mode != .combined || expanded {
+                    ForEach(members) { member in
+                        Rectangle().fill(ink.opacity(0.17)).frame(height: 1).padding(.vertical, 8)
+                        AccountTileRow(member: member, ink: ink, compact: group.mode == .compact, showMemberColor: true)
+                    }
+                }
+            }
+            .block(fill)
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: 6) {
+            AccountGroupGlyph(group: group)
+            Text(group.name).font(.brand(13, .bold)).lineLimit(1)
+        }
+        .foregroundStyle(ink)
+        .padding(.trailing, group.mode == .combined ? 18 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func availability(at now: Date) -> some View {
+        let states = members.map { $0.availability(at: now) }
+        let available = states.count { $0 == .available }
+        let limited = states.count { $0 == .atLimit }
+        let unknown = states.count { $0 == .unknown }
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("\(available) of \(members.count) accounts available")
+                .font(.brand(16, .bold))
+            if limited > 0 || unknown > 0 {
+                Text([limited > 0 ? "\(limited) at limit" : nil, unknown > 0 ? "\(unknown) unknown" : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.brand(11))
+                    .foregroundStyle(ink.opacity(0.75))
+            }
+        }
+        .foregroundStyle(ink)
+    }
+}
+
+private struct AccountTileRow: View {
+    let member: AccountTileMember
+    let ink: Color
+    var compact = false
+    var showMemberColor = false
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 3 : 6) {
+            if compact, member.windows.count > 1 {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 6) {
+                        heading
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityHint(expanded ? "Hide additional limits" : "Show additional limits")
+            } else {
+                heading
+            }
+            ForEach(compact && !expanded ? Array(member.windows.prefix(1)) : member.windows) { window in
+                limit(window)
+            }
+            if let lastUsed = member.state?.limits?.lastUsedAt {
+                HStack(spacing: 4) {
+                    Text("Last used")
+                    // The rest of the UI is English whatever the system language.
+                    Text(lastUsed.formatted(.relative(presentation: .named).locale(Locale(identifier: "en_US"))))
+                }
+                .font(.brand(10))
+                .foregroundStyle(ink.opacity(0.75))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .foregroundStyle(ink)
+    }
+
+    private var heading: some View {
+        let theme = Theme(scheme)
+        return HStack(spacing: 6) {
+            if showMemberColor, let color = member.color {
+                AccountTileGlyph(member: member, ink: theme.ink(color))
+                    .frame(width: 20, height: 20)
+                    .themedFill(color.tokens.fill, in: Bento.smallShape, theme: theme)
+            } else {
+                AccountTileGlyph(member: member, ink: ink)
+            }
+            Text(member.name).font(.brand(12, .bold)).lineLimit(1).layoutPriority(1)
+            Spacer(minLength: 4)
+            if let plan = member.state?.limits?.plan {
+                Text(plan).font(.brand(11)).lineLimit(1)
+            }
+            if !compact || member.status != "Connected" || member.state?.limits?.plan == nil {
+                Text(member.status)
+                    .font(.brand(10))
+                    .foregroundStyle(ink.opacity(0.75))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    private func limit(_ window: LimitWindow) -> some View {
+        let reset = Format.reset(window.resetsAt)
+        let resetText = reset == "now" ? "Reset due" : "Resets \(reset)"
+        let remaining = window.left == 0 && window.percent < 100 ? "<1% left" : "\(window.left)% left"
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(window.label).lineLimit(1)
+            if !reset.isEmpty {
+                Text(resetText).foregroundStyle(ink.opacity(0.75)).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text(remaining).font(.brand(11, .bold)).monospacedDigit()
+        }
+        .font(.brand(11))
+        .accessibilityElement(children: .combine)
+    }
+}
