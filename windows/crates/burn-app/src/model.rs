@@ -50,11 +50,28 @@ pub struct Snapshot {
     pub updating: bool,
     /// The active theme and the available ones, as the panel's CSS needs them.
     pub theme: ThemeState,
+    /// What the taskbar widget shows now, for the preview in Settings.
+    pub widget: Vec<WidgetEntry>,
+    /// What each custom widget entry would show, ignoring "only when low", by entry id.
+    pub bar_preview: BTreeMap<String, BarPreview>,
+}
+
+/// One custom widget entry as Settings describes it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarPreview {
+    pub account_id: AccountId,
+    pub provider: ProviderId,
+    pub name: Option<String>,
+    pub window_label: String,
+    pub percent: f64,
+    pub stale: bool,
 }
 
 /// One entry in the taskbar widget.
 #[cfg_attr(not(windows), allow(dead_code))]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WidgetEntry {
     pub provider: ProviderId,
     pub used: f64,
@@ -165,6 +182,8 @@ impl Model {
                     update: None,
                     updating: false,
                     theme: built_in_theme(&paths),
+                    widget: Vec::new(),
+                    bar_preview: BTreeMap::new(),
                 },
                 accounts: AccountCache::default(),
                 synced_at: None,
@@ -185,6 +204,25 @@ impl Model {
         let state = lock(&self.state);
         let mut snap = state.snap.clone();
         snap.accounts = state.accounts.snapshots().clone();
+        snap.widget = widget_entries(&state);
+        let now = chrono::Utc::now().timestamp_millis();
+        let (bar, accounts) = (&snap.settings.bar, &snap.settings.account_settings);
+        snap.bar_preview = bar
+            .items
+            .iter()
+            .filter_map(|item| {
+                let r = bar::preview(item, bar, state.accounts.snapshots(), accounts, now)?;
+                let preview = BarPreview {
+                    account_id: r.account_id,
+                    provider: r.provider,
+                    name: r.name,
+                    window_label: r.window_label,
+                    percent: r.percent,
+                    stale: r.stale,
+                };
+                Some((item.id.clone(), preview))
+            })
+            .collect();
         for provider in ProviderId::ALL {
             if let Some(limits) = state.accounts.local(provider) {
                 snap.connected.push(provider);
@@ -391,35 +429,10 @@ impl Model {
         self.changed();
     }
 
-    /// What the taskbar widget shows: the user's own entries once customized, else each connected
-    /// provider's chosen window. Reads only the account cache.
+    /// What the taskbar widget shows. Reads only the account cache.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn widget_entries(&self) -> Vec<WidgetEntry> {
-        let s = lock(&self.state);
-        let snap = &s.snap;
-        if snap.settings.bar.customized {
-            let now = chrono::Utc::now().timestamp_millis();
-            return bar::resolve(&snap.settings.bar, s.accounts.snapshots(), &snap.settings.account_settings, now)
-                .into_iter()
-                .map(WidgetEntry::reading)
-                .collect();
-        }
-        ProviderId::ALL
-            .into_iter()
-            .filter(|p| snap.settings.shows_in_widget(*p))
-            .flat_map(|p| {
-                let Some(limits) = s.accounts.local(p).and_then(LimitState::limits) else {
-                    return Vec::new();
-                };
-                let choices = snap.settings.widget_window_list(p);
-                let shown = pick_windows(&choices, limits);
-                shown
-                    .iter()
-                    .enumerate()
-                    .map(|(i, w)| WidgetEntry::provider(p, w.percent, w.resets_at, i == 0))
-                    .collect()
-            })
-            .collect()
+        widget_entries(&lock(&self.state))
     }
 
     // ---- Limits ----------------------------------------------------------------------------
@@ -526,6 +539,30 @@ impl Model {
         }
         self.changed();
     }
+}
+
+/// The user's own entries once customized, else each connected provider's chosen window.
+fn widget_entries(s: &State) -> Vec<WidgetEntry> {
+    let snap = &s.snap;
+    if snap.settings.bar.customized {
+        let now = chrono::Utc::now().timestamp_millis();
+        return bar::resolve(&snap.settings.bar, s.accounts.snapshots(), &snap.settings.account_settings, now)
+            .into_iter()
+            .map(WidgetEntry::reading)
+            .collect();
+    }
+    ProviderId::ALL
+        .into_iter()
+        .filter(|p| snap.settings.shows_in_widget(*p))
+        .flat_map(|p| {
+            let Some(limits) = s.accounts.local(p).and_then(LimitState::limits) else {
+                return Vec::new();
+            };
+            let choices = snap.settings.widget_window_list(p);
+            let shown = pick_windows(&choices, limits);
+            shown.iter().enumerate().map(|(i, w)| WidgetEntry::provider(p, w.percent, w.resets_at, i == 0)).collect()
+        })
+        .collect()
 }
 
 /// The built-in look, until the themes folder has been read.
@@ -694,6 +731,12 @@ mod tests {
             ]
         );
         assert_eq!(entries[2].name.as_deref(), Some("Team"));
+        // Settings sees the same entries, and why each one shows or not.
+        let snap = model.snapshot();
+        assert_eq!(snap.widget, entries);
+        assert_eq!(snap.bar_preview["side"].window_label, "week");
+        assert!(snap.bar_preview["side"].stale);
+        assert!(!snap.bar_preview.contains_key("old"));
 
         // An edit from a panel that still had the old settings keeps the widget.
         let mut legacy = old_settings;
