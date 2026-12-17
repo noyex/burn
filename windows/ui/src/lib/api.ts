@@ -1,5 +1,5 @@
 // Talks to the Rust side. In a plain browser (`npm run dev` without Tauri) it serves demo data
-// instead, so the UI can be built and screenshotted anywhere: `?demo=loading|signedOut|empty|emptyShelf`,
+// instead, so the UI can be built and screenshotted anywhere: `?demo=loading|signedOut|empty|emptyShelf|bar`,
 // `?theme=terminal` for a built-in theme.
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
