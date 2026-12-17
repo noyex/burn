@@ -3,9 +3,9 @@
   import { onMount } from "svelte";
   import { setPatternsActive } from "./lib/patternCanvas";
   import { contentResized, getState, hidePanel, onPanel, onState, setPeriod, setTheme, shelfCopy, shelfDelete } from "./lib/api";
-  import { appearance } from "./lib/appearance.svelte";
+  import { appearance, setAppearanceMode } from "./lib/appearance.svelte";
   import { clock } from "./lib/clock.svelte";
-  import { demoTheme, demoUsage } from "./lib/demo";
+  import { demoCurrentThemeState, demoTheme, demoUsage } from "./lib/demo";
   import { synced } from "./lib/format";
   import { customSize, hasCard, order, panelProviders, rows as arrange, sizes } from "./lib/layout";
   import { pageIn, pageOut, previewIn, reducedMotion } from "./lib/motion";
@@ -14,7 +14,7 @@
   import { holdToEdit } from "./lib/press";
   import { applyTheme } from "./lib/theme.svelte";
   import { reorder, setCardSize, setShelfExpanded, setShowsInPanel, setShowsSpending, setTab } from "./lib/settings";
-  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab } from "./lib/types";
+  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab, type ThemeLook } from "./lib/types";
   import BlockArt from "./lib/components/BlockArt.svelte";
   import CardGrid from "./lib/components/CardGrid.svelte";
   import CommandChip from "./lib/components/CommandChip.svelte";
@@ -23,6 +23,7 @@
   import Icons from "./lib/components/Icons.svelte";
   import IssueRow from "./lib/components/IssueRow.svelte";
   import RoundButton from "./lib/components/RoundButton.svelte";
+  import ScopedTheme from "./lib/components/ScopedTheme.svelte";
   import ShareButton from "./lib/components/ShareButton.svelte";
   import ShelfGrid from "./lib/components/ShelfGrid.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
@@ -50,6 +51,7 @@
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   const USAGE_WIDTH = 304;
+  const STUDIO_WIDTH = 328;
   const PREVIEW_GAP = 14;
   const EXPANDED_WIDTH = 644;
   const tab = $derived(snap?.settings.tab ?? "usage");
@@ -58,7 +60,7 @@
   const shelfWidth = $derived(expanded ? EXPANDED_WIDTH : USAGE_WIDTH);
   const previewShown = $derived(view === "settings" && pickingTheme);
   const contentWidth = $derived(
-    view === "settings" ? (previewShown ? USAGE_WIDTH * 2 + PREVIEW_GAP : USAGE_WIDTH) : tab === "shelf" ? shelfWidth : USAGE_WIDTH,
+    view === "settings" ? (previewShown ? STUDIO_WIDTH + USAGE_WIDTH + PREVIEW_GAP : USAGE_WIDTH) : tab === "shelf" ? shelfWidth : USAGE_WIDTH,
   );
   const usageRow = $derived(tab === "usage" && !editing);
   const shelfRow = $derived(tab === "shelf");
@@ -85,11 +87,14 @@
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
   let pickedTheme = $state<string | null | undefined>(undefined);
+  /** Temporary live preview look from Theme Studio hover or draft editing. */
+  let previewLook = $state<ThemeLook | null>(null);
   const selectedTheme = $derived(snap && pickedTheme !== undefined ? pickedTheme : (snap?.theme.selected ?? null));
 
   /** Marks the pick at once; the look follows when the app has read the file. */
   function pickTheme(id: string | null) {
     if (!snap) return;
+    previewLook = null;
     if (isTauri) {
       pickedTheme = id;
       // Refused (the file is gone): show what is really on.
@@ -97,11 +102,39 @@
     } else snap.theme = demoTheme(id);
   }
 
-  // Colors, shape and fonts of the active theme, for the appearance the system is in. Every
-  // snapshot carries the look again, so it is compared by value.
-  const look = $derived(snap ? JSON.stringify(snap.theme.look) : null);
+  function handleThemeSaved(id: string) {
+    if (!snap) return;
+    previewLook = null;
+    if (isTauri) {
+      pickedTheme = id;
+    } else {
+      snap.theme = demoCurrentThemeState();
+    }
+  }
+
+  // Keep Day / Night / System appearance synced with settings.
+  let appearanceUrlLocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("appearance");
   $effect(() => {
-    if (look) applyTheme(JSON.parse(look), appearance.dark);
+    const mode = snap?.settings.appearance;
+    if (!mode) return;
+    if (appearanceUrlLocked) {
+      appearanceUrlLocked = false;
+      if (!isTauri && snap) snap.settings = { ...snap.settings, appearance: appearance.mode };
+      return;
+    }
+    setAppearanceMode(mode);
+  });
+
+  // Clear temporary hover/draft preview whenever leaving the theme view.
+  $effect(() => {
+    if (!previewShown && previewLook !== null) previewLook = null;
+  });
+
+  // Colors, shape, fonts and extended styling of the active or previewed theme.
+  const activeLook = $derived(previewLook ?? snap?.theme.look ?? null);
+  const lookKey = $derived(activeLook ? JSON.stringify(activeLook) : null);
+  $effect(() => {
+    if (lookKey) applyTheme(JSON.parse(lookKey), appearance.dark);
   });
 
   function launchAtLogin(on: boolean) {
@@ -199,6 +232,7 @@
           view = "usage";
           settingsProvider = null;
           pickingTheme = false;
+          previewLook = null;
           selection = [];
           confirmingClear = false;
         },
@@ -242,71 +276,73 @@
 
 {#snippet usageBlocks()}
   {#if snap}
-    {#if snap.connected.length === 0}
-      <div class="block neutral reveal" style:--i={0}>
-        <BlockArt fill="neutral" />
-        <p class="hint">Sign in to a provider in a terminal:</p>
-        {#each PROVIDERS as p (p)}
-          <div class="signin-row"><Glyph provider={p} size={12} /><CommandChip command={LOGIN_COMMAND[p]} /></div>
+    <ScopedTheme screen="usage">
+      {#if snap.connected.length === 0}
+        <div class="block neutral reveal" style:--i={0}>
+          <BlockArt fill="neutral" />
+          <p class="hint">Sign in to a provider in a terminal:</p>
+          {#each PROVIDERS as p (p)}
+            <div class="signin-row"><Glyph provider={p} size={12} /><CommandChip command={LOGIN_COMMAND[p]} /></div>
+          {/each}
+        </div>
+      {:else}
+        <CardGrid
+          {snap}
+          {cards}
+          rows={cardRows}
+          {sizeOf}
+          {editing}
+          onEdit={startEditing}
+          onHide={(p) => commit(setShowsInPanel(snap!.settings, p, false))}
+          onSize={(p, size: CardSize) => commit(setCardSize(snap!.settings, p, size, cards))}
+          onReorder={(next) => commit(reorder(snap!.settings, next))}
+        />
+        {#each issues as p (p)}
+          <div class="reveal" style:--i={cardRows.length} use:holdToEdit={editing ? null : startEditing}>
+            <EditChrome {editing} title={PROVIDER_NAME[p]} seed={PROVIDERS.indexOf(p) * 1.9} onHide={() => commit(setShowsInPanel(snap!.settings, p, false))}>
+              <IssueRow provider={p} state={snap.limits[p] ?? { state: "loading" }} />
+            </EditChrome>
+          </div>
         {/each}
-      </div>
-    {:else}
-      <CardGrid
-        {snap}
-        {cards}
-        rows={cardRows}
-        {sizeOf}
-        {editing}
-        onEdit={startEditing}
-        onHide={(p) => commit(setShowsInPanel(snap!.settings, p, false))}
-        onSize={(p, size: CardSize) => commit(setCardSize(snap!.settings, p, size, cards))}
-        onReorder={(next) => commit(reorder(snap!.settings, next))}
-      />
-      {#each issues as p (p)}
-        <div class="reveal" style:--i={cardRows.length} use:holdToEdit={editing ? null : startEditing}>
-          <EditChrome {editing} title={PROVIDER_NAME[p]} seed={PROVIDERS.indexOf(p) * 1.9} onHide={() => commit(setShowsInPanel(snap!.settings, p, false))}>
-            <IssueRow provider={p} state={snap.limits[p] ?? { state: "loading" }} />
+      {/if}
+
+      {#if spendShown}
+        <div class="reveal" style:--i={cardRows.length + 1} use:holdToEdit={editing ? null : startEditing}>
+          <EditChrome {editing} title="Spent" seed={5.3} onHide={() => commit(setShowsSpending(snap!.settings, false))}>
+            {#if snap.hasUsage}
+              <SpendBlock usage={snap.usage} error={snap.usageError} period={snap.period} onPeriod={choosePeriod} />
+            {:else}
+              <div class="block importing">
+                <BlockArt fill="accent" />
+                <span>Importing usage from local session logs…</span>
+                <div class="progress"><div style:width="{snap.importPercent ?? 0}%"></div></div>
+              </div>
+            {/if}
           </EditChrome>
         </div>
-      {/each}
-    {/if}
+      {/if}
 
-    {#if spendShown}
-      <div class="reveal" style:--i={cardRows.length + 1} use:holdToEdit={editing ? null : startEditing}>
-        <EditChrome {editing} title="Spent" seed={5.3} onHide={() => commit(setShowsSpending(snap!.settings, false))}>
-          {#if snap.hasUsage}
-            <SpendBlock usage={snap.usage} error={snap.usageError} period={snap.period} onPeriod={choosePeriod} />
-          {:else}
-            <div class="block importing">
-              <BlockArt fill="accent" />
-              <span>Importing usage from local session logs…</span>
-              <div class="progress"><div style:width="{snap.importPercent ?? 0}%"></div></div>
-            </div>
+      {#if editing && (hiddenProviders.length > 0 || !snap.settings.showsSpending)}
+        <div class="hidden-list">
+          {#each hiddenProviders as p (p)}
+            <button class="add" aria-label="Show {PROVIDER_NAME[p]}" onclick={() => commit(setShowsInPanel(snap!.settings, p, true))}>
+              <Icons name="plus" size={9} />{PROVIDER_NAME[p]}
+            </button>
+          {/each}
+          {#if !snap.settings.showsSpending}
+            <button class="add" aria-label="Show Spent" onclick={() => commit(setShowsSpending(snap!.settings, true))}>
+              <Icons name="plus" size={9} />Spent
+            </button>
           {/if}
-        </EditChrome>
-      </div>
-    {/if}
-
-    {#if editing && (hiddenProviders.length > 0 || !snap.settings.showsSpending)}
-      <div class="hidden-list">
-        {#each hiddenProviders as p (p)}
-          <button class="add" aria-label="Show {PROVIDER_NAME[p]}" onclick={() => commit(setShowsInPanel(snap!.settings, p, true))}>
-            <Icons name="plus" size={9} />{PROVIDER_NAME[p]}
-          </button>
-        {/each}
-        {#if !snap.settings.showsSpending}
-          <button class="add" aria-label="Show Spent" onclick={() => commit(setShowsSpending(snap!.settings, true))}>
-            <Icons name="plus" size={9} />Spent
-          </button>
-        {/if}
-      </div>
-    {:else if !editing && panelEmpty}
-      <div class="block neutral empty reveal" style:--i={0}>
-        <BlockArt fill="neutral" />
-        <p class="hint">Everything is hidden from the panel</p>
-        <button class="pill-button prominent" onclick={startEditing}>Edit panel</button>
-      </div>
-    {/if}
+        </div>
+      {:else if !editing && panelEmpty}
+        <div class="block neutral empty reveal" style:--i={0}>
+          <BlockArt fill="neutral" />
+          <p class="hint">Everything is hidden from the panel</p>
+          <button class="pill-button prominent" onclick={startEditing}>Edit panel</button>
+        </div>
+      {/if}
+    </ScopedTheme>
   {/if}
 {/snippet}
 
@@ -316,7 +352,7 @@
       <div class="stage">
         {#if view === "settings"}
           <div class="page beside" in:pageIn out:pageOut>
-            <div class="block settings">
+            <div class="block settings" class:studio-wide={previewShown}>
               <BlockArt fill="surface" />
               <SettingsView
                 {snap}
@@ -325,6 +361,8 @@
                 {selectedTheme}
                 {commit}
                 onTheme={pickTheme}
+                onPreviewLook={(l) => (previewLook = l)}
+                onThemeSaved={handleThemeSaved}
                 onLaunch={launchAtLogin}
                 onBack={() => (view = "usage")}
                 onArrange={startEditing}
@@ -363,15 +401,17 @@
                 </div>
               {:else}
                 <div class="page" in:pageIn out:pageOut>
-                  <ShelfGrid
-                    items={snap.shelf}
-                    width={shelfWidth}
-                    columns={expanded ? 4 : 2}
-                    maxHeight={expanded ? 560 : 380}
-                    {selection}
-                    onToggle={toggle}
-                    onCopy={copyOne}
-                  />
+                  <ScopedTheme screen="shelf">
+                    <ShelfGrid
+                      items={snap.shelf}
+                      width={shelfWidth}
+                      columns={expanded ? 4 : 2}
+                      maxHeight={expanded ? 560 : 380}
+                      {selection}
+                      onToggle={toggle}
+                      onCopy={copyOne}
+                    />
+                  </ScopedTheme>
                 </div>
               {/if}
             </div>
@@ -447,7 +487,7 @@
     gap: var(--gap);
   }
   .settings {
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) calc(var(--surface-opacity) * 100%), transparent);
   }
   /* Settings, and the panel next to it while a theme is being picked. */
   .beside {
@@ -458,6 +498,9 @@
   .beside > * {
     flex: none;
     width: 304px;
+  }
+  .beside > .studio-wide {
+    width: 328px;
   }
   /* Above the shelf's scroll area, which reaches a little past the grid for shadows. */
   .top {
@@ -520,10 +563,10 @@
     }
   }
   .neutral {
-    background: var(--neutral);
+    background: color-mix(in srgb, var(--neutral) calc(var(--surface-opacity) * 100%), transparent);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--item-gap);
   }
   .hint {
     color: var(--secondary);
@@ -531,26 +574,26 @@
   .signin-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--item-gap);
   }
   .importing {
-    background: var(--accent);
+    background: color-mix(in srgb, var(--accent) calc(var(--surface-opacity) * 100%), transparent);
     color: var(--accent-ink);
-    font-size: 11px;
+    font-size: calc(11px * var(--type-scale));
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--item-gap);
   }
   .progress {
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--accent-ink) 15%, transparent);
+    height: var(--meter-thickness);
+    border-radius: var(--meter-radius);
+    background: color-mix(in srgb, var(--meter-track) calc(var(--meter-track-opacity) * 100%), transparent);
     overflow: hidden;
   }
   .progress div {
     height: 100%;
-    background: var(--accent-ink);
-    transition: width 300ms var(--ease-out);
+    background: var(--meter-fill);
+    transition: width var(--motion-slow) var(--ease-out);
   }
   .footer {
     display: grid;
@@ -558,11 +601,12 @@
     margin-top: 2px;
     padding: 4px 4px 4px 12px;
     border-radius: var(--pill);
-    background: var(--surface);
-    box-shadow:
-      0 4px 20px var(--shadow),
-      inset 0 0 0 0.5px var(--hairline);
-    font-size: 11px;
+    background: color-mix(in srgb, var(--surface) calc(var(--surface-opacity) * 100%), transparent);
+    box-shadow: var(--block-shadow);
+    border: var(--border-width) var(--border-style) var(--border-color);
+    backdrop-filter: var(--block-backdrop);
+    -webkit-backdrop-filter: var(--block-backdrop);
+    font-size: calc(11px * var(--type-scale));
   }
   /* Both rows sit in the same cell and crossfade, so the footer never changes size. */
   .row-in {
