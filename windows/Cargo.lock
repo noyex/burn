@@ -381,6 +381,7 @@ dependencies = [
  "sha2",
  "tiny-skia",
  "ureq",
+ "windows",
 ]
 
 [[package]]
