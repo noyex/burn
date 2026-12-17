@@ -23,6 +23,7 @@ pub fn local_account_source(provider: ProviderId, paths: Paths) -> AccountSource
                 provider,
                 key: "default".into(),
                 label: None,
+                last_used_at: None,
                 fetch: Box::new(move || fetch(provider, &paths)),
             }])
         }),

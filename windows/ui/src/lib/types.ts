@@ -45,6 +45,8 @@ export interface Account {
   sourceID: string;
   provider: ProviderId;
   label: string | null;
+  /** Epoch ms, supplied by sources that report account activity. */
+  lastUsedAt?: number | null;
 }
 
 export interface AccountSnapshot {
@@ -59,12 +61,20 @@ export interface AccountPreferences {
   cardWindow?: string | null;
   barWindow?: string | null;
   hiddenCardWindows?: string[] | null;
+  color?: CardColor | null;
+  icon?: AccountIcon | null;
 }
+
+export type AccountIcon = "default" | "person" | "briefcase" | "star";
+export type AccountGroupLayout = "separate" | "stacked" | "compact" | "combined";
 
 export interface AccountGroup {
   id: string;
   name: string;
   accountIDs: AccountID[];
+  layout?: AccountGroupLayout;
+  color?: CardColor | null;
+  icon?: AccountIcon | null;
 }
 
 export interface AccountSettings {

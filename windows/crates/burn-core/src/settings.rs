@@ -202,7 +202,7 @@ pub fn pick_windows<'a>(choices: &[&str], limits: &'a ProviderLimits) -> Vec<&'a
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::{Account, AccountGroup, AccountPreferences};
+    use crate::accounts::{Account, AccountGroup, AccountGroupLayout, AccountIcon, AccountPreferences};
 
     fn window(id: &str, percent: f64) -> LimitWindow {
         LimitWindow { id: id.into(), label: id.into(), percent, resets_at: None, minor: false }
@@ -268,20 +268,31 @@ mod tests {
         let id = Account::local_id(ProviderId::Codex);
         s.account_settings.preferences.insert(
             id.clone(),
-            AccountPreferences { label: Some("Work".into()), shows_in_bar: Some(true), ..Default::default() },
+            AccountPreferences {
+                label: Some("Work".into()),
+                shows_in_bar: Some(true),
+                color: Some(CardColor::Sky),
+                icon: Some(AccountIcon::Briefcase),
+                ..Default::default()
+            },
         );
         s.account_settings.groups = vec![
             AccountGroup {
                 id: "one".into(),
                 name: "One".into(),
                 account_ids: vec![id.clone(), id.clone(), "offline".into()],
+                layout: AccountGroupLayout::Combined,
+                color: Some(CardColor::Lavender),
+                icon: Some(AccountIcon::Star),
             },
-            AccountGroup { id: "two".into(), name: "Two".into(), account_ids: vec![id.clone()] },
+            serde_json::from_str(&format!(r#"{{"id":"two","name":"Two","accountIDs":["{id}"]}}"#)).unwrap(),
         ];
         s.save(&path).unwrap();
         s.account_settings.normalize();
         assert_eq!(Settings::load(&path), s);
         assert_eq!(s.account_settings.groups[0].account_ids, [id, "offline".into()]);
+        assert_eq!(s.account_settings.groups[1].layout, AccountGroupLayout::Stacked);
+        assert_eq!(s.account_settings.groups[1].color, None);
         let _ = std::fs::remove_file(&path);
     }
 }
