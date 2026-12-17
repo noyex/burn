@@ -216,11 +216,137 @@ Give a list to name one font per system. The first installed one wins:
 
 Burn uses the medium, bold and heavy weights, so pick a family that has them.
 
+## Extended styling
+
+All extended sections are optional. Anything omitted keeps Burn's built-in defaults, and existing
+themes that do not set these keys work unchanged. Numeric values outside their range are clamped and
+reported as warnings.
+
+### Typography (`typography`)
+
+| Key | Default | Range or values | What it changes |
+|---|---|---|---|
+| `typography.scale` | `1` | 0.75–1.5 | Overall text size multiplier |
+| `typography.display-scale` | `1` | 0.75–1.6 | Size multiplier for big numbers |
+| `typography.weight` | `medium` | `regular`, `medium`, `semibold`, `bold` | Default body text weight |
+| `typography.display-weight` | `heavy` | `medium`, `semibold`, `bold`, `heavy` | Weight for big numbers |
+| `typography.tabular-numbers` | `true` | `true`, `false` | Use tabular digits for aligned numbers |
+
+### Spacing and density (`spacing`)
+
+| Key | Default | Range or values | What it changes |
+|---|---|---|---|
+| `spacing.density` | `comfortable` | `compact`, `comfortable`, `spacious` | Visual density preset |
+| `spacing.padding` | `12` | 4–28 | Inner padding of blocks, in points |
+| `spacing.item-gap` | `8` | 2–20 | Gap between elements inside a block, in points |
+
+### Borders (`borders`)
+
+| Key | Default | Range or values | What it changes |
+|---|---|---|---|
+| `borders.width` | `0.5` | 0–4 | Block border stroke width, in points |
+| `borders.style` | `solid` | `none`, `solid`, `dashed` | Border stroke style |
+| `borders.color` | `hairline` | `#RRGGBB`, `#RRGGBBAA`, or token name | Border paint (non-system tokens only) |
+| `borders.opacity` | `1` | 0–1 | Multiplier on border opacity |
+
+### Effects (`effects`)
+
+| Key | Default | Range or values | What it changes |
+|---|---|---|---|
+| `effects.shadow` | `medium` | `none`, `subtle`, `medium`, `strong` | Block shadow preset |
+| `effects.shadow-radius` | `20` | 0–48 | Shadow blur radius, in points |
+| `effects.shadow-y` | `4` | -16–24 | Shadow vertical offset, in points |
+| `effects.shadow-opacity` | `1` | 0–1 | Multiplier on shadow opacity |
+| `effects.material` | `solid` | `solid`, `translucent`, `glass` | Block surface material |
+| `effects.blur` | `0` | 0–40 | Backdrop blur radius, in points |
+| `effects.opacity` | `1` | 0.2–1 | Overall block surface opacity |
+
+### Motion (`motion`)
+
+| Key | Default | Range or values | What it changes |
+|---|---|---|---|
+| `motion.preset` | `standard` | `none`, `subtle`, `standard`, `snappy` | Transition motion preset |
+| `motion.duration-scale` | `1` | 0–2 | Multiplier for transition durations (`0` disables transitions) |
+| `motion.animated-patterns` | `true` | `true`, `false` | Allow animated background patterns (`wave`, `level`, `halftone`, `rain`) |
+| `motion.respect-reduce-motion` | `true` | `true`, `false` | Follow the system Reduce Motion setting |
+
+### Meters and charts (`meters`)
+
+| Key | Default | Range or values | What it changes |
+|---|---|---|---|
+| `meters.style` | `bar` | `bar`, `segmented`, `ring`, `minimal` | Progress meter style |
+| `meters.chart-style` | `bar` | `bar`, `line`, `area`, `spark` | Usage chart style |
+| `meters.thickness` | `6` | 2–20 | Meter bar or stroke thickness, in points |
+| `meters.radius` | `999` | 0–999 | Meter corner radius (`999` is fully round) |
+| `meters.track-opacity` | `0.16` | 0–1 | Opacity of the meter background track |
+| `meters.show-labels` | `true` | `true`, `false` | Show auxiliary labels on meters and charts |
+| `meters.fill` | block ink | `#RRGGBB`, `#RRGGBBAA`, or token name | Optional override for meter fill paint |
+| `meters.track` | block ink | `#RRGGBB`, `#RRGGBBAA`, or token name | Optional override for meter track paint |
+
+## Scoped overrides
+
+A theme can optionally customize specific screens, widget types or individual widget instances
+independently of layout via `overrides`. Scopes resolve in this order (later wins):
+
+```text
+built-in defaults < global < screen < widget type < widget instance
+```
+
+Identifiers under `screens`, `widget-types` and `widget-instances` are opaque strings (for example
+`"dashboard"`, `"provider-card"` or a widget UUID). Identifiers must be non-empty and must not have
+leading or trailing whitespace or control characters.
+
+```json
+"overrides": {
+  "screens": {
+    "dashboard": {
+      "spacing": { "density": "compact", "padding": 8 },
+      "shape": { "gap": 4 }
+    }
+  },
+  "widget-types": {
+    "provider-card": {
+      "borders": { "width": 1, "color": "accent" },
+      "meters": { "style": "segmented" }
+    }
+  },
+  "widget-instances": {
+    "claude-primary": {
+      "reset": ["backgrounds.coral.pattern"],
+      "shape": { "radius": 8 },
+      "effects": { "shadow": "strong" }
+    }
+  }
+}
+```
+
+### Inheritance and reset
+
+- Every scope layer accepts the same styling sections as the top level (`colors`, `light`, `dark`,
+  `shape`, `fonts`, `backgrounds`, `typography`, `spacing`, `borders`, `effects`, `motion`,
+  `meters`), plus `reset`.
+- **Omitted fields inherit** from the nearest enclosing scope (or from Burn's built-in defaults).
+- **Block backgrounds merge per layer**: overriding only `backgrounds.coral.pattern` keeps an
+  inherited `gradient` or `image` on `coral`.
+- **Ink still follows the fill**: changing a fill token (`accent`, `switcher`, `coral`, `mono`,
+  `lavender` or `sky`) inside a scope without setting its `-ink` in that scope derives readable ink.
+- **Explicit reset (`reset`)** restores targeted sections or fields back to Burn's built-in defaults
+  before applying any other fields defined in the same scope object. `reset` accepts either a single
+  target string (such as `"all"`) or a list of target strings:
+  - `"all"` resets every style property, color, font and background.
+  - Section names reset an entire section: `"colors"`, `"light"`, `"dark"`, `"shape"`, `"fonts"`,
+    `"backgrounds"`, `"typography"`, `"spacing"`, `"borders"`, `"effects"`, `"motion"`, `"meters"`.
+  - Field paths reset a single key: `"colors.<token>"`, `"light.<token>"`, `"dark.<token>"`,
+    `"shape.radius"`, `"shape.gap"`, `"shape.pill"`, `"fonts.text"`, `"fonts.display"`,
+    `"backgrounds.<slot>"`, `"backgrounds.<slot>.gradient"`, `"backgrounds.<slot>.image"`,
+    `"backgrounds.<slot>.pattern"`, and any `<section>.<key>` listed under Extended styling.
+
 ## For coding agents
 
 When someone asks you to make or change a Burn theme:
 
-1. Read the token table above. Use only these keys; unknown keys are reported and ignored.
+1. Read the token table, extended styling keys and scoped overrides format above. Use only documented
+   keys; unknown keys are reported and ignored.
 2. Write or edit one `<name>.json` in the themes folder (macOS
    `~/Library/Application Support/Burn/themes/`, Windows `%LOCALAPPDATA%\Burn\themes\`). Lowercase file name, no spaces.
    Background pictures go in the same folder and are named in `image.file`.

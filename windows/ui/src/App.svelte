@@ -1,126 +1,289 @@
-<!-- The panel (PopoverView.swift): provider cards, spend, and a footer, floating over the desktop. -->
+<!-- The panel (PopoverView.swift): Burn 2.0 layout workspace, live provider/account/spend cards, Theme Studio, and footer. -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { setPatternsActive } from "./lib/patternCanvas";
-  import { contentResized, getState, hidePanel, onPanel, onState, setPeriod, setTheme, shelfCopy, shelfDelete } from "./lib/api";
-  import { appearance } from "./lib/appearance.svelte";
+  import {
+    contentResized,
+    getState,
+    hidePanel,
+    installUpdate,
+    isTauri,
+    onPanel,
+    onState,
+    previewThemeJson,
+    quit,
+    readThemeJson,
+    setAccountSettings,
+    setLaunchAtLogin,
+    setPeriod,
+    setSettings,
+    setTheme,
+    shelfCopy,
+    shelfDelete,
+  } from "./lib/api";
+  import { appearance, setAppearanceMode } from "./lib/appearance.svelte";
   import { clock } from "./lib/clock.svelte";
-  import { demoTheme, demoUsage } from "./lib/demo";
+  import { demoCurrentThemeState, demoLookOf, demoTheme, demoUsage } from "./lib/demo";
   import { synced } from "./lib/format";
-  import { customSize, hasCard, order, panelProviders, rows as arrange, sizes } from "./lib/layout";
-  import { pageIn, pageOut, previewIn, reducedMotion } from "./lib/motion";
-  import { cubicOut } from "svelte/easing";
-  import { scale } from "svelte/transition";
-  import { holdToEdit } from "./lib/press";
+  import {
+    createLayoutEditorController,
+    createLocalStorageLayoutAdapter,
+    createMemoryLayoutAdapter,
+    loadLayoutState,
+    type LayoutEditorController,
+  } from "./lib/layoutEditor";
+  import { pageIn, pageOut, previewIn } from "./lib/motion";
+  import {
+    PanelWorkspaceHost,
+    buildLivePanelCatalog,
+    buildThemeStudioScopeCatalog,
+    createInitialPanelDocument,
+    reconcileSnapshotWithDocument,
+    syncSettingsChangeToDocument,
+  } from "./lib/panelHost";
+  import { setPatternsActive } from "./lib/patternCanvas";
+  import { setShelfExpanded, setTab } from "./lib/settings";
+  import { computeSystemRequest } from "./lib/systemMetrics";
+  import { createReactiveSystemMetrics } from "./lib/systemMetricsStore.svelte";
   import { applyTheme } from "./lib/theme.svelte";
-  import { reorder, setCardSize, setShelfExpanded, setShowsInPanel, setShowsSpending, setTab } from "./lib/settings";
-  import { LOGIN_COMMAND, PROVIDERS, PROVIDER_NAME, type CardSize, type Period, type ProviderId, type Settings, type ShelfItem, type Snapshot, type Tab } from "./lib/types";
-  import BlockArt from "./lib/components/BlockArt.svelte";
-  import CardGrid from "./lib/components/CardGrid.svelte";
-  import CommandChip from "./lib/components/CommandChip.svelte";
-  import EditChrome from "./lib/components/EditChrome.svelte";
-  import Glyph from "./lib/components/Glyph.svelte";
-  import Icons from "./lib/components/Icons.svelte";
-  import IssueRow from "./lib/components/IssueRow.svelte";
-  import RoundButton from "./lib/components/RoundButton.svelte";
-  import ShareButton from "./lib/components/ShareButton.svelte";
-  import ShelfGrid from "./lib/components/ShelfGrid.svelte";
-  import SettingsView from "./lib/components/SettingsView.svelte";
-  import SpendBlock from "./lib/components/SpendBlock.svelte";
-  import TabSwitcher from "./lib/components/TabSwitcher.svelte";
-  import Tip from "./lib/components/Tip.svelte";
   import { tip } from "./lib/tip.svelte";
-  import { installUpdate, isTauri, quit, setLaunchAtLogin, setSettings } from "./lib/api";
+  import type {
+    AccountSettings,
+    Period,
+    ProviderId,
+    Settings,
+    ShelfItem,
+    Snapshot,
+    ThemeLook,
+  } from "./lib/types";
+  import BlockArt from "./lib/components/BlockArt.svelte";
+  import RoundButton from "./lib/components/RoundButton.svelte";
+  import SettingsView from "./lib/components/SettingsView.svelte";
+  import ShareButton from "./lib/components/ShareButton.svelte";
+  import Tip from "./lib/components/Tip.svelte";
 
   let snap = $state<Snapshot | null>(null);
+  let controller = $state<LayoutEditorController | null>(null);
+  /** True while the panel window is open; drives on-demand system sampling. */
+  let panelOpen = $state(false);
   /** False while the panel is closed, so the content animates in on every open. */
   let visible = $state(false);
+  /** Shared on-demand Windows system metrics sampler connected via PanelExternalDataProvider. */
+  const systemMetrics = createReactiveSystemMetrics();
+  const hostData = systemMetrics.asProvider();
   let root: HTMLDivElement | undefined = $state();
-  let view = $state<"usage" | "settings">("usage");
+  let content: HTMLDivElement | undefined = $state();
+  let view = $state<"workspace" | "settings">("workspace");
   /** The provider page open in settings. */
   let settingsProvider = $state<ProviderId | null>(null);
   /** The theme page is open; the panel stands next to it as a live preview. */
   let pickingTheme = $state(false);
-  let editing = $state(false);
+  let pickingAccounts = $state(false);
   /** Paths of the selected screenshots. */
   let selection = $state<string[]>([]);
   let confirmingClear = $state(false);
   let copiedSelection = $state(false);
+  let actionToast = $state<string | null>(null);
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   const USAGE_WIDTH = 304;
+  const STUDIO_WIDTH = 328;
   const PREVIEW_GAP = 14;
   const EXPANDED_WIDTH = 644;
-  const tab = $derived(snap?.settings.tab ?? "usage");
-  const expanded = $derived(snap?.settings.shelfExpanded ?? false);
-  /** Doesn't depend on the tab, so the shelf keeps its grid while it fades out. */
-  const shelfWidth = $derived(expanded ? EXPANDED_WIDTH : USAGE_WIDTH);
+
+  const isShelfScreen = $derived(controller?.isShelfScreen ?? false);
+  const shelfExpanded = $derived(
+    controller?.isShelfScreen
+      ? (controller.activeScreen.shelf?.expanded ?? snap?.settings.shelfExpanded ?? false)
+      : (snap?.settings.shelfExpanded ?? false),
+  );
+  const isEditing = $derived(controller?.editing ?? false);
+  const workspaceWidth = $derived.by(() => {
+    const base = controller?.panelWidth ?? USAGE_WIDTH;
+    if (isShelfScreen && shelfExpanded) return Math.max(base, EXPANDED_WIDTH);
+    return base;
+  });
+  const previewWidth = $derived(Math.min(workspaceWidth, 440));
   const previewShown = $derived(view === "settings" && pickingTheme);
   const contentWidth = $derived(
-    view === "settings" ? (previewShown ? USAGE_WIDTH * 2 + PREVIEW_GAP : USAGE_WIDTH) : tab === "shelf" ? shelfWidth : USAGE_WIDTH,
+    view === "settings"
+      ? previewShown
+        ? STUDIO_WIDTH + previewWidth + PREVIEW_GAP
+        : USAGE_WIDTH
+      : workspaceWidth,
   );
-  const usageRow = $derived(tab === "usage" && !editing);
-  const shelfRow = $derived(tab === "shelf");
-  const editRow = $derived(tab === "usage" && editing);
+
+  const workspaceRow = $derived(!isShelfScreen && !isEditing);
+  const shelfRow = $derived(isShelfScreen && !isEditing);
+  const editRow = $derived(isEditing);
   const selectedItems = $derived<ShelfItem[]>(snap ? snap.shelf.filter((i) => selection.includes(i.path)) : []);
 
-  const shown = $derived(snap ? panelProviders(snap) : []);
-  const cards = $derived(snap ? shown.filter((p) => hasCard(snap!, p)) : []);
-  const issues = $derived(shown.filter((p) => !cards.includes(p)));
-  const sizeOf = $derived(snap ? sizes(snap.settings.panelLayout, cards, (p) => customSize(snap!, p)) : new Map());
-  const cardRows = $derived(arrange(cards, sizeOf));
-  const spendShown = $derived(snap != null && snap.settings.showsSpending && (snap.hasUsage || snap.importPercent != null));
+  const scopeCatalog = $derived(
+    controller && snap ? buildThemeStudioScopeCatalog(controller.document, snap) : undefined,
+  );
 
-  /** Hidden providers that are signed in, and whether the Spent block is hidden: what "+" brings back. */
-  const hiddenProviders = $derived(snap ? order(snap.settings.providerOrder).filter((p) => snap!.connected.includes(p) && snap!.settings.panelHidden.includes(p)) : []);
-  const panelEmpty = $derived(snap != null && snap.connected.length > 0 && shown.length === 0 && !spendShown);
-
-  /** Shows the change right away, then hands the whole settings object to the app. */
+  /** Shows the change right away, syncs canonical layout widgets, and hands settings to the app. */
   function commit(next: Settings) {
     if (!snap) return;
-    snap.settings = next;
+    const prev = snap.settings;
+    snap = { ...snap, settings: next };
     setSettings(next);
+    if (controller) {
+      controller.reconcileDocument((doc) =>
+        reconcileSnapshotWithDocument(syncSettingsChangeToDocument(doc, prev, next), snap!),
+      );
+      controller.setCatalog(buildLivePanelCatalog(snap, controller.document, hostData));
+    }
+  }
+
+  async function commitAccountSettings(next: AccountSettings) {
+    await setAccountSettings(next);
+    if (!snap) return;
+    const updated: Snapshot = {
+      ...snap,
+      settings: { ...snap.settings, accountSettings: next },
+    };
+    snap = updated;
+    if (controller) {
+      controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, updated));
+      controller.setCatalog(buildLivePanelCatalog(updated, controller.document, hostData));
+    }
+  }
+
+  function openSettingsSection(section: "general" | "providers" | "accounts" | "themes" | "layout" = "general") {
+    controller?.setEditing(false);
+    settingsProvider = null;
+    pickingTheme = section === "themes";
+    pickingAccounts = section === "accounts";
+    view = "settings";
+  }
+
+  function manageAccounts() {
+    openSettingsSection("accounts");
+  }
+
+  function startEditing() {
+    view = "workspace";
+    pickingTheme = false;
+    pickingAccounts = false;
+    settingsProvider = null;
+    controller?.setEditing(true);
+  }
+
+  function flashAction(message: string) {
+    actionToast = message;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (actionToast = null), 2200);
   }
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
   let pickedTheme = $state<string | null | undefined>(undefined);
+  /** Temporary live preview look from Theme Studio hover or draft editing. */
+  let previewLook = $state<ThemeLook | null>(null);
+  /** Optional profile-level theme look when the active profile overrides the app theme. */
+  let profileLook = $state<ThemeLook | null>(null);
+  const profileLookCache = new Map<string, ThemeLook>();
+  let profileLookSeq = 0;
+
   const selectedTheme = $derived(snap && pickedTheme !== undefined ? pickedTheme : (snap?.theme.selected ?? null));
+  const activeProfileThemeRefId = $derived(controller?.activeProfile.themeRef?.themeId?.trim() || null);
 
   /** Marks the pick at once; the look follows when the app has read the file. */
   function pickTheme(id: string | null) {
     if (!snap) return;
+    previewLook = null;
     if (isTauri) {
       pickedTheme = id;
-      // Refused (the file is gone): show what is really on.
       setTheme(id).catch(() => (pickedTheme = undefined));
-    } else snap.theme = demoTheme(id);
+    } else {
+      snap = { ...snap, theme: demoTheme(id) };
+    }
   }
 
-  // Colors, shape and fonts of the active theme, for the appearance the system is in. Every
-  // snapshot carries the look again, so it is compared by value.
-  const look = $derived(snap ? JSON.stringify(snap.theme.look) : null);
+  function handleThemeSaved(id: string) {
+    if (!snap) return;
+    previewLook = null;
+    profileLookCache.clear();
+    if (isTauri) {
+      pickedTheme = id;
+    } else {
+      snap = { ...snap, theme: demoCurrentThemeState() };
+    }
+  }
+
+  function handleStudioScopeFocus(focus: { screenId?: string; widgetInstanceId?: string }) {
+    if (!controller || !focus.screenId) return;
+    if (controller.screens.some((s) => s.id === focus.screenId)) {
+      controller.switchScreen(focus.screenId);
+    }
+  }
+
+  // Keep Day / Night / System appearance synced with settings.
+  let appearanceUrlLocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("appearance");
   $effect(() => {
-    if (look) applyTheme(JSON.parse(look), appearance.dark);
+    const mode = snap?.settings.appearance;
+    if (!mode) return;
+    if (appearanceUrlLocked) {
+      appearanceUrlLocked = false;
+      if (!isTauri && snap) snap = { ...snap, settings: { ...snap.settings, appearance: appearance.mode } };
+      return;
+    }
+    setAppearanceMode(mode);
+  });
+
+  // Resolve profile-level theme override whenever switching profiles or editing profile theme.
+  $effect(() => {
+    const themeRefId = activeProfileThemeRefId;
+    const seq = ++profileLookSeq;
+    if (!themeRefId) {
+      profileLook = null;
+      return;
+    }
+    const targetId = themeRefId === "default" ? null : themeRefId;
+    if (!isTauri) {
+      profileLook = demoLookOf(targetId);
+      return;
+    }
+    const cacheKey = targetId ?? "__default__";
+    const cached = profileLookCache.get(cacheKey);
+    if (cached) {
+      profileLook = cached;
+      return;
+    }
+    readThemeJson(targetId)
+      .then((raw) => previewThemeJson(raw, targetId))
+      .then((preview) => {
+        profileLookCache.set(cacheKey, preview.look);
+        if (seq === profileLookSeq) profileLook = preview.look;
+      })
+      .catch(() => {
+        if (seq === profileLookSeq) profileLook = null;
+      });
+  });
+
+  // Clear temporary hover/draft preview whenever leaving the theme view.
+  $effect(() => {
+    if (!previewShown && previewLook !== null) previewLook = null;
+  });
+
+  // Colors, shape, fonts and extended styling of the active, profile, or previewed theme.
+  const activeLook = $derived(previewLook ?? profileLook ?? snap?.theme.look ?? null);
+  const lookKey = $derived(activeLook ? JSON.stringify(activeLook) : null);
+  $effect(() => {
+    if (lookKey) applyTheme(JSON.parse(lookKey), appearance.dark);
+  });
+
+  // Only sample native system metrics while the panel is open and the active screen shows visible system widgets.
+  $effect(() => {
+    const activeVisible = panelOpen && (view === "workspace" || previewShown);
+    systemMetrics.setRequest(computeSystemRequest(controller?.activeScreen, activeVisible));
   });
 
   function launchAtLogin(on: boolean) {
     if (!snap) return;
-    snap.launchAtLogin = on;
+    snap = { ...snap, launchAtLogin: on };
     setLaunchAtLogin(on);
-  }
-
-  const startEditing = () => {
-    if (snap && snap.settings.tab !== "usage") commit(setTab(snap.settings, "usage"));
-    view = "usage";
-    editing = true;
-  };
-
-  function chooseTab(t: Tab) {
-    if (!snap || snap.settings.tab === t) return;
-    // Editing only exists on the usage page.
-    editing = false;
-    commit(setTab(snap.settings, t));
   }
 
   // Pruned or cleared screenshots must not stay selected.
@@ -130,11 +293,12 @@
     if (selection.some((p) => !paths.has(p))) selection = selection.filter((p) => paths.has(p));
   });
 
-  const toggle = (path: string) => (selection = selection.includes(path) ? selection.filter((p) => p !== path) : [...selection, path]);
+  const toggleShelfItem = (path: string) =>
+    (selection = selection.includes(path) ? selection.filter((p) => p !== path) : [...selection, path]);
 
   function removeShelf(paths?: string[]) {
     if (!snap) return;
-    snap.shelf = paths ? snap.shelf.filter((i) => !paths.includes(i.path)) : [];
+    snap = { ...snap, shelf: paths ? snap.shelf.filter((i) => !paths.includes(i.path)) : [] };
     shelfDelete(paths);
   }
 
@@ -159,17 +323,54 @@
 
   const copyOne = (item: ShelfItem) => shelfCopy([item.path]);
 
-  const pop = (node: Element) => {
-    const reduced = reducedMotion();
-    return scale(node, { start: 0.8, duration: reduced ? 0 : 180, easing: cubicOut });
-  };
-  const stopEditing = () => (editing = false);
-
   function choosePeriod(p: Period) {
     if (!snap) return;
-    snap.period = p;
+    snap = { ...snap, period: p, ...(isTauri ? {} : { usage: demoUsage(p) }) };
     if (isTauri) setPeriod(p);
-    else snap.usage = demoUsage(p);
+  }
+
+  function syncActiveTabSetting(ctrl: LayoutEditorController) {
+    if (!snap) return;
+    const desiredTab = ctrl.isShelfScreen ? "shelf" : "usage";
+    if (snap.settings.tab !== desiredTab) {
+      const nextSettings = setTab(snap.settings, desiredTab);
+      snap = { ...snap, settings: nextSettings };
+      setSettings(nextSettings);
+    }
+  }
+
+  function createHostController(initialSnap: Snapshot): LayoutEditorController {
+    const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+    const useMemory = !isTauri && params.has("demo") && params.get("persist") !== "1";
+    const adapter = useMemory ? createMemoryLayoutAdapter() : createLocalStorageLayoutAdapter();
+    const baseline = createInitialPanelDocument(initialSnap);
+
+    // Try persisted document first; otherwise start from the full migrated Windows document.
+    const persisted = loadLayoutState({ adapter });
+    const hasPersisted = persisted.diagnostics.source === "persisted";
+    const initialDocument = reconcileSnapshotWithDocument(
+      hasPersisted ? persisted.document : baseline,
+      initialSnap,
+    );
+
+    const urlWidth = Number(params.get("width"));
+    const initialPrefs = hasPersisted
+      ? persisted.preferences
+      : Number.isFinite(urlWidth) && urlWidth >= 260
+        ? { panelWidth: urlWidth }
+        : undefined;
+
+    const ctrl = createLayoutEditorController({
+      initialDocument,
+      baselineDocument: baseline,
+      initialPreferences: initialPrefs,
+      persistence: adapter,
+      catalog: buildLivePanelCatalog(initialSnap, initialDocument, hostData),
+      onChange: () => {
+        syncActiveTabSetting(ctrl);
+      },
+    });
+    return ctrl;
   }
 
   onMount(() => {
@@ -180,214 +381,182 @@
       const first = await getState();
       if (cancelled) return;
       snap = first;
+      const ctrl = createHostController(first);
+      controller = ctrl;
+
       await onState((s) => {
         if (s.theme.selected === pickedTheme) pickedTheme = undefined;
         snap = s;
+        if (controller) {
+          controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
+          controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
+        }
       });
+
       await onPanel(
         () => {
           clock.now = Date.now();
+          panelOpen = true;
           setPatternsActive(true);
           visible = false;
           requestAnimationFrame(() => requestAnimationFrame(() => (visible = true)));
         },
         () => {
+          panelOpen = false;
+          systemMetrics.stop();
           setPatternsActive(false);
           visible = false;
-          // The panel opens on the usage page again, never in the middle of editing.
-          editing = false;
-          view = "usage";
+          // Close editing/settings cleanly while preserving the active profile & screen layout.
+          controller?.setEditing(false);
+          view = "workspace";
           settingsProvider = null;
           pickingTheme = false;
+          previewLook = null;
+          pickingAccounts = false;
           selection = [];
           confirmingClear = false;
         },
       );
-      // Development aid for screenshots: `#settings`, `#settings/claude`, `#settings/theme` or `#edit` opens there.
+
+      // Development & QA aid for screenshots: `#settings`, `#settings/theme`, `#settings/accounts`, `#edit`, `#dashboard`, `#system`, `#shelf`.
       const [start, page] = location.hash.slice(1).split("/");
       if (start === "settings") {
         view = "settings";
         if (page === "theme") pickingTheme = true;
+        else if (page === "accounts") pickingAccounts = true;
         else settingsProvider = (page as ProviderId) || null;
-      } else if (start === "edit") editing = true;
-      else if (start === "shelf") snap.settings = setTab(snap.settings, "shelf");
+      } else if (start === "edit") {
+        ctrl.setEditing(true);
+      } else if (start === "shelf") {
+        ctrl.switchScreen("screen-shelf");
+      } else if (start === "dashboard") {
+        ctrl.switchScreen("screen-dashboard");
+      } else if (start === "system") {
+        ctrl.switchScreen("screen-system");
+      }
     })();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (editing) editing = false;
-        else hidePanel();
-      } else if (e.key === "Enter" && editing && !(e.target as Element).closest("button, select, [data-card]")) {
-        editing = false;
+        if (view === "settings") {
+          if (pickingTheme) pickingTheme = false;
+          else if (pickingAccounts) pickingAccounts = false;
+          else if (settingsProvider) settingsProvider = null;
+          else view = "workspace";
+        } else if (controller?.editing) {
+          // LayoutWorkspace handles Escape progressively (drawer -> selection -> exit editing).
+          return;
+        } else {
+          hidePanel();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       cancelled = true;
+      panelOpen = false;
+      systemMetrics.stop();
       clearTimeout(clearTimer);
       clearTimeout(copiedTimer);
+      clearTimeout(toastTimer);
       window.removeEventListener("keydown", onKey);
     };
   });
 
   // The window is sized to the content, so it never covers more of the desktop than it shows.
   $effect(() => {
-    if (!root) return;
+    if (!root || !content) return;
     const el = root;
-    const observer = new ResizeObserver(() => contentResized(el.offsetWidth, el.offsetHeight));
+    const observer = new ResizeObserver(() => contentResized(el.offsetWidth, el.scrollHeight));
     observer.observe(el);
+    observer.observe(content);
     return () => observer.disconnect();
   });
 </script>
 
-{#snippet usageBlocks()}
-  {#if snap}
-    {#if snap.connected.length === 0}
-      <div class="block neutral reveal" style:--i={0}>
-        <BlockArt fill="neutral" />
-        <p class="hint">Sign in to a provider in a terminal:</p>
-        {#each PROVIDERS as p (p)}
-          <div class="signin-row"><Glyph provider={p} size={12} /><CommandChip command={LOGIN_COMMAND[p]} /></div>
-        {/each}
-      </div>
-    {:else}
-      <CardGrid
-        {snap}
-        {cards}
-        rows={cardRows}
-        {sizeOf}
-        {editing}
-        onEdit={startEditing}
-        onHide={(p) => commit(setShowsInPanel(snap!.settings, p, false))}
-        onSize={(p, size: CardSize) => commit(setCardSize(snap!.settings, p, size, cards))}
-        onReorder={(next) => commit(reorder(snap!.settings, next))}
-      />
-      {#each issues as p (p)}
-        <div class="reveal" style:--i={cardRows.length} use:holdToEdit={editing ? null : startEditing}>
-          <EditChrome {editing} title={PROVIDER_NAME[p]} seed={PROVIDERS.indexOf(p) * 1.9} onHide={() => commit(setShowsInPanel(snap!.settings, p, false))}>
-            <IssueRow provider={p} state={snap.limits[p] ?? { state: "loading" }} />
-          </EditChrome>
-        </div>
-      {/each}
-    {/if}
-
-    {#if spendShown}
-      <div class="reveal" style:--i={cardRows.length + 1} use:holdToEdit={editing ? null : startEditing}>
-        <EditChrome {editing} title="Spent" seed={5.3} onHide={() => commit(setShowsSpending(snap!.settings, false))}>
-          {#if snap.hasUsage}
-            <SpendBlock usage={snap.usage} error={snap.usageError} period={snap.period} onPeriod={choosePeriod} />
-          {:else}
-            <div class="block importing">
-              <BlockArt fill="accent" />
-              <span>Importing usage from local session logs…</span>
-              <div class="progress"><div style:width="{snap.importPercent ?? 0}%"></div></div>
-            </div>
-          {/if}
-        </EditChrome>
-      </div>
-    {/if}
-
-    {#if editing && (hiddenProviders.length > 0 || !snap.settings.showsSpending)}
-      <div class="hidden-list">
-        {#each hiddenProviders as p (p)}
-          <button class="add" aria-label="Show {PROVIDER_NAME[p]}" onclick={() => commit(setShowsInPanel(snap!.settings, p, true))}>
-            <Icons name="plus" size={9} />{PROVIDER_NAME[p]}
-          </button>
-        {/each}
-        {#if !snap.settings.showsSpending}
-          <button class="add" aria-label="Show Spent" onclick={() => commit(setShowsSpending(snap!.settings, true))}>
-            <Icons name="plus" size={9} />Spent
-          </button>
-        {/if}
-      </div>
-    {:else if !editing && panelEmpty}
-      <div class="block neutral empty reveal" style:--i={0}>
-        <BlockArt fill="neutral" />
-        <p class="hint">Everything is hidden from the panel</p>
-        <button class="pill-button prominent" onclick={startEditing}>Edit panel</button>
-      </div>
-    {/if}
-  {/if}
-{/snippet}
-
-<div class="root" bind:this={root}>
-  {#if snap}
-    <div class="content" class:visible style:width="{contentWidth}px">
+<div class="root" class:panel-scroll={pickingAccounts || isEditing || view === "workspace"} bind:this={root}>
+  {#if snap && controller}
+    <div class="content" class:visible style:width="{contentWidth}px" bind:this={content}>
       <div class="stage">
         {#if view === "settings"}
           <div class="page beside" in:pageIn out:pageOut>
-            <div class="block settings">
+            <div class="block settings" class:studio-wide={previewShown}>
               <BlockArt fill="surface" />
               <SettingsView
                 {snap}
                 bind:provider={settingsProvider}
                 bind:pickingTheme
+                bind:pickingAccounts
                 {selectedTheme}
+                {scopeCatalog}
                 {commit}
+                onAccountSettings={commitAccountSettings}
                 onTheme={pickTheme}
+                onPreviewLook={(l) => (previewLook = l)}
+                onScopeFocus={handleStudioScopeFocus}
+                onThemeSaved={handleThemeSaved}
                 onLaunch={launchAtLogin}
-                onBack={() => (view = "usage")}
+                onBack={() => (view = "workspace")}
                 onArrange={startEditing}
                 onQuit={quit}
               />
             </div>
             {#if previewShown}
-              <!-- Only there to be looked at. -->
-              <div class="page preview" inert aria-hidden="true" in:previewIn>
-                <div class="top"><TabSwitcher selected="usage" onSelect={() => {}} /></div>
-                {@render usageBlocks()}
+              <!-- Live panel preview beside Theme Studio (switches screen automatically with Studio scope). -->
+              <div class="page preview" style:width="{previewWidth}px" inert aria-hidden="true" in:previewIn>
+                <PanelWorkspaceHost
+                  {controller}
+                  {snap}
+                  {hostData}
+                  {selection}
+                  shelfWidth={previewWidth}
+                  previewOnly={true}
+                  onPeriod={() => {}}
+                  onToggleShelfItem={() => {}}
+                  onCopyShelfItem={async () => false}
+                  onToggleShelfExpanded={() => {}}
+                  onOpenSettings={() => {}}
+                  onManageAccounts={() => {}}
+                />
               </div>
             {/if}
           </div>
         {:else}
           <div class="page" in:pageIn out:pageOut>
-            <div class="top">
-              <TabSwitcher selected={tab} onSelect={chooseTab} />
-              {#if tab === "shelf"}
-                <div class="expand" transition:pop>
-                  <RoundButton
-                    floating
-                    size={36}
-                    icon={expanded ? "collapse" : "expand"}
-                    label={expanded ? "Make shelf smaller" : "Make shelf bigger"}
-                    onclick={() => commit(setShelfExpanded(snap!.settings, !expanded))}
-                  />
-                </div>
+            <PanelWorkspaceHost
+              {controller}
+              {snap}
+              {hostData}
+              {selection}
+              shelfWidth={workspaceWidth}
+              onPeriod={choosePeriod}
+              onToggleShelfItem={toggleShelfItem}
+              onCopyShelfItem={copyOne}
+              onToggleShelfExpanded={(expanded) => commit(setShelfExpanded(snap!.settings, expanded))}
+              onOpenSettings={openSettingsSection}
+              onManageAccounts={manageAccounts}
+              onActionFeedback={flashAction}
+            />
+
+            {#snippet trailing(updateShown: boolean)}
+              {#if snap!.update && updateShown}
+                <button
+                  class="pill-button prominent"
+                  disabled={snap!.updating}
+                  onclick={installUpdate}
+                  use:tip={`Update to Burn ${snap!.update}`}
+                >
+                  {snap!.updating ? "Updating…" : "Update"}
+                </button>
               {/if}
-            </div>
+              <RoundButton icon="gear" label="Settings" onclick={() => openSettingsSection("general")} />
+            {/snippet}
 
-            <div class="stage">
-              {#if tab === "usage"}
-                <div class="page" in:pageIn out:pageOut>
-                  {@render usageBlocks()}
-                </div>
-              {:else}
-                <div class="page" in:pageIn out:pageOut>
-                  <ShelfGrid
-                    items={snap.shelf}
-                    width={shelfWidth}
-                    columns={expanded ? 4 : 2}
-                    maxHeight={expanded ? 560 : 380}
-                    {selection}
-                    onToggle={toggle}
-                    onCopy={copyOne}
-                  />
-                </div>
-              {/if}
-            </div>
-
-          {#snippet trailing(updateShown: boolean)}
-            {#if snap!.update && updateShown}
-              <button class="pill-button prominent" disabled={snap!.updating} onclick={installUpdate} use:tip={`Update to Burn ${snap!.update}`}>
-                {snap!.updating ? "Updating…" : "Update"}
-              </button>
-            {/if}
-            <RoundButton icon="gear" label="Settings" onclick={() => (view = "settings")} />
-          {/snippet}
-
-            <footer class="footer reveal" style:--i={cardRows.length + 2}>
-              <div class="row-in" class:off={!usageRow} inert={!usageRow}>
-                <span class="status grow" class:hidden={!snap.hasUsage}>{snap.syncing ? "Syncing…" : synced(snap.lastSync, clock.now)}</span>
+            <footer class="footer reveal" style:--i={3}>
+              <div class="row-in" class:off={!workspaceRow} inert={!workspaceRow}>
+                <span class="status grow" class:hidden={!actionToast && !snap.hasUsage}>
+                  {actionToast ?? (snap.syncing ? "Syncing…" : synced(snap.lastSync, clock.now))}
+                </span>
                 {#if snap.usage && snap.usage.cost > 0}<ShareButton period={snap.period} />{/if}
                 {@render trailing(true)}
               </div>
@@ -395,16 +564,20 @@
                 <span class="status grow">{selection.length > 0 ? `${selection.length} selected` : ""}</span>
                 {#if selection.length > 0}
                   <button class="pill-button" onclick={() => (selection = [])}>Deselect</button>
-                  <button class="pill-button prominent copy" onclick={copySelection}>{copiedSelection ? "Copied" : `Copy ${selection.length}`}</button>
+                  <button class="pill-button prominent copy" onclick={copySelection}>
+                    {copiedSelection ? "Copied" : `Copy ${selection.length}`}
+                  </button>
                 {:else if snap.shelf.length > 0}
-                  <button class="pill-button" class:destructive={confirmingClear} onclick={clearAll}>{confirmingClear ? "Clear all?" : "Clear"}</button>
+                  <button class="pill-button" class:destructive={confirmingClear} onclick={clearAll}>
+                    {confirmingClear ? "Clear all?" : "Clear"}
+                  </button>
                 {/if}
                 <!-- Kept out of the way while screenshots are selected; the footer is full then. -->
                 {@render trailing(selection.length === 0)}
               </div>
               <div class="row-in" class:off={!editRow} inert={!editRow}>
-                <span class="status grow">Drag to reorder</span>
-                <button class="pill-button prominent" onclick={stopEditing}>Done</button>
+                <span class="status grow">{actionToast ?? "Drag, resize, or press Esc when done"}</span>
+                {@render trailing(false)}
               </div>
             </footer>
           </div>
@@ -416,11 +589,16 @@
 </div>
 
 <style>
-  /* Room around the blocks for their shadows (Bento.shadowInset), and on top for the edit chrome's hide buttons. */
+  /* Room around the blocks for their shadows (Bento.shadowInset), and on top for edit chrome. */
   .root {
     width: fit-content;
     min-width: 332px;
     padding: 12px 14px 18px;
+  }
+  .panel-scroll {
+    max-height: 100vh;
+    overflow: hidden auto;
+    scrollbar-width: thin;
   }
   .content {
     display: flex;
@@ -437,7 +615,6 @@
       transform 200ms var(--ease-out),
       opacity 200ms var(--ease-out);
   }
-  /* Blocks fade and lift in, staggered (Bento.swift `Reveal`). Only on the way in. */
   .stage {
     position: relative;
   }
@@ -447,7 +624,7 @@
     gap: var(--gap);
   }
   .settings {
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) calc(var(--surface-opacity) * 100%), transparent);
   }
   /* Settings, and the panel next to it while a theme is being picked. */
   .beside {
@@ -459,14 +636,8 @@
     flex: none;
     width: 304px;
   }
-  /* Above the shelf's scroll area, which reaches a little past the grid for shadows. */
-  .top {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-bottom: 2px;
+  .beside > .studio-wide {
+    width: 328px;
   }
   :global(.reveal) {
     opacity: 0;
@@ -480,91 +651,20 @@
       transform 220ms var(--ease-out);
     transition-delay: calc(var(--i, 0) * 30ms);
   }
-  .empty {
-    align-items: center;
-    padding: 18px 12px;
-  }
-  .hidden-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
-    animation: fade-in 180ms var(--ease-out);
-  }
-  .add {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 32px;
-    padding: 0 12px;
-    border-radius: var(--pill);
-    background: var(--surface);
-    font-size: 12px;
-    font-weight: 700;
-    box-shadow:
-      0 4px 20px var(--shadow),
-      inset 0 0 0 0.5px var(--hairline);
-    transition: transform 120ms ease-out;
-  }
-  .add::after {
-    content: "";
-    position: absolute;
-    inset: -4px -2px;
-  }
-  .add:active {
-    transform: scale(0.97);
-  }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
-  }
-  .neutral {
-    background: var(--neutral);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .hint {
-    color: var(--secondary);
-  }
-  .signin-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .importing {
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-size: 11px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .progress {
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--accent-ink) 15%, transparent);
-    overflow: hidden;
-  }
-  .progress div {
-    height: 100%;
-    background: var(--accent-ink);
-    transition: width 300ms var(--ease-out);
-  }
   .footer {
     display: grid;
     min-height: 36px;
     margin-top: 2px;
     padding: 4px 4px 4px 12px;
     border-radius: var(--pill);
-    background: var(--surface);
-    box-shadow:
-      0 4px 20px var(--shadow),
-      inset 0 0 0 0.5px var(--hairline);
-    font-size: 11px;
+    background: color-mix(in srgb, var(--surface) calc(var(--surface-opacity) * 100%), transparent);
+    box-shadow: var(--block-shadow);
+    border: var(--border-width) var(--border-style) var(--border-color);
+    backdrop-filter: var(--block-backdrop);
+    -webkit-backdrop-filter: var(--block-backdrop);
+    font-size: calc(11px * var(--type-scale));
   }
-  /* Both rows sit in the same cell and crossfade, so the footer never changes size. */
+  /* Rows sit in the same cell and crossfade, so the footer never changes size. */
   .row-in {
     grid-area: 1 / 1;
     display: flex;
@@ -579,6 +679,9 @@
   }
   .status {
     color: var(--secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .grow {
     flex: 1;

@@ -461,6 +461,7 @@ fn built_in_theme(paths: &Paths) -> ThemeState {
         available: Vec::new(),
         selected: None,
         issues: Vec::new(),
+        diagnostics: Vec::new(),
         theme_dir: None,
     };
     loaded.state(&ThemeDirs { user: paths.themes_dir(), built_in: None })
@@ -503,6 +504,7 @@ mod tests {
                         provider: ProviderId::Codex,
                         key: "slow".into(),
                         label: None,
+                        last_used_at: None,
                         fetch: Box::new(move || {
                             let _ = wait.recv_timeout(Duration::from_secs(5));
                             limits()
@@ -512,6 +514,7 @@ mod tests {
                         provider: ProviderId::Codex,
                         key: "fast".into(),
                         label: None,
+                        last_used_at: None,
                         fetch: Box::new(limits),
                     },
                 ])
@@ -545,6 +548,9 @@ mod tests {
                 id: "work".into(),
                 name: "Work".into(),
                 account_ids: vec![Account::local_id(ProviderId::Codex)],
+                layout: Default::default(),
+                color: None,
+                icon: None,
             }],
             ..Default::default()
         };

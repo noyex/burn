@@ -1,0 +1,314 @@
+{
+  "installedFonts": ["Installed Text", "Fallback Text", "Installed Screen", "Installed Display"],
+  "existingImages": ["paper.png"],
+  "cases": [
+    {
+      "file": "legacy-v1.json",
+      "name": "Legacy V1",
+      "diagnostics": [],
+      "queries": [
+        {
+          "context": {},
+          "expect": {
+            "lightColors": {
+              "base": "#F4F1FF",
+              "accent": "#7C5CFF",
+              "accent-ink": "#FFFFFF",
+              "coral": "#101010",
+              "coral-ink": "#FFFFFF",
+              "sky": "#000000",
+              "sky-ink": "#00FF00"
+            },
+            "darkColors": {
+              "base": "#0B0B10",
+              "neutral": "#16161F",
+              "accent": "#7C5CFF"
+            },
+            "shape": { "radius": 18, "gap": 8, "pill": 6 },
+            "fonts": { "text": "Installed Text", "display": "Installed Text" },
+            "backgrounds": {
+              "accent": { "hasGradient": true, "hasImage": false, "patternType": "dots" },
+              "coral": { "hasGradient": false, "hasImage": false, "patternType": "wave" },
+              "surface": { "hasGradient": false, "hasImage": true, "patternType": null }
+            },
+            "typography": { "scale": 1, "displayScale": 1, "weight": "medium", "displayWeight": "heavy", "tabularNumbers": true },
+            "spacing": { "density": "comfortable", "padding": 12, "itemGap": 8 },
+            "borders": { "width": 0.5, "style": "solid", "opacity": 1 },
+            "effects": { "shadow": "medium", "shadowRadius": 20, "shadowY": 4, "shadowOpacity": 1, "material": "solid", "blur": 0, "opacity": 1 },
+            "motion": { "preset": "standard", "durationScale": 1, "animatedPatterns": true, "respectReduceMotion": true },
+            "meters": { "style": "bar", "chartStyle": "bar", "thickness": 6, "radius": 999, "trackOpacity": 0.16, "showLabels": true },
+            "origins": {
+              "light.base": "global",
+              "shape.radius": "global",
+              "typography.scale": "built-in",
+              "spacing.padding": "built-in",
+              "borders.width": "built-in",
+              "effects.material": "built-in",
+              "motion.preset": "built-in",
+              "meters.style": "built-in"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "extended-styling.json",
+      "name": "Extended Studio",
+      "diagnostics": [],
+      "queries": [
+        {
+          "context": {},
+          "expect": {
+            "shape": { "radius": 14, "gap": 6, "pill": 999 },
+            "fonts": { "text": null, "display": null },
+            "typography": { "scale": 1.15, "displayScale": 1.25, "weight": "semibold", "displayWeight": "bold", "tabularNumbers": false },
+            "spacing": { "density": "spacious", "padding": 18, "itemGap": 12 },
+            "borders": { "width": 1.5, "style": "dashed", "opacity": 0.65 },
+            "effects": { "shadow": "subtle", "shadowRadius": 12, "shadowY": 2, "shadowOpacity": 0.5, "material": "glass", "blur": 16, "opacity": 0.9 },
+            "motion": { "preset": "snappy", "durationScale": 0.75, "animatedPatterns": false, "respectReduceMotion": true },
+            "meters": { "style": "segmented", "chartStyle": "area", "thickness": 8, "radius": 4, "trackOpacity": 0.25, "showLabels": false },
+            "origins": {
+              "shape.radius": "built-in",
+              "typography.scale": "global",
+              "spacing.density": "global",
+              "borders.style": "global",
+              "effects.material": "global",
+              "motion.preset": "global",
+              "meters.chart-style": "global"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "scoped-precedence.json",
+      "name": "Scoped Precedence",
+      "diagnostics": [],
+      "queries": [
+        {
+          "context": { "screen": "dashboard.main" },
+          "expect": {
+            "shape": { "radius": 10, "gap": 4, "pill": 12 },
+            "fonts": { "text": "Installed Screen", "display": "Installed Screen" },
+            "spacing": { "density": "compact", "padding": 8, "itemGap": 10 },
+            "motion": { "preset": "subtle", "durationScale": 1, "animatedPatterns": true, "respectReduceMotion": true },
+            "origins": {
+              "shape.radius": "screen:dashboard.main",
+              "shape.pill": "global",
+              "fonts.text": "screen:dashboard.main",
+              "fonts.display": "screen:dashboard.main",
+              "spacing.padding": "screen:dashboard.main",
+              "spacing.item-gap": "global",
+              "motion.preset": "screen:dashboard.main"
+            }
+          }
+        },
+        {
+          "context": { "screen": "dashboard.main", "widgetType": "provider-card" },
+          "expect": {
+            "shape": { "radius": 8, "gap": 4, "pill": 12 },
+            "borders": { "width": 2, "style": "solid", "opacity": 1 },
+            "backgrounds": {
+              "coral": { "hasGradient": true, "hasImage": false, "patternType": "grid" }
+            },
+            "meters": { "style": "segmented", "chartStyle": "bar", "thickness": 10, "radius": 999, "trackOpacity": 0.16, "showLabels": true },
+            "origins": {
+              "shape.radius": "widget-type:provider-card",
+              "shape.gap": "screen:dashboard.main",
+              "borders.width": "widget-type:provider-card",
+              "backgrounds.coral.gradient": "global",
+              "backgrounds.coral.pattern": "widget-type:provider-card",
+              "meters.style": "widget-type:provider-card"
+            }
+          }
+        },
+        {
+          "context": {
+            "screen": "dashboard.main",
+            "widgetType": "provider-card",
+            "widgetInstance": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "expect": {
+            "lightColors": {
+              "coral": "#F0F0F0",
+              "coral-ink": "#141414",
+              "lavender": "#111111",
+              "lavender-ink": "#00FF00"
+            },
+            "shape": { "radius": 4, "gap": 4, "pill": 12 },
+            "effects": { "shadow": "strong", "shadowRadius": 20, "shadowY": 4, "shadowOpacity": 1, "material": "glass", "blur": 12, "opacity": 1 },
+            "meters": { "style": "ring", "chartStyle": "bar", "thickness": 10, "radius": 999, "trackOpacity": 0.16, "showLabels": true },
+            "origins": {
+              "light.coral": "widget-instance:550e8400-e29b-41d4-a716-446655440000",
+              "light.coral-ink": "widget-instance:550e8400-e29b-41d4-a716-446655440000",
+              "light.lavender-ink": "global",
+              "shape.radius": "widget-instance:550e8400-e29b-41d4-a716-446655440000",
+              "effects.material": "widget-instance:550e8400-e29b-41d4-a716-446655440000",
+              "meters.style": "widget-instance:550e8400-e29b-41d4-a716-446655440000",
+              "meters.thickness": "widget-type:provider-card"
+            }
+          }
+        },
+        {
+          "context": {
+            "screen": "dashboard.main",
+            "widgetInstance": "provider:claude/5h"
+          },
+          "expect": {
+            "fonts": { "text": "Installed Screen", "display": "Installed Display" },
+            "typography": { "scale": 1.1, "displayScale": 1.35, "weight": "semibold", "displayWeight": "heavy", "tabularNumbers": true },
+            "origins": {
+              "fonts.text": "screen:dashboard.main",
+              "fonts.display": "widget-instance:provider:claude/5h",
+              "typography.scale": "global",
+              "typography.display-scale": "widget-instance:provider:claude/5h"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "scoped-resets.json",
+      "name": "Scoped Resets",
+      "diagnostics": [],
+      "queries": [
+        {
+          "context": { "screen": "usage" },
+          "expect": {
+            "lightColors": { "accent": "#7C5CFF", "accent-ink": "#FFFFFF" },
+            "darkColors": { "accent": "#DFF26B", "accent-ink": "#1A1D06" },
+            "shape": { "radius": 14, "gap": 10, "pill": 0 },
+            "spacing": { "density": "spacious", "padding": 8, "itemGap": 8 },
+            "backgrounds": {
+              "coral": { "hasGradient": true, "hasImage": false, "patternType": null }
+            },
+            "origins": {
+              "light.accent": "global",
+              "dark.accent": "built-in",
+              "dark.accent-ink": "built-in",
+              "shape.radius": "built-in",
+              "shape.gap": "global",
+              "spacing.padding": "screen:usage",
+              "backgrounds.coral.gradient": "global",
+              "backgrounds.coral.pattern": "built-in"
+            }
+          }
+        },
+        {
+          "context": { "screen": "usage", "widgetType": "clean-card" },
+          "expect": {
+            "lightColors": {
+              "coral": "#D97757",
+              "coral-ink": "#FFFFFF",
+              "sky": "#B4DDF7",
+              "sky-ink": "#00FF00"
+            },
+            "fonts": { "text": null, "display": null },
+            "typography": { "scale": 1, "displayScale": 1, "weight": "medium", "displayWeight": "heavy", "tabularNumbers": true },
+            "borders": { "width": 1, "style": "dashed", "opacity": 1 },
+            "origins": {
+              "light.coral": "built-in",
+              "light.coral-ink": "built-in",
+              "light.sky": "built-in",
+              "light.sky-ink": "global",
+              "fonts.text": "built-in",
+              "fonts.display": "built-in",
+              "typography.scale": "built-in",
+              "borders.width": "widget-type:clean-card",
+              "borders.style": "global",
+              "meters.fill": "built-in"
+            }
+          }
+        },
+        {
+          "context": { "screen": "usage", "widgetType": "clean-card", "widgetInstance": "back-to-stock" },
+          "expect": {
+            "lightColors": { "accent": "#DFF26B", "coral": "#D97757", "sky-ink": "#0C2C42" },
+            "shape": { "radius": 6, "gap": 6, "pill": 999 },
+            "fonts": { "text": null, "display": null },
+            "backgrounds": { "coral": null },
+            "spacing": { "density": "comfortable", "padding": 12, "itemGap": 8 },
+            "borders": { "width": 0.5, "style": "solid", "opacity": 1 },
+            "meters": { "style": "bar", "chartStyle": "bar", "thickness": 6, "radius": 999, "trackOpacity": 0.16, "showLabels": true },
+            "origins": {
+              "light.accent": "built-in",
+              "shape.radius": "widget-instance:back-to-stock",
+              "shape.gap": "built-in",
+              "spacing.padding": "built-in",
+              "borders.width": "built-in",
+              "meters.style": "built-in"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "diagnostics-and-clamping.json",
+      "name": "Diagnostics Test",
+      "diagnostics": [
+        { "severity": "warning", "code": "unknown-key", "path": "unknown-top", "scope": "global", "message": "Unknown key \"unknown-top\"." },
+        { "severity": "warning", "code": "unknown-key", "path": "typography.extra", "scope": "global", "message": "typography.extra: unknown key." },
+        { "severity": "warning", "code": "out-of-range", "path": "typography.scale", "scope": "global", "message": "typography.scale: 2.5 is outside 0.75–1.5, clamped." },
+        { "severity": "warning", "code": "invalid-type", "path": "typography.display-scale", "scope": "global", "message": "typography.display-scale: must be a number." },
+        { "severity": "warning", "code": "invalid-enum", "path": "typography.weight", "scope": "global", "message": "typography.weight: use \"regular\", \"medium\", \"semibold\" or \"bold\"." },
+        { "severity": "warning", "code": "invalid-type", "path": "typography.tabular-numbers", "scope": "global", "message": "typography.tabular-numbers: must be true or false." },
+        { "severity": "warning", "code": "invalid-enum", "path": "spacing.density", "scope": "global", "message": "spacing.density: use \"compact\", \"comfortable\" or \"spacious\"." },
+        { "severity": "warning", "code": "out-of-range", "path": "spacing.padding", "scope": "global", "message": "spacing.padding: 1 is outside 4–28, clamped." },
+        { "severity": "warning", "code": "invalid-type", "path": "spacing.item-gap", "scope": "global", "message": "spacing.item-gap: must be a number." },
+        { "severity": "warning", "code": "out-of-range", "path": "borders.width", "scope": "global", "message": "borders.width: 10 is outside 0–4, clamped." },
+        { "severity": "warning", "code": "invalid-enum", "path": "borders.style", "scope": "global", "message": "borders.style: use \"none\", \"solid\" or \"dashed\"." },
+        { "severity": "warning", "code": "invalid-paint", "path": "borders.color", "scope": "global", "message": "borders.color: use #RRGGBB, #RRGGBBAA or a token name." },
+        { "severity": "warning", "code": "out-of-range", "path": "borders.opacity", "scope": "global", "message": "borders.opacity: -0.5 is outside 0–1, clamped." },
+        { "severity": "warning", "code": "invalid-enum", "path": "effects.shadow", "scope": "global", "message": "effects.shadow: use \"none\", \"subtle\", \"medium\" or \"strong\"." },
+        { "severity": "warning", "code": "out-of-range", "path": "effects.shadow-radius", "scope": "global", "message": "effects.shadow-radius: 100 is outside 0–48, clamped." },
+        { "severity": "warning", "code": "out-of-range", "path": "effects.shadow-y", "scope": "global", "message": "effects.shadow-y: -50 is outside -16–24, clamped." },
+        { "severity": "warning", "code": "invalid-enum", "path": "effects.material", "scope": "global", "message": "effects.material: use \"solid\", \"translucent\" or \"glass\"." },
+        { "severity": "warning", "code": "out-of-range", "path": "effects.blur", "scope": "global", "message": "effects.blur: 99 is outside 0–40, clamped." },
+        { "severity": "warning", "code": "out-of-range", "path": "effects.opacity", "scope": "global", "message": "effects.opacity: 0.05 is outside 0.2–1, clamped." },
+        { "severity": "warning", "code": "invalid-enum", "path": "motion.preset", "scope": "global", "message": "motion.preset: use \"none\", \"subtle\", \"standard\" or \"snappy\"." },
+        { "severity": "warning", "code": "out-of-range", "path": "motion.duration-scale", "scope": "global", "message": "motion.duration-scale: 5 is outside 0–2, clamped." },
+        { "severity": "warning", "code": "invalid-type", "path": "motion.animated-patterns", "scope": "global", "message": "motion.animated-patterns: must be true or false." },
+        { "severity": "warning", "code": "invalid-enum", "path": "meters.style", "scope": "global", "message": "meters.style: use \"bar\", \"segmented\", \"ring\" or \"minimal\"." },
+        { "severity": "warning", "code": "invalid-enum", "path": "meters.chart-style", "scope": "global", "message": "meters.chart-style: use \"bar\", \"line\", \"area\" or \"spark\"." },
+        { "severity": "warning", "code": "out-of-range", "path": "meters.thickness", "scope": "global", "message": "meters.thickness: 1 is outside 2–20, clamped." },
+        { "severity": "warning", "code": "out-of-range", "path": "meters.track-opacity", "scope": "global", "message": "meters.track-opacity: 2 is outside 0–1, clamped." },
+        { "severity": "warning", "code": "invalid-type", "path": "meters.show-labels", "scope": "global", "message": "meters.show-labels: must be true or false." },
+        { "severity": "warning", "code": "invalid-paint", "path": "meters.fill", "scope": "global", "message": "meters.fill: use #RRGGBB, #RRGGBBAA or a token name." },
+        { "severity": "warning", "code": "unknown-key", "path": "overrides.bogus", "scope": "global", "message": "overrides.bogus: unknown key." },
+        { "severity": "warning", "code": "invalid-scope-id", "path": "overrides.screens.", "scope": "screen:", "message": "overrides.screens.: invalid identifier, must be non-empty without leading/trailing whitespace or control characters." },
+        { "severity": "warning", "code": "invalid-scope-id", "path": "overrides.screens. padded ", "scope": "screen: padded ", "message": "overrides.screens. padded : invalid identifier, must be non-empty without leading/trailing whitespace or control characters." },
+        { "severity": "warning", "code": "invalid-scope-id", "path": "overrides.screens.bad\nid", "scope": "screen:bad\nid", "message": "overrides.screens.bad\nid: invalid identifier, must be non-empty without leading/trailing whitespace or control characters." },
+        { "severity": "warning", "code": "invalid-type", "path": "overrides.screens.not-object", "scope": "screen:not-object", "message": "overrides.screens.not-object: must be an object." },
+        { "severity": "warning", "code": "unknown-key", "path": "overrides.screens.valid-screen.extra", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.extra: unknown key." },
+        { "severity": "warning", "code": "invalid-reset-target", "path": "overrides.screens.valid-screen.reset[0]", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.reset[0]: unknown reset target \"shape.nope\"." },
+        { "severity": "warning", "code": "invalid-type", "path": "overrides.screens.valid-screen.reset[1]", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.reset[1]: must be a string." },
+        { "severity": "warning", "code": "invalid-reset-target", "path": "overrides.screens.valid-screen.reset[2]", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.reset[2]: unknown reset target \"backgrounds.text\"." },
+        { "severity": "warning", "code": "out-of-range", "path": "overrides.screens.valid-screen.shape.radius", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.shape.radius: 99 is outside 0–24, clamped." },
+        { "severity": "warning", "code": "missing-font", "path": "overrides.screens.valid-screen.fonts.text", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.fonts.text: \"Missing Font\" is not installed on this computer." },
+        { "severity": "warning", "code": "invalid-image-path", "path": "overrides.screens.valid-screen.backgrounds.coral.image.file", "scope": "screen:valid-screen", "message": "overrides.screens.valid-screen.backgrounds.coral.image.file: must be the name of a file in the themes folder." },
+        { "severity": "warning", "code": "invalid-type", "path": "overrides.widget-types", "scope": "global", "message": "overrides.widget-types: must be an object." },
+        { "severity": "warning", "code": "invalid-reset-target", "path": "overrides.widget-instances.w1.reset", "scope": "widget-instance:w1", "message": "overrides.widget-instances.w1.reset: unknown reset target \"unknown.target\"." },
+        { "severity": "warning", "code": "invalid-type", "path": "overrides.widget-instances.w1.colors", "scope": "widget-instance:w1", "message": "overrides.widget-instances.w1.colors: must be an object of token: color." }
+      ],
+      "queries": [
+        {
+          "context": {},
+          "expect": {
+            "typography": { "scale": 1.5, "displayScale": 1, "weight": "medium", "displayWeight": "heavy", "tabularNumbers": true },
+            "spacing": { "density": "comfortable", "padding": 4, "itemGap": 8 },
+            "borders": { "width": 4, "style": "solid", "opacity": 0 },
+            "effects": { "shadow": "medium", "shadowRadius": 48, "shadowY": -16, "shadowOpacity": 1, "material": "solid", "blur": 40, "opacity": 0.2 },
+            "motion": { "preset": "standard", "durationScale": 2, "animatedPatterns": true, "respectReduceMotion": true },
+            "meters": { "style": "bar", "chartStyle": "bar", "thickness": 2, "radius": 999, "trackOpacity": 1, "showLabels": true }
+          }
+        },
+        {
+          "context": { "screen": "valid-screen" },
+          "expect": {
+            "shape": { "radius": 24, "gap": 6, "pill": 999 }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -48,7 +48,8 @@ cargo run -p burn-core --bin burn-cli -- import    # import and print totals (st
 `expected-usage.tsv`, written by the Mac app's importer. After changing the fixtures or the Swift
 parsers, regenerate it on a Mac with `scripts/update-usage-fixture.sh`.
 
-In a plain browser (`cd ui && npm run dev`) the panel shows demo data: `?demo=loading`,
+In a plain browser (`cd ui && npm run dev`) the panel shows demo data: `?demo=accounts` shows
+an account group and standalone accounts, and `?demo=loading`,
 `?demo=signedOut`, `?demo=empty`, `?demo=importing`, `?demo=emptyShelf`. `?theme=circuit` turns
 on a built-in theme and `#settings/theme` opens the theme page.
 

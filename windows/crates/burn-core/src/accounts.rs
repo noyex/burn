@@ -1,5 +1,6 @@
 //! Account discovery and the shared limit cache. Sources and reads run on worker threads.
 
+use crate::settings::CardColor;
 use crate::{LimitsError, ProviderId, ProviderLimits};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,6 +18,9 @@ pub struct Account {
     pub source_id: String,
     pub provider: ProviderId,
     pub label: Option<String>,
+    /// Epoch milliseconds, when the source reports account-specific activity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<i64>,
 }
 
 impl Account {
@@ -91,6 +95,7 @@ pub struct DiscoveredAccount {
     /// Stable, non-secret handle within a provider and source. Must stay the same on token rotation.
     pub key: String,
     pub label: Option<String>,
+    pub last_used_at: Option<i64>,
     pub fetch: Fetch,
 }
 
@@ -186,8 +191,13 @@ impl AccountCache {
             if !ids.insert(id.clone()) {
                 continue;
             }
-            let account =
-                Account { id: id.clone(), source_id: source_id.into(), provider: item.provider, label: item.label };
+            let account = Account {
+                id: id.clone(),
+                source_id: source_id.into(),
+                provider: item.provider,
+                label: item.label,
+                last_used_at: item.last_used_at,
+            };
             let snapshot = self.snapshots.entry(id.clone()).or_insert_with(|| {
                 changed = true;
                 AccountSnapshot { account: account.clone(), state: LimitState::Loading }
@@ -235,6 +245,30 @@ pub struct AccountPreferences {
     pub card_window: Option<String>,
     pub bar_window: Option<String>,
     pub hidden_card_windows: Option<Vec<String>>,
+    pub color: Option<CardColor>,
+    pub icon: Option<AccountIcon>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountIcon {
+    Person,
+    Briefcase,
+    Star,
+    #[default]
+    #[serde(other)]
+    Default,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountGroupLayout {
+    Separate,
+    Compact,
+    Combined,
+    #[default]
+    #[serde(other)]
+    Stacked,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +277,12 @@ pub struct AccountGroup {
     pub name: String,
     #[serde(rename = "accountIDs")]
     pub account_ids: Vec<AccountId>,
+    #[serde(default)]
+    pub layout: AccountGroupLayout,
+    #[serde(default)]
+    pub color: Option<CardColor>,
+    #[serde(default)]
+    pub icon: Option<AccountIcon>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +330,7 @@ mod tests {
             provider: ProviderId::Codex,
             key: key.into(),
             label: Some("Work".into()),
+            last_used_at: Some(12),
             fetch: Box::new(move || result),
         }
     }
@@ -313,6 +354,10 @@ mod tests {
         );
         assert_eq!(reads.len(), 2);
         assert_eq!(cache.snapshots().len(), 2);
+        assert_eq!(
+            cache.snapshots()[&Account::id("proxy.a", ProviderId::Codex, "same")].account.last_used_at,
+            Some(12)
+        );
         assert!(!cache.begin_discovery("proxy.a", Duration::from_secs(30)));
         assert!(cache.begin_discovery("proxy.a", Duration::ZERO));
         let (_, pending) = cache.finish_discovery(
