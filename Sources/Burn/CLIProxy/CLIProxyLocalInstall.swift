@@ -41,11 +41,17 @@ protocol CLIProxyServiceControl: Sendable {
 
 enum CLIProxyServiceError: LocalizedError, Equatable {
     case unsupported
+    case unverifiedConfig
+    case unverifiedService
     case failed(CLIProxyServiceCommand, Int32)
 
     var errorDescription: String? {
         switch self {
         case .unsupported: "Burn can only manage a Homebrew install of CLIProxyAPI"
+        case .unverifiedConfig:
+            "Set server.host to \"127.0.0.1\" and server.port to a valid port in the Homebrew config. Use a single YAML document with TLS off."
+        case .unverifiedService:
+            "Burn could not verify the local config used by this Homebrew service. Use CLIProxyAPI v8 with its default Homebrew config path."
         case .failed(let command, let status): "\(command.title) failed (Homebrew exit \(status))"
         }
     }
@@ -58,19 +64,27 @@ struct HomebrewCLIProxyService: CLIProxyServiceControl {
 
     var prefixes = Self.prefixes
     var fileExists: @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    var listener: @Sendable (String) -> CLIProxyEndpoint? = { CLIProxyListenerConfig.read($0) }
+    var verifyService: @Sendable (String, String) async -> Bool = { prefix, config in
+        await Self.verifyHomebrewService(prefix: prefix, config: config)
+    }
     var runner: @Sendable (String, [String]) async throws -> Int32 = { path, args in
         try await runProcess(path, args, timeout: 900).status
     }
 
     func detect() async -> CLIProxyInstall {
+        var available: CLIProxyInstall?
         for prefix in prefixes {
             let brew = prefix + "/bin/brew"
             guard fileExists(brew) else { continue }
             let config = prefix + "/etc/cliproxyapi.conf"
-            return CLIProxyInstall(kind: fileExists(prefix + "/opt/\(Self.formula)") ? .homebrew : .homebrewAvailable,
-                                   brewPath: brew, configPath: config, configExists: fileExists(config))
+            let installed = fileExists(prefix + "/opt/\(Self.formula)")
+            let detected = CLIProxyInstall(kind: installed ? .homebrew : .homebrewAvailable,
+                                           brewPath: brew, configPath: config, configExists: fileExists(config))
+            if installed { return detected }
+            if available == nil { available = detected }
         }
-        return .manual
+        return available ?? .manual
     }
 
     static func arguments(_ command: CLIProxyServiceCommand) -> [String] {
@@ -84,12 +98,45 @@ struct HomebrewCLIProxyService: CLIProxyServiceControl {
         guard let brew = install.brewPath,
               command == .install ? install.kind != .manual : install.kind == .homebrew
         else { throw CLIProxyServiceError.unsupported }
+        if command == .start || command == .restart {
+            guard let prefix = prefixes.first(where: { brew == $0 + "/bin/brew" }) else {
+                throw CLIProxyServiceError.unverifiedService
+            }
+            let config = prefix + "/etc/cliproxyapi.conf"
+            guard listener(config) != nil else { throw CLIProxyServiceError.unverifiedConfig }
+            guard await verifyService(prefix, config) else { throw CLIProxyServiceError.unverifiedService }
+            guard listener(config) != nil else { throw CLIProxyServiceError.unverifiedConfig }
+        }
         // A GUI app has a bare PATH; brew needs its own bin first. No auto-update: the user asked
         // for one formula, not a Homebrew upgrade.
         let bin = (brew as NSString).deletingLastPathComponent
         let env = ["PATH=\(bin):/usr/bin:/bin:/usr/sbin:/sbin", "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1"]
         let status = try await runner("/usr/bin/env", env + [brew] + Self.arguments(command))
         guard status == 0 else { throw CLIProxyServiceError.failed(command, status) }
+    }
+
+    private static func verifyHomebrewService(prefix: String, config: String) async -> Bool {
+        // The formula's service runs this binary with no arguments. Its -config default is
+        // compiled in by Homebrew. Inspect help with plugin bootstrap pointed away from user data.
+        let binary = prefix + "/opt/cliproxyapi/bin/cliproxyapi"
+        guard let help = try? await runProcess(binary, ["-config", "/dev/null", "-h"], timeout: 5, includingStderr: true),
+              help.status == 0, let output = String(data: help.stdout, encoding: .utf8),
+              output.contains(/CLIProxyAPI Version: v?8\.[0-9]+\.[0-9]+,/),
+              output.contains("(default \(config))")
+        else { return false }
+
+        // The upstream binary can select a config from another store through its service
+        // environment or a .env in launchd's default working directory.
+        let overrideKeys = ["HOME_JWT", "PGSTORE_DSN", "GITSTORE_GIT_URL", "OBJECTSTORE_ENDPOINT", "DEPLOY"]
+        guard !FileManager.default.fileExists(atPath: "/.env") else { return false }
+        for name in overrideKeys {
+            for key in [name, name.lowercased()] {
+                guard let result = try? await runProcess("/bin/launchctl", ["getenv", key], timeout: 2),
+                      result.status == 0 || result.status == 1,
+                      result.stdout.isEmpty else { return false }
+            }
+        }
+        return true
     }
 }
 
@@ -143,24 +190,30 @@ enum CLIProxySetup {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    /// What to add to an existing config by hand. CLIProxyAPI hashes the key when it starts.
+    /// What to set in an existing config by hand (v8 layout; edit the `management` block if the
+    /// file has one). CLIProxyAPI replaces the key with a bcrypt hash when it starts, so Burn
+    /// stores the key itself, never the hash.
     static func managementSnippet(key: String) -> String {
-        "remote-management:\n  allow-remote: false\n  secret-key: \"\(key)\""
+        "management:\n  allow-remote: false\n  secret-key: \"\(key)\""
     }
 
     /// A minimal config: loopback only, management on with `managementKey`, one client key.
     static func configTemplate(port: Int, managementKey: String, apiKey: String) -> String {
         """
         # Created by Burn. CLIProxyAPI reads this file when it starts; edit it freely.
-        host: "127.0.0.1"
-        port: \(port)
-        auth-dir: "~/.cli-proxy-api"
-        remote-management:
+        config-version: 8
+        server:
+          host: "127.0.0.1"
+          port: \(port)
+        oauth:
+          auth-dir: "~/.cli-proxy-api"
+        management:
           allow-remote: false
           secret-key: "\(managementKey)"
         # Clients (Claude Code, Codex, T3 Code) send one of these as their API key.
-        api-keys:
-          - "\(apiKey)"
+        access:
+          api-keys:
+            - "\(apiKey)"
 
         """
     }

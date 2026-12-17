@@ -242,7 +242,7 @@ struct CLIProxyIntegrationTests {
         let calls = Calls()
         let brew = HomebrewCLIProxyService(prefixes: ["/opt/homebrew"], fileExists: { path in
             path != "/opt/homebrew/etc/cliproxyapi.conf"
-        }, runner: { _, args in
+        }, listener: { _ in .standard }, verifyService: { _, _ in true }, runner: { _, args in
             calls.args.append(args)
             return 0
         })

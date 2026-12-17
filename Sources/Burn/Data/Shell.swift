@@ -5,13 +5,13 @@ private final class ProcessBox: @unchecked Sendable {
 }
 
 /// Runs a process without blocking the caller; kills it after `timeout` seconds.
-func runProcess(_ path: String, _ args: [String], timeout: TimeInterval) async throws -> (status: Int32, stdout: Data) {
+func runProcess(_ path: String, _ args: [String], timeout: TimeInterval, includingStderr: Bool = false) async throws -> (status: Int32, stdout: Data) {
     let box = ProcessBox()
     box.process.executableURL = URL(fileURLWithPath: path)
     box.process.arguments = args
     let out = Pipe()
     box.process.standardOutput = out
-    box.process.standardError = FileHandle.nullDevice
+    box.process.standardError = includingStderr ? out : FileHandle.nullDevice
     box.process.standardInput = FileHandle.nullDevice
 
     return try await withCheckedThrowingContinuation { cont in

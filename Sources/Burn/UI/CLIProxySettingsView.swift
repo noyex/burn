@@ -353,7 +353,7 @@ struct CLIProxySettingsView: View {
         case .failed(.locked(let message)):
             return "\(message). Wait for the lockout to clear, then enter a valid key."
         case .failed(.managementKeyNotSet), .failed(.managementUnavailable):
-            return "Management API is off. Add remote-management.secret-key to your config, restart the proxy, then enter that key below."
+            return "Management API is off. Set secret-key under management in your config, restart the proxy, then enter the same key below. The proxy keeps only a hash of it, so save the key first."
         case .failed(let error):
             return error.localizedDescription
         default:
@@ -446,7 +446,7 @@ struct CLIProxySettingsView: View {
 
             case .manual:
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Install CLIProxyAPI, start it on 127.0.0.1:8317 with remote-management enabled, then connect above.")
+                    Text("Install CLIProxyAPI, set server.host to \"127.0.0.1\" and management.secret-key in its config, start it, then connect above.")
                         .font(.brand(11))
                         .foregroundStyle(theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
