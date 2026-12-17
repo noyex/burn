@@ -4,6 +4,7 @@ import SwiftUI
 /// Edits only the saved config; the bar redraws from the cached limits, so nothing is fetched.
 struct MenuBarSettingsView: View {
     let model: AppModel
+    var maxBodyHeight: CGFloat = 640
     let onBack: () -> Void
     @State private var expanded: String?
     @State private var dragged: String?
@@ -26,11 +27,13 @@ struct MenuBarSettingsView: View {
 
             preview
 
-            SettingsGroup {
-                SettingsSwitchRow(title: "Custom layout", isOn: Binding(
-                    get: { bar.customized },
-                    set: { on in withAnimation(.snappy(duration: 0.25)) { model.customizeBar(on) } }))
-            }
+            AccountPanelScroll(maxHeight: max(240, maxBodyHeight - 56)) {
+                VStack(alignment: .leading, spacing: Bento.gap) {
+                    SettingsGroup {
+                        SettingsSwitchRow(title: "Custom layout", isOn: Binding(
+                            get: { bar.customized },
+                            set: { on in withAnimation(.snappy(duration: 0.25)) { model.customizeBar(on) } }))
+                    }
             if bar.customized {
                 entries
                 SettingsSectionTitle("STYLE")
@@ -68,6 +71,8 @@ struct MenuBarSettingsView: View {
                     .foregroundStyle(theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
+            }
+                }
             }
         }
     }

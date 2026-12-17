@@ -504,6 +504,7 @@ struct BurnImportPreviewView: View {
 /// theme, full layout, or tile styles via the editor).
 struct BurnFilesView: View {
     let model: AppModel
+    var maxBodyHeight: CGFloat = 640
     let onBack: () -> Void
 
     @State private var includeThemeWithProfile = true
@@ -526,7 +527,9 @@ struct BurnFilesView: View {
             }
             .padding(.bottom, 4)
 
-            Text("Share themes, profiles, layouts, or tile styles between macOS and Windows. Personal IDs, local images, and external links are stripped automatically.")
+            AccountPanelScroll(maxHeight: maxBodyHeight) {
+                VStack(alignment: .leading, spacing: Bento.gap) {
+                    Text("Share themes, profiles, layouts, or tile styles between macOS and Windows. Personal IDs, local images, and external links are stripped automatically.")
                 .font(.brand(11))
                 .foregroundStyle(theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -660,6 +663,8 @@ struct BurnFilesView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .themedFill(.neutral, in: Bento.smallShape, theme: theme)
+            }
+                }
             }
         }
         .onAppear {

@@ -134,6 +134,7 @@ final class StatusItemController: NSObject {
         let x = max(min(icon.midX - size.width / 2, visible.maxX - size.width), visible.minX).rounded()
         panel.setFrame(NSRect(x: x, y: top - size.height, width: size.width, height: size.height), display: false)
         canvas.width = size.width
+        canvas.height = size.height
         canvas.anchorX = (icon.midX - x).rounded()
     }
 

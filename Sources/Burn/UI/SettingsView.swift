@@ -11,6 +11,7 @@ struct SettingsView: View {
     @Binding var showingProxy: Bool
     @Binding var customizingBar: Bool
     @Binding var showingBurnFiles: Bool
+    var maxBodyHeight: CGFloat = 640
     @State private var provider: ProviderID?
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
@@ -40,12 +41,12 @@ struct SettingsView: View {
                 }
                 .transition(pageTransition)
             } else if customizingBar {
-                MenuBarSettingsView(model: model) {
+                MenuBarSettingsView(model: model, maxBodyHeight: maxBodyHeight) {
                     withAnimation(.snappy(duration: 0.25)) { customizingBar = false }
                 }
                 .transition(pageTransition)
             } else if showingBurnFiles {
-                BurnFilesView(model: model) {
+                BurnFilesView(model: model, maxBodyHeight: maxBodyHeight) {
                     withAnimation(.snappy(duration: 0.25)) { showingBurnFiles = false }
                 }
                 .transition(pageTransition)
@@ -73,7 +74,9 @@ struct SettingsView: View {
             }
             .padding(.bottom, 4)
 
-            SettingsSectionTitle("DASHBOARD")
+            AccountPanelScroll(maxHeight: maxBodyHeight) {
+                VStack(alignment: .leading, spacing: Bento.gap) {
+                    SettingsSectionTitle("DASHBOARD")
             SettingsGroup {
                 let order = model.orderedProviders
                 ForEach(Array(order.enumerated()), id: \.element) { i, p in
@@ -250,6 +253,8 @@ struct SettingsView: View {
             .font(.brand(11))
             .padding(.horizontal, 4)
             .padding(.top, 4)
+                }
+            }
         }
     }
 

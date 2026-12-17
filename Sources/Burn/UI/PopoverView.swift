@@ -8,6 +8,7 @@ final class PanelCanvas {
     static let maxSize = CGSize(width: PopoverView.maxContentWidth + Bento.shadowInset.leading + Bento.shadowInset.trailing,
                                 height: 800)
     var width = maxSize.width
+    var height = maxSize.height
     var anchorX = maxSize.width / 2
 }
 
@@ -122,7 +123,8 @@ struct PopoverView: View {
                         }
                     }, pickingTheme: $pickingTheme, managingAccounts: $managingAccounts,
                        showingProxy: $showingProxy, customizingBar: $customizingBar,
-                       showingBurnFiles: $showingBurnFiles)
+                       showingBurnFiles: $showingBurnFiles,
+                       maxBodyHeight: settingsScrollMaxHeight)
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
@@ -250,6 +252,13 @@ struct PopoverView: View {
     private var usageGap: CGFloat {
         let look = (previewShown ? ThemeStore.shared.preview?.look : nil) ?? ThemeStore.shared.theme
         return look.resolved(screen: .usage).gap
+    }
+
+    /// Scrollable height cap for Settings and its subpages so the pinned header and footer never clip
+    /// past the canvas or screen bounds.
+    private var settingsScrollMaxHeight: CGFloat {
+        let chrome = Bento.shadowInset.top + Bento.shadowInset.bottom + 104
+        return max(320, min(640, canvas.height - chrome))
     }
 
     /// Day or night when the user picked one for Burn, else the system's.
