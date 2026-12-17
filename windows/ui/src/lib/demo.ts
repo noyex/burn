@@ -1,6 +1,8 @@
 // Demo data for working on the UI outside the app (same values as docs/screenshot.png).
 
 import { HIGHEST, defaultWindow, pickWindow } from "./layout";
+import { barOf, candidates, isLowOnly, lookOf, thresholdOf } from "./bar";
+import { remaining } from "./format";
 import {
   limitsOf,
   type AccountSnapshot,
@@ -245,13 +247,7 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
     if (!state) continue;
     add(provider, `local.${provider}`, "default", state);
   }
-  const widget: WidgetEntry[] = snap.connected.flatMap((p) => {
-    const limits = limitsOf(snap.limits[p]);
-    const w = limits && pickWindow(defaultWindow(p), limits);
-    if (!w) return [];
-    return [{ provider: p, used: w.percent, resetsAt: w.resetsAt, logo: true, sub: false, name: null, percent: true, gauge: "none", tone: "system", stale: false, divider: false }];
-  });
-  const result: Snapshot = { ...snap, accounts, widget, barPreview: {} };
+  const result: Snapshot = { ...snap, accounts, widget: defaultDemoWidget(snap), barPreview: {} };
   if (kind === "bar") return customBar(result);
   if (kind !== "accounts") return result;
 
@@ -306,25 +302,6 @@ function customBar(snap: Snapshot): Snapshot {
       { id: "cursor", account: accountId("cursor", "local.cursor", "default"), provider: "cursor", window: HIGHEST, startsGroup: true, lowOnly: true },
     ],
   };
-  const entry = (provider: ProviderId, used: number, more: Partial<WidgetEntry> = {}): WidgetEntry => ({
-    provider, used, resetsAt: now + 3 * h, logo: true, sub: false, name: null, percent: true, gauge: "none", tone: "system", stale: false, divider: false, ...more,
-  });
-  const widget = [
-    entry("claude", 49, { gauge: "ring", tone: "coral" }),
-    entry("codex", 22, { name: "Team", gauge: "bar", divider: true }),
-    entry("codex", 86, { name: "Side", stale: true }),
-    entry("claude", 81, { gauge: "ring", divider: true }),
-  ];
-  const preview = (accountId: string, provider: ProviderId, name: string | null, windowLabel: string, percent: number, stale = false): BarPreview => ({
-    accountId, provider, name, windowLabel, percent, stale,
-  });
-  const barPreview = {
-    claude: preview(claude, "claude", null, "5h", 49),
-    team: preview(team.account.id, "codex", "Team", "5h", 22),
-    side: preview(side.account.id, "codex", "Side", "Week", 86, true),
-    work: preview(claude, "claude", null, "Week", 81),
-    cursor: preview(accountId("cursor", "local.cursor", "default"), "cursor", null, "Month", 0),
-  };
   const settings: Settings = {
     ...snap.settings,
     bar,
@@ -333,7 +310,59 @@ function customBar(snap: Snapshot): Snapshot {
       groups: [{ id: "work", name: "Work", accountIDs: [claude, team.account.id] }],
     },
   };
-  return { ...snap, accounts, settings, widget, barPreview };
+  return refreshDemoBar({ ...snap, accounts, settings }, now);
+}
+
+function defaultDemoWidget(snap: Pick<Snapshot, "connected" | "limits">): WidgetEntry[] {
+  return snap.connected.flatMap((provider) => {
+    const limits = limitsOf(snap.limits[provider]);
+    const window = limits && pickWindow(defaultWindow(provider), limits);
+    if (!window) return [];
+    return [{ provider, used: window.percent, resetsAt: window.resetsAt, logo: true, sub: false, name: null,
+      percent: true, gauge: "none", tone: "system", stale: false, divider: false }];
+  });
+}
+
+/** Redraws the browser preview from its synthetic accounts after a settings edit. */
+export function refreshDemoBar(snap: Snapshot, now = Date.now()): Snapshot {
+  const bar = barOf(snap);
+  const barPreview: Snapshot["barPreview"] = {};
+  const segments: WidgetEntry[][] = [[]];
+  let segment = segments[0];
+  let pendingBreak = false;
+  for (const item of bar.items) {
+    pendingBreak ||= item.startsGroup;
+    let best: (BarPreview & { resetsAt: number | null }) | undefined;
+    for (const { account, state } of candidates(item, snap)) {
+      const limits = limitsOf(state);
+      const window = limits && pickWindow(item.window, limits);
+      if (!limits || !window) continue;
+      const stale = state.state === "failed" || now - limits.fetchedAt > 15 * 60_000;
+      if (best && (stale === best.stale ? window.percent <= best.percent : stale)) continue;
+      const label = snap.settings.accountSettings.preferences[account.id]?.label;
+      const name = [item.nickname, label, account.label].find((value) => value?.trim())?.trim() ?? null;
+      best = { accountId: account.id, provider: account.provider, name, windowLabel: window.label,
+        percent: window.percent, resetsAt: window.resetsAt, stale };
+    }
+    if (!best) continue;
+    barPreview[item.id] = best;
+    if (isLowOnly(bar, item) && remaining(best.percent) > thresholdOf(bar, item)) continue;
+    if (pendingBreak && segment.length > 0) {
+      segment = [];
+      segments.push(segment);
+    }
+    pendingBreak = false;
+    const look = lookOf(bar, item);
+    segment.push({ provider: best.provider, used: best.percent, resetsAt: best.resetsAt, sub: false,
+      logo: look.icon, name: look.name ? best.name : null, percent: look.percent || (!look.icon && look.gauge === "none"),
+      gauge: look.gauge, tone: look.tone, stale: best.stale, divider: false });
+  }
+  const widget = bar.customized ? segments.flatMap((entries, i) => {
+    if (bar.sortsByUsage) entries.sort((a, b) => b.used - a.used);
+    if (i > 0) entries[0].divider = true;
+    return entries;
+  }) : defaultDemoWidget(snap);
+  return { ...snap, barPreview, widget };
 }
 
 /** What the app reports apart from what it derives: the accounts and what the widget shows. */

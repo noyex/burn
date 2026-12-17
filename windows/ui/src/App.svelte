@@ -23,7 +23,7 @@
   } from "./lib/api";
   import { appearance, setAppearanceMode } from "./lib/appearance.svelte";
   import { clock } from "./lib/clock.svelte";
-  import { demoCurrentThemeState, demoLookOf, demoTheme, demoUsage } from "./lib/demo";
+  import { demoCurrentThemeState, demoLookOf, demoTheme, demoUsage, refreshDemoBar } from "./lib/demo";
   import { synced } from "./lib/format";
   import {
     createLayoutEditorController,
@@ -144,10 +144,11 @@
   async function commitAccountSettings(next: AccountSettings) {
     await setAccountSettings(next);
     if (!snap) return;
-    const updated: Snapshot = {
+    const withSettings: Snapshot = {
       ...snap,
       settings: { ...snap.settings, accountSettings: next },
     };
+    const updated = isTauri ? withSettings : refreshDemoBar(withSettings);
     snap = updated;
     if (controller) {
       controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, updated));
@@ -184,8 +185,9 @@
   /** The custom taskbar widget is saved on its own; the preview comes back in the next snapshot. */
   function commitBar(next: BarConfig) {
     if (!snap) return;
-    snap.settings = { ...snap.settings, bar: next };
-    setBarConfig(next);
+    const updated = { ...snap, settings: { ...snap.settings, bar: next } };
+    snap = isTauri ? updated : refreshDemoBar(updated);
+    if (isTauri) setBarConfig(next);
   }
 
   /** The theme just picked, until the app reports it: snapshots sent meanwhile still name the old one. */
@@ -352,8 +354,7 @@
 
   function createHostController(initialSnap: Snapshot): LayoutEditorController {
     const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
-    const useMemory = !isTauri && params.has("demo") && params.get("persist") !== "1";
-    const adapter = useMemory ? createMemoryLayoutAdapter() : createLocalStorageLayoutAdapter();
+    const adapter = isTauri ? createLocalStorageLayoutAdapter() : createMemoryLayoutAdapter();
     const baseline = createInitialPanelDocument(initialSnap);
 
     // Try persisted document first; otherwise start from the full migrated Windows document.

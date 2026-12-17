@@ -35,11 +35,18 @@ pub fn write_log(line: &str) {
 }
 
 fn main() {
-    // `burn.exe --check-theme <name or path>` prints what is wrong with a theme and exits, before
-    // the log, the webview or the single-instance lock: it must work while Burn runs.
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--check-theme") {
-        std::process::exit(check_theme(args.next().as_deref()));
+    // Parse CLI flags before touching logs, user directories, single-instance locks, or Tauri.
+    // Preview/demo flags are rejected fail-closed so they can never silently run the real backend.
+    match parse_cli_args(std::env::args().skip(1)) {
+        CliAction::CheckTheme(arg) => std::process::exit(check_theme(arg.as_deref())),
+        CliAction::Reject(message) => {
+            #[cfg(windows)]
+            burn_taskbar::win::console::print_line(&message);
+            #[cfg(not(windows))]
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+        CliAction::RunApp => {}
     }
     #[cfg(windows)]
     {
@@ -196,4 +203,84 @@ fn push_alert_colors(app: &tauri::AppHandle) {
     }
     #[cfg(not(windows))]
     let _ = app;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    RunApp,
+    CheckTheme(Option<String>),
+    Reject(String),
+}
+
+fn is_disallowed_native_demo_flag(arg: &str) -> bool {
+    let name = arg.split('=').next().unwrap_or(arg);
+    matches!(
+        name,
+        "--preview"
+            | "--demo"
+            | "--proxy-demo"
+            | "--proxy"
+            | "--menu-bar"
+            | "--settings"
+            | "--themes"
+            | "--theme-file"
+            | "--themes-directory"
+            | "--tab"
+            | "--dark"
+            | "--light"
+    ) || ["--demo-", "--preview-", "--layout-", "--render-"].iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// Validates CLI flags before any real app state or backend starts.
+fn parse_cli_args(args: impl IntoIterator<Item = impl AsRef<str>>) -> CliAction {
+    let list: Vec<_> = args.into_iter().collect();
+    if let Some(flag) = list.iter().map(AsRef::as_ref).find(|arg| is_disallowed_native_demo_flag(arg)) {
+        return CliAction::Reject(format!(
+            "Burn: {flag} requires the isolated browser preview (`cd windows/ui && npm run dev`)."
+        ));
+    }
+    if list.first().map(AsRef::as_ref) == Some("--check-theme") {
+        return CliAction::CheckTheme(list.get(1).map(|arg| arg.as_ref().to_owned()));
+    }
+    CliAction::RunApp
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn allows_normal_launch_and_check_theme() {
+        assert_eq!(parse_cli_args(Vec::<&str>::new()), CliAction::RunApp);
+        assert_eq!(parse_cli_args(["--check-theme"]), CliAction::CheckTheme(None));
+        assert_eq!(parse_cli_args(["--check-theme", "aurora"]), CliAction::CheckTheme(Some("aurora".into())));
+    }
+
+    #[test]
+    fn rejects_preview_and_demo_flags_fail_closed() {
+        for flag in [
+            "--preview",
+            "--preview=true",
+            "--demo",
+            "--demo-bar",
+            "--demo-accounts",
+            "--layout-demo",
+            "--proxy-demo=connected",
+            "--proxy",
+            "--menu-bar",
+            "--render-bar",
+            "--themes",
+            "--settings",
+            "--theme-file",
+            "--theme-file=test.json",
+            "--themes-directory",
+            "--tab",
+            "--dark",
+            "--light",
+        ] {
+            assert!(matches!(parse_cli_args([flag]), CliAction::Reject(_)), "expected {flag} to be rejected");
+        }
+        assert!(matches!(parse_cli_args(["--preview", "--demo-bar"]), CliAction::Reject(_)));
+        assert!(matches!(parse_cli_args(["--check-theme", "aurora", "--preview"]), CliAction::Reject(_)));
+    }
 }

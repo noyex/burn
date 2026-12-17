@@ -463,6 +463,7 @@
   }
 
   async function handleExport(copyOnly = false) {
+    if (copyOnly && !isTauri) return;
     try {
       const doc = mode === "studio" && history ? history.present : await readThemeJson(selected);
       const json = serializeThemeDocument(doc);
@@ -540,6 +541,7 @@
   }
 
   async function copyPrompt(prompt: string) {
+    if (!isTauri) return;
     try {
       await navigator.clipboard.writeText(prompt);
     } catch {

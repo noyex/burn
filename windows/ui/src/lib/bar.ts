@@ -167,7 +167,7 @@ export function targets(snap: Snapshot, current?: string): { id: string; label: 
 }
 
 /** The accounts an entry may show (`bar::candidates`). */
-function candidates(item: BarItem, snap: Snapshot): AccountSnapshot[] {
+export function candidates(item: BarItem, snap: Snapshot): AccountSnapshot[] {
   const all = sortedAccounts(snap);
   if (item.account) return all.filter((s) => s.account.id === item.account);
   const { groups, preferences } = snap.settings.accountSettings;

@@ -720,7 +720,19 @@ mod tests {
             window: window.into(),
             ..BarItem::new(key)
         };
-        let mut follow = BarItem { provider: Some(ProviderId::Codex), starts_group: true, ..BarItem::new("most") };
+        let mut account_settings = AccountSettings {
+            groups: vec![AccountGroup {
+                id: "work".into(),
+                name: "Work".into(),
+                account_ids: vec![id("team"), id("side"), id("old")],
+                layout: Default::default(),
+                color: None,
+                icon: None,
+            }],
+            ..Default::default()
+        };
+        model.set_account_settings(account_settings.clone()).unwrap();
+        let mut follow = BarItem { group: Some("work".into()), starts_group: true, ..BarItem::new("most") };
         follow.look = Some(BarLook { gauge: BarGauge::Ring, name: true, ..BarLook::default() });
         let config = BarConfig {
             customized: true,
@@ -748,6 +760,13 @@ mod tests {
         assert!(snap.bar_preview["side"].stale);
         assert!(!snap.bar_preview.contains_key("old"));
 
+        // Renaming keeps the saved group reference; a membership edit redraws its bar entry.
+        account_settings.groups[0].name = "Renamed team".into();
+        account_settings.groups[0].account_ids = vec![id("side"), id("old")];
+        model.set_account_settings(account_settings.clone()).unwrap();
+        assert_eq!(model.snapshot().bar_preview["most"].account_id, id("side"));
+        assert_eq!(model.widget_entries()[2].used, 86.0);
+
         // An edit from a panel that still had the old settings keeps the widget.
         let mut legacy = old_settings;
         legacy.tray_only = true;
@@ -756,6 +775,7 @@ mod tests {
         std::fs::remove_dir_all(&paths.home).unwrap();
         assert!(restored.tray_only);
         assert_eq!(restored.bar, config);
+        assert_eq!(restored.account_settings, account_settings);
     }
 
     #[test]
