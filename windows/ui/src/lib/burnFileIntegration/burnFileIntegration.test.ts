@@ -12,8 +12,9 @@ import { demoSnapshot } from "../demo";
 import { createLayoutEditorController, createMemoryLayoutAdapter } from "../layoutEditor";
 import { createInitialPanelDocument } from "../panelHost";
 import type { LayoutProfile } from "../layoutEngine";
+import { resolveScopedLook } from "../themeScope.svelte";
+import { compileDraftToLook, type ThemeDocument } from "../themeStudio";
 import type { SavedTheme, Snapshot } from "../types";
-import type { ThemeDocument } from "../themeStudio";
 import {
   applyPendingBurnImport,
   canApplyBurnImport,
@@ -328,5 +329,89 @@ describe("Windows .burn UI & native file integration", () => {
     expect(controller.canUndo).toBe(true);
     controller.undo();
     expect(controller.profiles.length).toBe(originalCount);
+  });
+
+  it("remaps embedded theme scopes on widget collision when importing the same profile twice", async () => {
+    const snap = makeSyntheticSnap();
+    const adapter = createMemoryLayoutAdapter();
+    const initialDoc = createInitialPanelDocument(snap);
+    const controller = createLayoutEditorController({
+      initialDocument: initialDoc,
+      persistence: adapter,
+    });
+    const baseProfileIds = new Set(controller.profiles.map((p) => p.id));
+    const savedThemes = new Map<string, ThemeDocument>();
+    const parsedFixture = JSON.parse(profileWithThemeRaw) as {
+      theme: { overrides: Record<string, unknown> };
+    };
+    parsedFixture.theme.overrides.screens = { "screen-focus": { shape: { gap: 9 } } };
+    const profileBurnText = JSON.stringify(parsedFixture);
+
+    for (let i = 0; i < 2; i++) {
+      const opened = createPendingBurnImport(profileBurnText, "profile-with-theme.burn");
+      const pending = opened.pending!;
+      pending.accountMapping = {
+        accounts: { "account-1": "codex/demo/work" },
+        accountGroups: {},
+      };
+      const existingSnap: Snapshot = {
+        ...snap,
+        theme: {
+          ...snap.theme,
+          available: [
+            ...snap.theme.available,
+            ...Array.from(savedThemes.keys()).map((id) => ({
+              id,
+              title: savedThemes.get(id)?.name ?? id,
+              builtIn: false,
+            })),
+          ],
+        },
+      };
+      await applyPendingBurnImport(pending, {
+        controller,
+        snap: existingSnap,
+        selectedThemeId: null,
+        readThemeJson: async () => ({}),
+        saveThemeNew: async (desiredId, doc): Promise<SavedTheme> => {
+          let finalId = desiredId;
+          let suffix = 2;
+          while (savedThemes.has(finalId)) {
+            finalId = `${desiredId}-${suffix++}`;
+          }
+          savedThemes.set(finalId, structuredClone(doc));
+          return { id: finalId, path: `/themes/${finalId}.json`, title: doc.name ?? finalId };
+        },
+        onThemeSaved: () => {},
+      });
+    }
+
+    // Reload persisted layout from storage and render/resolve both imported profiles' themes.
+    const reloaded = adapter.load()!.document;
+    const importedProfiles = reloaded.profiles.filter((p) => !baseProfileIds.has(p.id));
+    expect(importedProfiles).toHaveLength(2);
+
+    const widgetIds = importedProfiles.map((p) => p.screens[0].widgets[0].id);
+    expect(new Set(widgetIds).size).toBe(2);
+
+    for (const profile of importedProfiles) {
+      const themeId = profile.themeRef?.themeId;
+      expect(themeId).toBeDefined();
+      const themeDoc = savedThemes.get(themeId!);
+      expect(themeDoc).toBeDefined();
+
+      const screen = profile.screens[0];
+      const widget = screen.widgets[0];
+      const look = compileDraftToLook(themeDoc!);
+      const resolved = resolveScopedLook(look, {
+        screen: screen.id,
+        widgetInstance: widget.id,
+      });
+      // Embedded theme defines shape.radius = 12 and gap = 6 globally; screen overrides gap to 9
+      // and widget-instance overrides radius to 10 and borders.width to 1.
+      expect(resolved.look.gap).toBe(9);
+      expect(resolved.look.radius).toBe(10);
+      expect(resolved.look.borders.width).toBe(1);
+    }
   });
 });

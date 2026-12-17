@@ -252,7 +252,7 @@ struct BurnFileIntegrationTests {
         try Data([0]).write(to: sentinel)
         try FileManager.default.setAttributes([.creationDate: Date.now.addingTimeInterval(-30 * 86400)], ofItemAtPath: sentinel.path)
         sandbox.model.shelf.start(capturing: false)
-        #expect(sandbox.model.shelf.items.contains { $0.url == sentinel })
+        #expect(sandbox.model.shelf.items.contains { $0.url.resolvingSymlinksInPath() == sentinel.resolvingSymlinksInPath() })
 
         let data = try loadFixture("layout-studio.burn")
         func stageLayout() {
@@ -416,5 +416,64 @@ struct BurnFileIntegrationTests {
         #expect(lines.contains { $0.localizedCaseInsensitiveContains("external link") })
         #expect(lines.contains { $0.localizedCaseInsensitiveContains("anonymous placeholder") })
         #expect(lines.contains { $0.localizedCaseInsensitiveContains("Shelf") })
+    }
+
+    @Test func importingSameProfileTwiceRemapsEmbeddedThemeScopesAndRendersBothAfterReload() async throws {
+        let tempThemesDir = try makeTempDir("duplicate-profile-themes")
+        defer { try? FileManager.default.removeItem(at: tempThemesDir) }
+
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        sandbox.model.loadLayout()
+
+        let baseIds = Set(sandbox.model.portableLayoutDocument.profiles.map(\.id))
+        var rawProfile = try #require(
+            JSONSerialization.jsonObject(with: try loadFixture("profile-with-theme.burn")) as? [String: Any]
+        )
+        var rawTheme = try #require(rawProfile["theme"] as? [String: Any])
+        var rawOverrides = try #require(rawTheme["overrides"] as? [String: Any])
+        rawOverrides["screens"] = ["screen-focus": ["shape": ["gap": 9]]]
+        rawTheme["overrides"] = rawOverrides
+        rawProfile["theme"] = rawTheme
+        let profileData = try JSONSerialization.data(withJSONObject: rawProfile, options: [.sortedKeys])
+        let coordinator = BurnFileCoordinator()
+
+        for _ in 0..<2 {
+            coordinator.openData(profileData, fileName: "profile-with-theme.burn")
+            coordinator.setAccountMapping(
+                slot: BurnAccountSlot(kind: .account, id: "account-1"),
+                localId: PanelLayoutDemo.work
+            )
+            #expect(coordinator.applyPendingImport(into: sandbox.model, themesDirectory: tempThemesDir))
+        }
+
+        // Reload persisted layout document from disk and parse each profile's saved embedded theme.
+        let persistence = LayoutPersistence(directory: sandbox.directory)
+        let reloaded = persistence.load(legacy: { LegacyLayoutConverter.defaultDocument(platform: .macos) })
+        #expect(reloaded.origin == .stored)
+
+        let importedProfiles = reloaded.document.profiles.filter { !baseIds.contains($0.id) }
+        #expect(importedProfiles.count == 2)
+
+        let widgetIds = importedProfiles.compactMap { $0.screens.first?.widgets.first?.id }
+        #expect(widgetIds.count == 2)
+        #expect(Set(widgetIds).count == 2)
+
+        for profile in importedProfiles {
+            let themeId = try #require(profile.themeRef?.themeId)
+            let themeURL = tempThemesDir.appendingPathComponent("\(themeId).json")
+            let themeData = try Data(contentsOf: themeURL)
+            let (resolved, issues) = ResolvedTheme.parse(themeData, name: themeId)
+            #expect(issues.isEmpty)
+
+            let screen = try #require(profile.screens.first)
+            let widget = try #require(screen.widgets.first)
+            let resolution = resolved.resolution(for: widget.themeScope(on: screen))
+            // Embedded theme defines shape.radius = 12 and gap = 6 globally; screen overrides gap to 9
+            // and widget-instance overrides radius to 10 and border width to 1.
+            #expect(resolution.theme.gap == 9)
+            #expect(resolution.theme.radius == 10)
+            #expect(resolution.theme.borders.width == 1)
+        }
     }
 }

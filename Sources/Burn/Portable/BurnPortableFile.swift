@@ -926,20 +926,16 @@ enum BurnPortableImporter {
         }
         try validateAccountMapping(accountMapping, for: decoded, availableLocalAccounts: availableLocalAccounts)
 
-        let embeddedThemePlan: BurnThemeImportPlan? = decoded.document.theme.map { themeJSON in
-            makeThemePlan(
-                themeJSON,
-                fallbackName: decoded.document.name,
-                existingThemeIds: existingThemeIds,
-                preferredThemeId: preferredThemeId
-            )
+        let embeddedThemeId = decoded.document.theme.map {
+            makeThemePlan($0, fallbackName: decoded.document.name, existingThemeIds: existingThemeIds,
+                          preferredThemeId: preferredThemeId).suggestedThemeId
         }
 
         let localShelf = localShelfPolicy ?? existingShelfDeviceSettings(from: existingDocument)
         let remappedProfileJSON = applyRemappingAndLocalShelf(
             profileJSON,
             accountMapping: accountMapping,
-            embeddedThemeId: embeddedThemePlan?.suggestedThemeId,
+            embeddedThemeId: embeddedThemeId,
             localShelf: localShelf
         )
         var profile = try decodeProfile(remappedProfileJSON)
@@ -953,9 +949,24 @@ enum BurnPortableImporter {
             nextDoc.activeProfileId = uniqueProfileId
         }
         let normalized = LayoutEngine.normalize(nextDoc)
+        // Normalization preserves screen and widget order while making widget IDs unique across profiles.
+        let finalProfile = normalized.profiles[normalized.profiles.count - 1]
+        var screenIds: [String: String] = [:]
+        var widgetIds: [String: String] = [:]
+        for (original, final) in zip(profile.screens, finalProfile.screens) {
+            screenIds[original.id] = final.id
+            for (originalWidget, finalWidget) in zip(original.widgets, final.widgets) {
+                widgetIds[originalWidget.id] = finalWidget.id
+            }
+        }
+        let embeddedThemePlan = decoded.document.theme.map { theme -> BurnThemeImportPlan in
+            let id = embeddedThemeId!
+            let remapped = remapThemeScopes(theme, screenIds: screenIds, widgetIds: widgetIds)
+            return BurnThemeImportPlan(suggestedThemeId: id, themeJSON: remapped, themeData: remapped.canonicalData())
+        }
         return BurnProfileImportPlan(
             document: normalized,
-            importedProfileId: uniqueProfileId,
+            importedProfileId: finalProfile.id,
             embeddedTheme: embeddedThemePlan
         )
     }
@@ -996,6 +1007,25 @@ enum BurnPortableImporter {
     }
 
     // MARK: - Helpers
+
+    private static func remapThemeScopes(
+        _ theme: BurnJSON,
+        screenIds: [String: String],
+        widgetIds: [String: String]
+    ) -> BurnJSON {
+        guard var root = theme.objectValue, var overrides = root["overrides"]?.objectValue else { return theme }
+        for (scope, ids) in [("screens", screenIds), ("widget-instances", widgetIds)] {
+            guard let entries = overrides[scope]?.objectValue else { continue }
+            let targetIds = Set(ids.values)
+            var remapped = entries.filter { ids[$0.key] == nil && !targetIds.contains($0.key) }
+            for (oldId, newId) in ids {
+                if let layer = entries[oldId] { remapped[newId] = layer }
+            }
+            overrides[scope] = .object(remapped)
+        }
+        root["overrides"] = .object(overrides)
+        return .object(root)
+    }
 
     private static func makeThemePlan(
         _ themeJSON: BurnJSON,

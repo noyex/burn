@@ -708,20 +708,20 @@ export function materializeProfileImport(
   const mapping = options.accountMapping ?? EMPTY_BURN_ACCOUNT_MAPPING;
   validateBurnAccountMapping(decoded, mapping, options.availableLocalAccounts);
 
-  const embeddedTheme = decoded.document.theme
+  const embeddedThemeId = decoded.document.theme
     ? makeThemePlan(
         decoded.document.theme,
         decoded.document.name,
         options.existingThemeIds ?? new Set(),
         options.preferredThemeId,
-      )
+      ).suggestedThemeId
     : undefined;
 
   const localShelf = options.localShelfPolicy ?? existingShelfDeviceSettings(existingDocument);
   const remappedProfile = applyRemappingAndLocalShelf(
     decoded.document.profile,
     mapping,
-    embeddedTheme?.suggestedThemeId,
+    embeddedThemeId,
     localShelf,
   );
   const profile = structuredClone(remappedProfile) as unknown as LayoutProfile;
@@ -734,9 +734,35 @@ export function materializeProfileImport(
   if (options.activate !== false) {
     nextDoc.activeProfileId = uniqueProfileId;
   }
+  const normalized = normalizeLayoutDocument(nextDoc);
+  // Normalization preserves screen and widget order while making widget IDs unique across profiles.
+  const finalProfile = normalized.profiles[normalized.profiles.length - 1];
+  const screenIds = new Map<string, string>();
+  const widgetIds = new Map<string, string>();
+  for (let s = 0; s < profile.screens.length && s < finalProfile.screens.length; s++) {
+    const origScreen = profile.screens[s];
+    const finalScreen = finalProfile.screens[s];
+    screenIds.set(origScreen.id, finalScreen.id);
+    for (let w = 0; w < origScreen.widgets.length && w < finalScreen.widgets.length; w++) {
+      widgetIds.set(origScreen.widgets[w].id, finalScreen.widgets[w].id);
+    }
+  }
+  const embeddedTheme =
+    decoded.document.theme && embeddedThemeId
+      ? (() => {
+          const remappedTheme = remapThemeScopes(decoded.document.theme, screenIds, widgetIds);
+          const themeText = encodeBurnJson(remappedTheme);
+          return {
+            suggestedThemeId: embeddedThemeId,
+            themeJSON: remappedTheme,
+            themeText,
+            themeBytes: encodeBurnJsonBytes(remappedTheme),
+          };
+        })()
+      : undefined;
   return {
-    document: normalizeLayoutDocument(nextDoc),
-    importedProfileId: uniqueProfileId,
+    document: normalized,
+    importedProfileId: finalProfile.id,
     ...(embeddedTheme ? { embeddedTheme } : {}),
   };
 }
@@ -1040,6 +1066,36 @@ function buildPreview(
     requiresAccountMapping: document.accounts.length > 0,
     issues,
   };
+}
+
+function remapThemeScopes(
+  theme: BurnJsonObject,
+  screenIds: ReadonlyMap<string, string>,
+  widgetIds: ReadonlyMap<string, string>,
+): BurnJsonObject {
+  if (!isBurnJsonObject(theme.overrides)) return theme;
+  const overrides: BurnJsonObject = { ...theme.overrides };
+  for (const [scope, ids] of [
+    ["screens", screenIds],
+    ["widget-instances", widgetIds],
+  ] as const) {
+    const entries = overrides[scope];
+    if (!isBurnJsonObject(entries)) continue;
+    const targetIds = new Set(ids.values());
+    const remapped: BurnJsonObject = {};
+    for (const [key, value] of Object.entries(entries)) {
+      if (!ids.has(key) && !targetIds.has(key)) {
+        remapped[key] = value;
+      }
+    }
+    for (const [oldId, newId] of ids.entries()) {
+      if (Object.prototype.hasOwnProperty.call(entries, oldId)) {
+        remapped[newId] = entries[oldId];
+      }
+    }
+    overrides[scope] = remapped;
+  }
+  return { ...theme, overrides };
 }
 
 function makeThemePlan(
