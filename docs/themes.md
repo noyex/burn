@@ -134,7 +134,10 @@ Good to know:
   (chosen per provider in Settings). A theme recolors the slots; it can't add new ones.
 - **Menu bar tokens** follow the menu bar's own light or dark look, which depends on the
   wallpaper, not on the system appearance. On Windows they color the percentage in the taskbar
-  widget and follow the taskbar's light or dark mode. The normal percentage always uses the system text color.
+  widget and follow the taskbar's light or dark mode. The normal percentage uses the system text color,
+  unless the user colors an entry in Settings → Menu bar (Windows: Taskbar): then it takes `accent`, `coral`, `mono`,
+  `lavender` or `sky` from the theme, in the menu bar's light or dark variant. Pick those so they also read
+  as text on a light and a dark bar.
 - The blocks float over the desktop, so there is no window background to set.
 
 ## Shape

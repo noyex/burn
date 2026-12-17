@@ -32,7 +32,7 @@ final class AppModel {
         didSet { if period != oldValue { Task { await loadUsage() } } }
     }
 
-    let settings = Settings()
+    let settings: Settings
     let shelf: ShelfStore
     let updater = Updater()
     let system = SystemMonitor()
@@ -45,11 +45,15 @@ final class AppModel {
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
 
-    init(additionalAccountSources: [AccountSource] = []) {
-        let fetchers: [any LimitsFetcher] = [
+    /// `readsLocalAccounts: false` and its own `defaults` give a model that touches neither the real
+    /// credentials nor the user's settings, for previews with made-up accounts.
+    init(additionalAccountSources: [AccountSource] = [], readsLocalAccounts: Bool = true,
+         defaults: UserDefaults = .standard) {
+        let fetchers: [any LimitsFetcher] = readsLocalAccounts ? [
             ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
-        ]
+        ] : []
         accounts = AccountStore(sources: fetchers.map(AccountSource.local) + additionalAccountSources)
+        settings = Settings(defaults: defaults)
         shelf = ShelfStore(settings: settings)
     }
 
@@ -104,19 +108,62 @@ final class AppModel {
         let provider: ProviderID
         let percent: Double
         let resetsAt: Date?
+        var name: String?
+        var look = BarLook()
+        var stale = false
+        var startsGroup = false
     }
 
     var menuBarEntries: [MenuBarEntry] {
-        connected.compactMap { p in
+        let bar = settings.barConfig
+        if bar.customized {
+            return barReadings.map {
+                MenuBarEntry(provider: $0.provider, percent: $0.percent, resetsAt: $0.resetsAt,
+                             name: $0.name, look: $0.look, stale: $0.stale, startsGroup: $0.startsGroup)
+            }
+        }
+        return connected.compactMap { p in
             guard settings.showsInMenuBar(p), let l = limits[p]?.limits,
                   let w = menuBarWindow(for: l) else { return nil }
             return MenuBarEntry(provider: p, percent: w.percent, resetsAt: w.resetsAt)
         }
     }
 
+    /// The custom bar resolved against the cached accounts; never starts a read.
+    var barReadings: [BarReading] {
+        BarResolver.resolve(settings.barConfig, snapshots: accounts.snapshots, accounts: settings.accountSettings)
+    }
+
     func menuBarWindow(for limits: ProviderLimits) -> LimitWindow? {
         Self.window(settings.menuBarWindow(limits.provider), in: limits)
     }
+
+    func setBarConfig(_ config: BarConfig) {
+        settings.setBarConfig(config)
+        onMenuBarChange?()
+    }
+
+    /// The window a new entry for `account` starts on: the account's own bar choice, else the provider's.
+    func defaultBarWindow(for account: Account) -> String {
+        if let window = settings.accountSettings.preferences[account.id]?.barWindow, !window.isEmpty { return window }
+        return account.id == Account.localID(account.provider) ? settings.menuBarWindow(account.provider) : BarItem.highest
+    }
+
+    /// Turns the custom bar on. The first time it starts from what the bar shows now, so nothing moves.
+    func customizeBar(_ on: Bool = true) {
+        var bar = settings.barConfig
+        guard bar.customized != on else { return }
+        if on, bar.items.isEmpty {
+            bar.items = connected.filter(settings.showsInMenuBar).map { p in
+                BarItem(account: Account.localID(p), provider: p, window: settings.menuBarWindow(p))
+            }
+        }
+        bar.customized = on
+        setBarConfig(bar)
+    }
+
+    /// Back to one entry per signed-in provider, dropping the custom ones.
+    func resetBar() { setBarConfig(BarConfig()) }
 
     func settingsChanged() { onMenuBarChange?() }
 
@@ -128,10 +175,7 @@ final class AppModel {
     }
 
     private static func window(_ choice: String, in limits: ProviderLimits) -> LimitWindow? {
-        if choice != Settings.highest, let w = limits.windows.first(where: { $0.id == choice }) {
-            return w
-        }
-        return limits.windows.max { $0.percent < $1.percent }
+        BarResolver.window(choice, in: limits)
     }
 
     /// Every provider in the panel's order, hidden and signed out ones included.
