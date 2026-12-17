@@ -57,10 +57,17 @@ final class ThemeStore {
     private(set) var appearance: ThemeAppearance
     private(set) var favorites: Set<String>
     private(set) var hover: ThemePresentation?
-    private(set) var draft: ThemePresentation?
+    /// The theme open in Theme Studio. It outlives a closed panel, so a stray click doesn't
+    /// throw the work away; only Cancel or Save end it.
+    var studio: ThemeDraft?
     /// Day or night for the preview panel only, while Theme Studio is open.
     var previewAppearance: ThemeAppearance?
-    var preview: ThemePresentation? { hover ?? draft }
+    /// The screen the preview panel shows while Studio edits that screen's scope.
+    var previewScreen: ThemeScreenID?
+    /// What the preview panel next to Settings shows: the theme under the pointer, else the draft.
+    var preview: ThemePresentation? { hover ?? studio?.presentation }
+    /// Scopes other parts of Burn offer to Theme Studio, by who registered them.
+    private(set) var registeredScopes: [String: [ThemeStudioScope]] = [:]
     @ObservationIgnored private var hoverID: String?
     @ObservationIgnored private var currentDirectory: URL?
     @ObservationIgnored private let defaults: UserDefaults?
@@ -94,9 +101,28 @@ final class ThemeStore {
         }
     }
 
-    func setDraft(_ draft: ThemePresentation?) {
+    /// Opens Theme Studio on a theme; nil starts from the built-in look.
+    func edit(_ id: String?) {
         clearHover()
-        self.draft = draft
+        let source = id.map(Self.file(for:))
+        let data = source.flatMap { try? Data(contentsOf: $0) }
+        let title = id.flatMap { id in available.first { $0.id == id }?.title }
+        studio = ThemeDraft(sourceID: id, data: data, directory: source?.deletingLastPathComponent(),
+                            fallbackName: title ?? "Default", name: title.map { "\($0) custom" } ?? "My theme")
+    }
+
+    /// Leaves Theme Studio without saving.
+    func closeStudio() {
+        studio = nil
+        previewAppearance = nil
+        previewScreen = nil
+        clearHover()
+    }
+
+    /// Lets a part of Burn that draws its own blocks, like a layout grid, offer them to
+    /// Theme Studio's scope picker. A new list from the same `source` replaces its old one.
+    func registerScopes(_ scopes: [ThemeStudioScope], from source: String) {
+        registeredScopes[source] = scopes.isEmpty ? nil : scopes
     }
 
     func clearHover() {
@@ -248,6 +274,171 @@ final class ThemeStore {
             || (next.motion.respectReduceMotion && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         withAnimation(calm ? nil : .easeOut(duration: 0.2 * next.motion.durationScale)) { theme = next }
         onChange?()
+    }
+
+    // MARK: Theme Studio files
+
+    enum FileError: LocalizedError {
+        case unreadable(String)
+        var errorDescription: String? {
+            switch self { case let .unreadable(name): "\(name) isn't a theme file Burn can read." }
+        }
+    }
+
+    /// A file name for `title` that no file in the themes folder has yet: lowercase, no spaces.
+    nonisolated static func freeName(for title: String, in directory: URL = directory) -> String {
+        let slug = title.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+            .split(separator: "-").joined(separator: "-")
+        let base = slug.isEmpty ? "theme" : String(slug.prefix(40))
+        var name = base
+        var n = 2
+        while FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + ".json").path)
+            || builtInDirectory.map({ FileManager.default.fileExists(atPath: $0.appendingPathComponent(name + ".json").path) }) == true {
+            name = "\(base)-\(n)"
+            n += 1
+        }
+        return name
+    }
+
+    /// Writes a new file and never replaces one: a taken name gets a number.
+    private static func create(_ data: Data, title: String, in directory: URL) throws -> String {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        while true {
+            let name = freeName(for: title, in: directory)
+            do {
+                try data.write(to: directory.appendingPathComponent(name + ".json"), options: .withoutOverwriting)
+                return name
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            }
+        }
+    }
+
+    /// Copies pictures next to a new theme. One already in the folder under that name is left
+    /// alone and the theme points at a free name instead.
+    private static func copyImages(_ images: [String: URL], into json: inout [String: Any], directory: URL) {
+        for (file, source) in images.sorted(by: { $0.key < $1.key }) where isPlainFileName(file) {
+            let ext = (file as NSString).pathExtension
+            let stem = (file as NSString).deletingPathExtension
+            var target = file
+            var n = 2
+            while FileManager.default.fileExists(atPath: directory.appendingPathComponent(target).path) {
+                // The very picture already there: nothing to copy.
+                if source.standardizedFileURL == directory.appendingPathComponent(target).standardizedFileURL { break }
+                target = ext.isEmpty ? "\(stem)-\(n)" : "\(stem)-\(n).\(ext)"
+                n += 1
+            }
+            let destination = directory.appendingPathComponent(target)
+            if source.standardizedFileURL != destination.standardizedFileURL {
+                guard (try? FileManager.default.copyItem(at: source, to: destination)) != nil else { continue }
+            }
+            if target != file { json = renamingImage(json, from: file, to: target) }
+        }
+    }
+
+    private static func renamingImage(_ value: [String: Any], from: String, to: String) -> [String: Any] {
+        value.mapValues { child in
+            if let object = child as? [String: Any] {
+                if object["file"] as? String == from {
+                    var copy = renamingImage(object, from: from, to: to)
+                    copy["file"] = to
+                    return copy
+                }
+                return renamingImage(object, from: from, to: to)
+            }
+            return child
+        }
+    }
+
+    /// Writes the draft as a new theme file in `directory`, with the pictures it uses, and
+    /// returns its name. Never replaces a file that is already there.
+    static func write(_ draft: ThemeDraft, into directory: URL) throws -> String {
+        var json = (try? JSONSerialization.jsonObject(with: draft.data) as? [String: Any]) ?? [:]
+        // Pictures picked in Studio, else the ones next to the theme it came from.
+        var images: [String: URL] = [:]
+        for file in Set(imageFiles(in: json)) where isPlainFileName(file) {
+            if let picked = draft.images[file] {
+                images[file] = picked
+            } else if let source = draft.directory?.appendingPathComponent(file),
+                      FileManager.default.fileExists(atPath: source.path) {
+                images[file] = source
+            }
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        copyImages(images, into: &json, directory: directory)
+        let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return try create(data, title: draft.name, in: directory)
+    }
+
+    /// Saves the draft as a new theme and selects it. Returns its name.
+    @discardableResult
+    func saveNew(_ draft: ThemeDraft) throws -> String {
+        let name = try Self.write(draft, into: Self.directory)
+        select(name)
+        return name
+    }
+
+    /// Saves what Theme Studio holds as a new theme, turns it on and closes Studio.
+    func saveStudio() throws {
+        guard let studio else { return }
+        try saveNew(studio)
+        closeStudio()
+    }
+
+    /// Writes a theme somewhere outside the themes folder, with the pictures it uses next to it.
+    /// A picture already at the destination is left alone.
+    func export(_ draft: ThemeDraft, to url: URL) throws {
+        try draft.data.write(to: url, options: .atomic)
+        let target = url.deletingLastPathComponent()
+        let json = (try? JSONSerialization.jsonObject(with: draft.data)) ?? [:]
+        for file in Set(Self.imageFiles(in: json)) where Self.isPlainFileName(file) {
+            let source = draft.images[file] ?? draft.directory?.appendingPathComponent(file)
+            let destination = target.appendingPathComponent(file)
+            guard let source, source.standardizedFileURL != destination.standardizedFileURL,
+                  !FileManager.default.fileExists(atPath: destination.path) else { continue }
+            try? FileManager.default.copyItem(at: source, to: destination)
+        }
+    }
+
+    /// The theme as Studio would open it, for exporting or duplicating without editing.
+    func draft(of id: String?) -> ThemeDraft {
+        let source = id.map(Self.file(for:))
+        let title = id.flatMap { id in available.first { $0.id == id }?.title } ?? "Default"
+        return ThemeDraft(sourceID: id, data: source.flatMap { try? Data(contentsOf: $0) },
+                          directory: source?.deletingLastPathComponent(), fallbackName: title)
+    }
+
+    /// A copy of a theme under a new name, its own to change.
+    @discardableResult
+    func duplicate(_ id: String?) throws -> String {
+        let draft = draft(of: id)
+        draft.rename(draft.name + " copy")
+        return try saveNew(draft)
+    }
+
+    /// Brings a theme file from anywhere into the themes folder, with the pictures next to it.
+    @discardableResult
+    func importTheme(from url: URL) throws -> String {
+        guard let data = try? Data(contentsOf: url),
+              (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+            throw FileError.unreadable(url.lastPathComponent)
+        }
+        let draft = ThemeDraft(sourceID: nil, data: data, directory: url.deletingLastPathComponent(),
+                               fallbackName: url.deletingPathExtension().lastPathComponent)
+        return try saveNew(draft)
+    }
+
+    /// A name inside the themes folder, never a path out of it.
+    nonisolated static func isPlainFileName(_ file: String) -> Bool {
+        !file.isEmpty && !file.contains("/") && !file.contains("\\") && !file.contains(":") && !file.hasPrefix(".")
+    }
+
+    nonisolated static func imageFiles(in value: Any) -> [String] {
+        if let object = value as? [String: Any] {
+            let own = (object["image"] as? [String: Any])?["file"] as? String
+            return (own.map { [$0] } ?? []) + object.values.flatMap { imageFiles(in: $0) }
+        }
+        return []
     }
 
     /// The guide ships in the app, so it always describes the tokens of the version installed.

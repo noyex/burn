@@ -38,6 +38,26 @@ extension ThemeScope {
         case let .widgetInstance(id): ProviderID(rawValue: id.rawValue)?.name ?? id.rawValue
         }
     }
+
+    /// The context a block in only this scope resolves with, for showing inherited values.
+    var context: ThemeScopeContext {
+        switch self {
+        case .global: .global
+        case let .screen(id): ThemeScopeContext(screen: id)
+        case let .widgetType(id): ThemeScopeContext(widgetType: id)
+        case let .widgetInstance(id): ThemeScopeContext(widgetInstance: id)
+        }
+    }
+}
+
+/// A scope Theme Studio offers in its picker. Whatever draws blocks with its own stable ids (a
+/// layout grid's cells, say) registers them with `ThemeStore.registerScopes(_:from:)`, tagging
+/// each block with the same ids through `themeScope(_:)` or `themeWidget(_:instance:)`.
+struct ThemeStudioScope: Hashable, Identifiable {
+    var scope: ThemeScope
+    /// What the picker calls it, e.g. "Claude, top left".
+    var title: String
+    var id: ThemeScope { scope }
 }
 
 // MARK: - Meters
