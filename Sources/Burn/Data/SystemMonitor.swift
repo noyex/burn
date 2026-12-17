@@ -27,9 +27,19 @@ final class SystemMonitor {
     @ObservationIgnored private var alertTimer: Timer?
     @ObservationIgnored private var lastSample: Date?
 
+    @ObservationIgnored private var pinned = false
+
+    /// Shows fixed readings and stops sampling, for previews and tests on synthetic data.
+    func pin(_ fixture: SystemSnapshot, history: [Double] = []) {
+        setLive(false)
+        pinned = true
+        snapshot = fixture
+        cpuHistory = history
+    }
+
     /// Starts or stops the fast readings behind the System tab.
     func setLive(_ live: Bool) {
-        guard live != (liveTask != nil) else { return }
+        guard !pinned, live != (liveTask != nil) else { return }
         liveTask?.cancel()
         liveTask = nil
         guard live else { return }
