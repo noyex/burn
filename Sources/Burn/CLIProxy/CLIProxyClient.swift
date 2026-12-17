@@ -27,14 +27,10 @@ actor CLIProxyClient {
     /// Stores a new management key (from the user) and lifts a previous rejection.
     func storeManagementKey(_ key: String, action: CLIProxyUserAction) throws {
         try secrets.setManagementKey(CLIProxyManagementKey.validated(key), for: endpoint)
-        rejectedKeyDigest = nil
-        lockedMessage = nil
     }
 
     func removeManagementKey(action: CLIProxyUserAction) throws {
         try secrets.removeManagementKey(for: endpoint)
-        rejectedKeyDigest = nil
-        lockedMessage = nil
     }
 
     func hasManagementKey() -> Bool {
@@ -281,6 +277,7 @@ actor CLIProxyClient {
             return response
         case 401:
             rejectedKeyDigest = digest
+            lockedMessage = nil
             throw CLIProxyError.unauthorized
         case 403:
             let message = CLIProxyError.serverMessage(response.body)

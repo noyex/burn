@@ -39,13 +39,11 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
     /// Stores a new management key from the user and lifts a previous rejection.
     pub fn store_management_key(&self, key: &str, _action: &UserAction) -> Result<(), CliProxyError> {
         self.secrets.set_management_key(&validate_key(key)?, &self.endpoint)?;
-        *self.rejection.lock().unwrap() = Rejection::default();
         Ok(())
     }
 
     pub fn remove_management_key(&self, _action: &UserAction) -> Result<(), CliProxyError> {
         self.secrets.remove_management_key(&self.endpoint)?;
-        *self.rejection.lock().unwrap() = Rejection::default();
         Ok(())
     }
 
@@ -379,7 +377,7 @@ impl<T: Transport, S: SecretStore> Client<T, S> {
         match r.status {
             200..=299 => Ok(r),
             401 => {
-                self.rejection.lock().unwrap().digest = Some(digest);
+                *self.rejection.lock().unwrap() = Rejection { digest: Some(digest), locked: None };
                 Err(CliProxyError::Unauthorized)
             }
             403 => {
