@@ -10,14 +10,15 @@ struct BigPercent: View {
     let value: Int
     let size: CGFloat
     var color: Color
+    @PanelTheme private var theme
 
     var body: some View {
-        (Text("\(value)").font(.brand(size, .display)) + Text("%").font(.brand(size * 0.5, .display)))
-            .monospacedDigit()
+        (Text("\(value)").font(theme.font(size, .display)) + Text("%").font(theme.font(size * 0.5, .display)))
+            .themeDigits(theme)
             .kerning(-size * 0.03)
             .foregroundStyle(color)
             .contentTransition(.numericText(value: Double(value)))
-            .animation(.snappy(duration: 0.3), value: value)
+            .animation(theme.animation(0.3, spring: true), value: value)
             .lineLimit(1)
     }
 }
@@ -34,9 +35,8 @@ struct ProviderBlock: View {
     /// Window ids the user switched off on the card.
     var hidden: Set<String> = []
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
-    private var theme: Theme { Theme(scheme) }
     private var ink: Color { theme.ink(color) }
     private var hero: Bool { size == .l }
 
@@ -96,11 +96,11 @@ struct ProviderBlock: View {
             header(plan: limits.plan, primary: primary) {
                 value(primary, size: 20).foregroundStyle(ink)
                     .contentTransition(.numericText(value: Double(remaining(primary))))
-                    .animation(.snappy(duration: 0.3), value: remaining(primary))
+                    .animation(theme.animation(0.3, spring: true), value: remaining(primary))
             }
             RemainingBar(fraction: Double(remaining(primary)) / 100, ink: ink)
             Text(caption(primary))
-                .font(.brand(11))
+                .font(theme.font(11))
                 .foregroundStyle(ink.opacity(0.75))
                 .lineLimit(1)
         }
@@ -114,13 +114,13 @@ struct ProviderBlock: View {
         HStack(spacing: 6) {
             HStack(spacing: 5) {
                 ProviderGlyph(provider: provider, size: 12, color: ink)
-                Text(provider.name).font(.brand(12, .bold))
+                Text(provider.name).font(theme.font(12, .bold))
             }
             .layoutPriority(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let plan {
                 Text(plan)
-                    .font(.brand(10.5))
+                    .font(theme.font(10.5))
                     .opacity(0.6)
                     .truncationMode(.tail)
             }
@@ -138,7 +138,7 @@ struct ProviderBlock: View {
         VStack(alignment: .leading, spacing: 1) {
             BigPercent(value: remaining(w), size: size, color: ink)
             Text(caption(w))
-                .font(.brand(11))
+                .font(theme.font(11))
                 .foregroundStyle(ink.opacity(0.75))
                 .lineLimit(1)
         }
@@ -157,9 +157,9 @@ struct ProviderBlock: View {
 
     private func heroSecondary(_ w: LimitWindow) -> some View {
         VStack(alignment: .trailing, spacing: 1) {
-            label(w).font(.brand(11)).opacity(0.75)
+            label(w).font(theme.font(11)).opacity(0.75)
             value(w, size: 22)
-            Text(Format.reset(w.resetsAt)).font(.brand(11)).opacity(0.75)
+            Text(Format.reset(w.resetsAt)).font(theme.font(11)).opacity(0.75)
         }
         .foregroundStyle(ink)
         .accessibilityElement(children: .ignore)
@@ -174,7 +174,7 @@ struct ProviderBlock: View {
             let reset = Format.reset(w.resetsAt)
             if !reset.isEmpty { Text("· \(reset)").opacity(0.75) }
         }
-        .font(.brand(11))
+        .font(theme.font(11))
         .foregroundStyle(ink)
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
@@ -205,15 +205,15 @@ struct ProviderBlock: View {
     }
 
     private func value(_ w: LimitWindow, size: CGFloat) -> some View {
-        Text("\(remaining(w))%").font(.brand(size, size > 14 ? .display : .bold)).monospacedDigit()
+        Text("\(remaining(w))%").font(theme.font(size, size > 14 ? .display : .bold)).themeDigits(theme)
     }
 
     private func alertPill(_ title: String, level: MenuBarImage.Level) -> some View {
-        Text(title).font(.brand(10, .bold))
+        Text(title).font(theme.font(10, .bold))
             .foregroundStyle(theme.alert(level, on: color))
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(ink, in: Bento.pill)
+            .background(ink, in: theme.pill)
     }
 
     /// Same footprint as the loaded block, so nothing jumps when limits arrive.
@@ -222,12 +222,12 @@ struct ProviderBlock: View {
         if size == .s {
             VStack(alignment: .leading, spacing: 5) {
                 header(plan: nil, primary: nil) {
-                    Pulse { Bento.pill.fill(ink.opacity(0.22)).frame(width: 36, height: 16) }
+                    Pulse { theme.pill.fill(ink.opacity(0.22)).frame(width: 36, height: 16) }
                 }
                 Pulse {
                     VStack(alignment: .leading, spacing: 6) {
-                        Bento.pill.fill(ink.opacity(0.16)).frame(maxWidth: .infinity).frame(height: 4)
-                        Bento.pill.fill(ink.opacity(0.16)).frame(width: 84, height: 9)
+                        theme.pill.fill(ink.opacity(0.16)).frame(maxWidth: .infinity).frame(height: 4)
+                        theme.pill.fill(ink.opacity(0.16)).frame(width: 84, height: 9)
                     }
                 }
             }
@@ -238,8 +238,8 @@ struct ProviderBlock: View {
                 Spacer(minLength: 10)
                 Pulse {
                     VStack(alignment: .leading, spacing: 6) {
-                        Bento.pill.fill(ink.opacity(0.22)).frame(width: hero ? 92 : 64, height: hero ? 40 : 30)
-                        Bento.pill.fill(ink.opacity(0.16)).frame(width: 84, height: 9)
+                        theme.pill.fill(ink.opacity(0.22)).frame(width: hero ? 92 : 64, height: hero ? 40 : 30)
+                        theme.pill.fill(ink.opacity(0.16)).frame(width: 84, height: 9)
                     }
                 }
             }
@@ -253,17 +253,7 @@ struct RemainingBar: View {
     let fraction: Double
     let ink: Color
 
-    var body: some View {
-        GeometryReader { geo in
-            Bento.pill.fill(ink.opacity(0.2))
-                .overlay(alignment: .leading) {
-                    Bento.pill.fill(ink).frame(width: geo.size.width * min(max(fraction, 0), 1))
-                }
-        }
-        .frame(height: 4)
-        .animation(.snappy(duration: 0.3), value: fraction)
-        .accessibilityHidden(true)
-    }
+    var body: some View { ThemedMeter(fraction: fraction, ink: ink, legacyThickness: 4) }
 }
 
 /// A provider that can't show limits: signed out, or failing with nothing cached.
@@ -271,20 +261,19 @@ struct ProviderIssueRow: View {
     let provider: ProviderID
     let state: LimitState
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
     var body: some View {
-        let theme = Theme(scheme)
         HStack(spacing: 6) {
             ProviderGlyph(provider: provider, size: 12, color: theme.text)
-            Text(provider.name).font(.brand(12, .bold)).foregroundStyle(theme.text)
+            Text(provider.name).font(theme.font(12, .bold)).foregroundStyle(theme.text)
             Spacer(minLength: 6)
             switch state {
             case .signedOut:
                 CommandChip(command: provider.loginCommand)
                     .hoverTip("Signed out. Sign in again in Terminal")
             case .failed(let message, _):
-                Text(message).font(.brand(11)).foregroundStyle(theme.secondary).lineLimit(1)
+                Text(message).font(theme.font(11)).foregroundStyle(theme.secondary).lineLimit(1)
             default:
                 EmptyView()
             }
@@ -296,13 +285,12 @@ struct ProviderIssueRow: View {
 
 /// Shown before any provider is signed in.
 struct SignInBlock: View {
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
     var body: some View {
-        let theme = Theme(scheme)
         VStack(alignment: .leading, spacing: 10) {
             Text("Sign in to a provider in Terminal:")
-                .font(.brand(12))
+                .font(theme.font(12))
                 .foregroundStyle(theme.secondary)
             ForEach(ProviderID.allCases) { p in
                 HStack(spacing: 8) {
@@ -319,14 +307,21 @@ struct SignInBlock: View {
 struct Pulse<Content: View>: View {
     @ViewBuilder let content: Content
     @State private var dim = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PanelTheme private var theme
+    @Environment(\.patternsMoving) private var moving
 
     var body: some View {
         content
             .opacity(dim ? 0.55 : 1)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+            // Stops with the panel closed, and stays still when motion is off.
+            .onChange(of: moving && theme.motionEnabled, initial: true) { _, live in
+                if live {
+                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+                } else {
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) { dim = false }
+                }
             }
     }
 }
@@ -336,16 +331,15 @@ struct Pulse<Content: View>: View {
 /// What the period's usage would have cost at API prices, on the accent block.
 struct SpendBlock: View {
     let model: AppModel
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
-    private var theme: Theme { Theme(scheme) }
 
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Spent")
-                    .font(.brand(12, .bold))
+                    .font(theme.font(12, .bold))
                     .hoverTip("Estimated at API list prices")
                 Spacer()
                 PillSegmented(options: Period.allCases, selection: $model.period,
@@ -356,7 +350,7 @@ struct SpendBlock: View {
             if let usage = model.usage {
                 summary(usage)
             } else if let error = model.usageError {
-                Text(error).font(.brand(11)).opacity(0.7).padding(.top, 10)
+                Text(error).font(theme.font(11)).opacity(0.7).padding(.top, 10)
             } else {
                 placeholder
             }
@@ -369,41 +363,53 @@ struct SpendBlock: View {
     private func summary(_ usage: UsageSummary) -> some View {
         HStack(alignment: .lastTextBaseline) {
             Text(Format.money(usage.cost))
-                .font(.brand(40, .display))
+                .font(theme.font(40, .display))
                 .kerning(-1.2)
-                .monospacedDigit()
+                .themeDigits(theme)
                 .contentTransition(.numericText(value: usage.cost))
-                .animation(.snappy(duration: 0.3), value: usage.cost)
+                .animation(theme.animation(0.3, spring: true), value: usage.cost)
             Spacer()
-            Text("\(Format.tokens(usage.tokens)) tokens").font(.brand(11)).opacity(0.7)
+            Text("\(Format.tokens(usage.tokens)) tokens").font(theme.font(11)).opacity(0.7)
         }
         .padding(.top, 8)
         let split = ProviderID.allCases.compactMap { p in usage.byProvider[p].flatMap { $0 > 0 ? (p, $0) : nil } }
         if split.count > 1 {
             Text(split.map { "\($0.0.name) \(Format.money($0.1))" }.joined(separator: " · "))
-                .font(.brand(11))
-                .monospacedDigit()
+                .font(theme.font(11))
+                .themeDigits(theme)
                 .opacity(0.7)
         }
-        SpendBars(usage: usage, ink: theme.accentInk)
-            .id(usage.period)
-            .frame(height: 38)
-            .padding(.top, 10)
-        HStack {
-            Text(SpendBars.label(usage.buckets.first?.start, unit: usage.unit))
-            Spacer()
-            Text(usage.period == .today ? "now" : SpendBars.label(usage.buckets.last?.start, unit: usage.unit))
+        let meters = theme.style.meters
+        Group {
+            if meters.chartStyle == .bar {
+                SpendBars(usage: usage, ink: meters.fill.map(theme.paint) ?? theme.accentInk)
+            } else {
+                ThemedLineChart(values: usage.buckets.map(\.total), ink: meters.fill.map(theme.paint) ?? theme.accentInk,
+                                style: meters.chartStyle,
+                                thickness: theme.origins.meters.thickness == .builtIn ? 1.5 : min(meters.thickness, 6))
+                    .accessibilityLabel("Cost per \(SpendBars.unitName(usage.unit))")
+            }
         }
-        .font(.brand(10))
-        .opacity(0.55)
-        .padding(.top, 4)
+        .id(usage.period)
+        .frame(height: 38)
+        .padding(.top, 10)
+        if meters.showLabels {
+            HStack {
+                Text(SpendBars.label(usage.buckets.first?.start, unit: usage.unit))
+                Spacer()
+                Text(usage.period == .today ? "now" : SpendBars.label(usage.buckets.last?.start, unit: usage.unit))
+            }
+            .font(theme.font(10))
+            .opacity(0.55)
+            .padding(.top, 4)
+        }
     }
 
     private var placeholder: some View {
         Pulse {
             VStack(alignment: .leading, spacing: 10) {
-                Bento.pill.fill(theme.accentInk.opacity(0.14)).frame(width: 120, height: 34)
-                Bento.pill.fill(theme.accentInk.opacity(0.1)).frame(maxWidth: .infinity).frame(height: 38)
+                theme.pill.fill(theme.accentInk.opacity(0.14)).frame(width: 120, height: 34)
+                theme.pill.fill(theme.accentInk.opacity(0.1)).frame(maxWidth: .infinity).frame(height: 38)
             }
         }
         .padding(.top, 10)

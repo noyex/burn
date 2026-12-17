@@ -77,6 +77,14 @@ of yours with the same name wins over the built-in one. They are also good examp
 Problems also show in red under Settings → Theme. A broken theme never breaks Burn: whatever
 can't be read falls back to the built-in value.
 
+### Theme Studio (macOS)
+
+Settings → Theme → Customize edits a copy of the theme in use while the panel next to it shows
+the result. Save always writes a new file in the themes folder (`my-theme.json`,
+`my-theme-2.json`, ...) and copies the pictures it uses there; it never changes an existing file.
+Keys Studio has no control for are kept as they are, so a theme saved from Studio stays an
+ordinary file you or your agent can keep editing.
+
 ## How a theme is applied
 
 A theme is laid over the built-in look. **Only write the values you want to change.** Everything

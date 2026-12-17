@@ -129,10 +129,9 @@ private struct EditChrome: ViewModifier {
     let editing: Bool
     let title: String
     let size: Binding<CardSize>
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
     func body(content: Content) -> some View {
-        let theme = Theme(scheme)
         content
             .overlay(alignment: .bottomTrailing) {
                 if editing {

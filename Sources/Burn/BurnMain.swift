@@ -49,10 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        if args.contains("--preview"), args.contains("--layout-demo") {
+        if args.contains("--preview"), args.contains("--layout-demo") || args.contains("--demo") {
             // Synthetic accounts, usage and layout in a temporary folder; nothing of the user's is read.
+            // `--demo` is the classic panel on made-up providers, `--layout-demo` a full layout with groups.
             Task {
-                let demo = await PanelLayoutDemo.makeSandbox()
+                let demo = args.contains("--layout-demo") ? await PanelLayoutDemo.makeSandbox() : await DemoData.makeSandbox()
                 self.demo = demo
                 ThemeStore.shared.onChange = { [weak model = demo.model] in model?.settingsChanged() }
                 ThemeStore.shared.start()

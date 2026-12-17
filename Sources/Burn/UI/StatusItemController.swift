@@ -73,7 +73,10 @@ final class StatusItemController: NSObject {
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers = [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification]
             .map { name in
-                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    // Burn itself comes forward for an open or save panel, which mustn't close it.
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
                     MainActor.assumeIsolated { self?.close() }
                 }
             }

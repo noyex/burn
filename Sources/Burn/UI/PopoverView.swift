@@ -32,8 +32,7 @@ struct PopoverView: View {
     @State private var lastSwap: ProviderID?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var theme: Theme { Theme(scheme) }
+    @PanelTheme private var theme
     private static let usageWidth: CGFloat = 304
     static let expandedWidth: CGFloat = 644
     /// Settings beside the widest layout panel.
@@ -81,8 +80,8 @@ struct PopoverView: View {
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
-                        // The tab the user came from: the dashboard, or the Usage cards.
-                        let onDashboard = model.settings.tab == .dashboard
+                        // The screen Theme Studio edits, else the tab the user came from.
+                        let onDashboard = ThemeStore.shared.previewScreen.map { $0 == .dashboard } ?? (model.settings.tab == .dashboard)
                         VStack(alignment: .leading, spacing: Bento.gap) {
                             if let layout = model.layout {
                                 layoutWorkspace(layout)
@@ -90,12 +89,17 @@ struct PopoverView: View {
                                 IconSwitcher(selection: .constant(onDashboard ? .dashboard : .usage)).padding(.bottom, 2)
                                 if onDashboard {
                                     accountScrollable { DashboardView(model: model, visible: model.popoverVisible) {} }
+                                        .themeScope(.init(screen: .dashboard))
                                 } else {
-                                    usage
+                                    VStack(alignment: .leading, spacing: usageGap) { usage }
+                                        .themeScope(.init(screen: .usage))
                                 }
                             }
                         }
                         .frame(width: previewWidth)
+                        // What Theme Studio is editing or the pointer rests on, never saved by itself.
+                        .environment(\.themePresentation, ThemeStore.shared.preview)
+                        .environment(\.colorScheme, previewScheme)
                         // Only there to be looked at.
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -112,6 +116,7 @@ struct PopoverView: View {
             }
         }
         .frame(width: width)
+        .environment(\.colorScheme, panelScheme)
         // Nearly invisible, but catches clicks in the gaps between blocks so they don't
         // fall through to the window below and close the panel.
         .background(Theme.hitArea)
@@ -141,6 +146,7 @@ struct PopoverView: View {
             guard !visible else { return }
             var instant = Transaction()
             instant.disablesAnimations = true
+            ThemeStore.shared.clearHover()
             withTransaction(instant) {
                 showingSettings = false
                 pickingTheme = false
@@ -158,6 +164,17 @@ struct PopoverView: View {
 
     /// Rebuilt from live accounts, so names, groups and limit windows in the editor stay current.
     private var layoutCatalog: LayoutWidgetCatalog? { model.layout == nil ? nil : model.panelWidgetCatalog }
+
+    /// Space between the Usage cards: the draft's while the preview next to Settings shows one.
+    private var usageGap: CGFloat {
+        let look = (previewShown ? ThemeStore.shared.preview?.look : nil) ?? ThemeStore.shared.theme
+        return look.resolved(screen: .usage).gap
+    }
+
+    /// Day or night when the user picked one for Burn, else the system's.
+    private var panelScheme: ColorScheme { ThemeStore.shared.appearance.scheme ?? scheme }
+    /// Theme Studio can look at the other appearance without changing the panel's.
+    private var previewScheme: ColorScheme { ThemeStore.shared.previewAppearance?.scheme ?? panelScheme }
 
     private var readingsShown: Bool {
         if let layout = model.layout {
@@ -192,20 +209,24 @@ struct PopoverView: View {
                             withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
                         }
                     }
+                    .themeScope(.init(screen: .dashboard))
                     .frame(width: Self.usageWidth)
                     .transition(tabTransition)
                 case .usage:
                     VStack(alignment: .leading, spacing: Bento.gap) { usage }
+                        .themeScope(.init(screen: .usage))
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
                 case .system:
                     SystemView(monitor: model.system, visible: model.popoverVisible)
+                        .themeScope(.init(screen: .system))
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
                 case .shelf:
                     ShelfView(shelf: model.shelf, width: shelfWidth,
                               columns: settings.shelfExpanded ? 4 : 2, maxHeight: settings.shelfExpanded ? 560 : 380,
                               selection: $selection)
+                        .themeScope(.init(screen: .shelf))
                         .transition(tabTransition)
                 }
             }
@@ -256,10 +277,10 @@ struct PopoverView: View {
         let sizes = model.settings.cardSizes(for: cards)
         let rows = PanelArrangement.rows(cards, sizes: sizes)
         if model.accounts.snapshots.isEmpty {
-            SignInBlock().reveal(visible, index: 0)
+            SignInBlock().themeWidget(.notice).reveal(visible, index: 0)
         } else {
             if !cards.isEmpty {
-                CardGrid(rows: rows, spacing: Bento.gap) {
+                CardGrid(rows: rows, spacing: usageGap) {
                     ForEach(cards) { p in
                         card(p, size: sizes[p] ?? .m)
                             .reveal(visible, index: rows.firstIndex { $0.contains(p) } ?? 0)
@@ -275,6 +296,7 @@ struct PopoverView: View {
             }
             ForEach(issues) { p in
                 ProviderIssueRow(provider: p, state: model.limits[p] ?? .loading)
+                    .themeWidget(.notice, instance: .provider(p))
                     .allowsHitTesting(!editing)
                     .wiggle(editing, seed: seed(p), amplitude: 0.35)
                     .reveal(visible, index: rows.count)
@@ -304,7 +326,7 @@ struct PopoverView: View {
     @ViewBuilder
     private var spend: some View {
         if model.hasUsage {
-            SpendBlock(model: model)
+            SpendBlock(model: model).themeWidget(.spend)
         } else if let pct = model.importPercent {
             ProgressView(value: Double(pct), total: 100) {
                 Text("Importing usage from local session logs…").font(.brand(11))
@@ -345,6 +367,7 @@ struct PopoverView: View {
                       primary: model.limits[p]?.limits.flatMap { model.cardWindow(for: $0) },
                       size: size, color: model.settings.cardColor(p),
                       hidden: model.settings.hiddenCardWindows(p))
+            .themeWidget(.providerCard, instance: .provider(p))
             .frame(maxHeight: .infinity)
     }
 
