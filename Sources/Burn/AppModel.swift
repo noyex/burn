@@ -95,6 +95,9 @@ final class AppModel {
         proxy.onAccountsChanged = { [weak self] in
             Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
         }
+        extendLayoutCatalog = { [weak self] catalog in
+            self?.appendCLIProxyCatalog(to: &catalog)
+        }
         // `start()` loads usage once for whichever panel is shown, so this doesn't fetch it too.
         if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) {
             hasSavedLayout = true
@@ -170,6 +173,9 @@ final class AppModel {
     func refreshPanelData() {
         guard !fixtureMode, !isIsolated else { return }
         Task { await refreshLimits() }
+        if proxy.phase == .connected || proxy.phase == .idle || proxy.phase == .notFound || proxy.phase == .failed(.notRunning) {
+            Task { await proxy.refresh() }
+        }
         if importingUsage { Task { await sync() } }
         else { Task { await loadUsage() } }
     }

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { barOf, targetTitle, updateItem } from "./bar";
+import { barOf, targetTitle, targets, updateItem } from "./bar";
 import { demoSnapshot, refreshDemoBar } from "./demo";
 
 it("keeps demo taskbar readings current after account and bar edits", () => {
@@ -17,4 +17,16 @@ it("keeps demo taskbar readings current after account and bar edits", () => {
   expect(updated.barPreview.work).toMatchObject({ accountId: team.accountId, percent: 47 });
   expect(updated.widget.find((entry) => entry.name === "Team")?.used).toBe(47);
   expect(demoSnapshot("bar").settings.accountSettings.groups[0].name).toBe("Work");
+});
+
+it.each(["codex-group", "offline"])("keeps the proxy group in the taskbar demo with proxy=%s", (mode) => {
+  const snap = demoSnapshot("bar", "week", "loud", mode);
+  const group = snap.settings.accountSettings.groups.find((item) => item.id === "codex-team")!;
+  expect(group.accountIDs).toHaveLength(2);
+  expect(group.accountIDs.every((id) => Boolean(snap.accounts[id]) === (mode === "codex-group"))).toBe(true);
+  expect(snap.proxy?.status).toBe(mode === "codex-group" ? "connected" : "notRunning");
+  expect(targets(snap)).toContainEqual({ id: "group:codex-team", label: "Most used in Codex team" });
+  expect(snap.settings.bar?.customized).toBe(true);
+  expect(snap.barPreview.team?.percent).toBe(22);
+  expect(snap.barPreview.side).toMatchObject({ percent: 86, stale: true });
 });

@@ -11,6 +11,7 @@ import {
   type LimitState,
   type Period,
   type ProviderId,
+  type ProxyView,
   type SavedImage,
   type SavedTheme,
   type Settings,
@@ -234,11 +235,33 @@ function usage(period: Period): UsageSummary {
 const hex = (value: string) => Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
 const accountId = (provider: ProviderId, source: string, key: string) => `${provider}/${hex(source)}/${hex(key)}`;
 
-export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null): Snapshot {
+export function demoProxyView(status: ProxyView["status"]): ProxyView {
+  const connected = status === "connected";
+  return {
+    endpoint: status === "notRunning" ? null : "http://127.0.0.1:8317",
+    status,
+    version: connected ? "8.1.28" : null,
+    message: null,
+    accounts: connected ? [
+      { key: "demo-codex-1", label: "Work Codex", provider: "codex", status: "Active", disabled: false, requiresSignIn: false, priority: 10, weight: 2 },
+      { key: "demo-codex-2", label: "Side Codex", provider: "codex", status: "Cooling down", disabled: false, requiresSignIn: false, priority: 5, weight: 1 },
+      { key: "demo-claude", label: "Studio", provider: "claude", status: "Active", disabled: false, requiresSignIn: false, priority: 1, weight: null },
+    ] : [],
+    otherAccounts: connected ? 1 : 0,
+    managed: false,
+  };
+}
+
+export function demoProxyStatus(mode: string | null): ProxyView["status"] {
+  if (mode === "setup" || mode === "offline") return "notRunning";
+  return mode === "key" ? "needsKey" : "connected";
+}
+
+export function demoSnapshot(kind: string | null, period: Period = "week", theme: string | null = null, proxyMode: string | null = null): Snapshot {
   const snap = providerSnapshot(kind, period, theme);
   const accounts: Record<string, AccountSnapshot> = {};
   function add(provider: ProviderId, sourceID: string, key: string, state: LimitState, label: string | null = null, lastUsedAt?: number) {
-    const id = `${provider}/${hex(sourceID)}/${hex(key)}`;
+    const id = accountId(provider, sourceID, key);
     accounts[id] = { account: { id, sourceID, provider, label, lastUsedAt }, state };
     return id;
   }
@@ -247,7 +270,58 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
     if (!state) continue;
     add(provider, `local.${provider}`, "default", state);
   }
-  const result: Snapshot = { ...snap, accounts, widget: defaultDemoWidget(snap), barPreview: {} };
+  const result: Snapshot = {
+    ...snap,
+    accounts,
+    widget: defaultDemoWidget(snap),
+    barPreview: {},
+    ...(proxyMode ? { proxy: demoProxyView(demoProxyStatus(proxyMode)) } : {}),
+  };
+
+  if (proxyMode === "codex-group" || proxyMode === "offline") {
+    const now = Date.now();
+    const codex = (plan: string, percent: number): LimitState => ({
+      state: "loaded",
+      limits: {
+        provider: "codex",
+        plan,
+        fetchedAt: now,
+        windows: [
+          { id: "5h", label: "5h", percent, resetsAt: now + 2 * h, minor: false },
+          { id: "week", label: "Week", percent: 35, resetsAt: now + 4 * d, minor: false },
+        ],
+      },
+    });
+    const workId = accountId("codex", "cliproxy", "demo-codex-1");
+    const sideId = accountId("codex", "cliproxy", "demo-codex-2");
+    if (proxyMode === "codex-group") {
+      add("codex", "cliproxy", "demo-codex-1", codex("Pro", 24), "Work Codex");
+      add("codex", "cliproxy", "demo-codex-2", codex("Plus", 100), "Side Codex");
+    }
+    const withProxyGroup: Snapshot = {
+      ...result,
+      settings: {
+        ...result.settings,
+        accountSettings: {
+          preferences: {
+            [workId]: { label: "Work Codex", color: "sky", icon: "briefcase" },
+            [sideId]: { label: "Side Codex", color: "coral", icon: "person" },
+          },
+          groups: [
+            {
+              id: "codex-team",
+              name: "Codex team",
+              accountIDs: [workId, sideId],
+              layout: "combined",
+              color: "lavender",
+              icon: "briefcase",
+            },
+          ],
+        },
+      },
+    };
+    return kind === "bar" ? customBar(withProxyGroup) : withProxyGroup;
+  }
   if (kind === "bar") return customBar(result);
   if (kind !== "accounts") return result;
 
@@ -261,7 +335,7 @@ export function demoSnapshot(kind: string | null, period: Period = "week", theme
   } });
   const work = add("codex", "demo", "work", codex(32), "Workspace", now - 20 * 60_000);
   const lab = add("codex", "demo", "lab", codex(100), "Sandbox");
-  const claude = Object.values(accounts).find((s) => s.account.provider === "claude")!.account.id;
+  const claude = accountId("claude", "local.claude", "default");
   return {
     ...result,
     accounts,
@@ -306,8 +380,8 @@ function customBar(snap: Snapshot): Snapshot {
     ...snap.settings,
     bar,
     accountSettings: {
-      preferences: { [side.account.id]: { label: "Side gig" } },
-      groups: [{ id: "work", name: "Work", accountIDs: [claude, team.account.id] }],
+      preferences: { ...snap.settings.accountSettings.preferences, [side.account.id]: { label: "Side gig" } },
+      groups: [{ id: "work", name: "Work", accountIDs: [claude, team.account.id] }, ...snap.settings.accountSettings.groups],
     },
   };
   return refreshDemoBar({ ...snap, accounts, settings }, now);

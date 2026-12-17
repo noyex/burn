@@ -6,6 +6,8 @@ struct PanelLayoutWidget: View {
     let context: LayoutWidgetContext
     var openTool: (String) -> Void = { _ in }
 
+    @PanelTheme private var theme
+
     private var widget: LayoutWidget { context.widget }
     private var source: LayoutSourceRef { widget.source }
 
@@ -40,17 +42,21 @@ struct PanelLayoutWidget: View {
             }
         case .shelfPreview:
             LayoutWidgetBlock(context: context) { ink in
-                Text("\(app.shelf.items.count) screenshots").font(.brand(12)).foregroundStyle(ink)
+                Text("\(app.shelf.items.count) screenshots").font(theme.font(12)).foregroundStyle(ink)
             }
         case .proxyStatus:
-            unavailable
+            if let summary = app.layoutProxySummary(for: source) {
+                PanelProxyWidget(summary: summary, context: context)
+            } else {
+                unavailable
+            }
         case .custom:
             LayoutWidgetBlock(context: context) { _ in EmptyView() }
         }
     }
 
     private var unavailable: some View {
-        LayoutWidgetBlock(context: context) { _ in Text("Source unavailable").font(.brand(11)).opacity(0.75) }
+        LayoutWidgetBlock(context: context) { _ in Text("Source unavailable").font(theme.font(11)).opacity(0.75) }
     }
 }
 
@@ -103,7 +109,9 @@ extension AppModel {
             return PanelResourceWidget.reading(widget.source.targetId, snapshot: system.snapshot)?.text
         case .shelfPreview:
             return "\(shelf.items.count) screenshots"
-        case .resourceOverview, .proxyStatus, .toolLauncher, .custom:
+        case .proxyStatus:
+            return layoutProxySummary(for: widget.source)?.copyValue
+        case .resourceOverview, .toolLauncher, .custom:
             return nil
         }
     }
@@ -112,6 +120,7 @@ extension AppModel {
 struct PanelRateWidget: View {
     let context: LayoutWidgetContext
     let member: AccountTileMember
+    @PanelTheme private var theme
 
     static func primaryWindow(_ member: AccountTileMember, metric: String?) -> LimitWindow? {
         if metric == "closest" || metric == Settings.highest {
@@ -128,9 +137,9 @@ struct PanelRateWidget: View {
             if let primary {
                 limits(primary, ink: ink)
             } else if case .loading = member.state {
-                Pulse { Bento.pill.fill(ink.opacity(0.18)).frame(width: 56, height: 8) }
+                Pulse { theme.pill.fill(ink.opacity(0.18)).frame(width: 56, height: 8) }
             } else {
-                Text(member.status).font(.brand(11)).opacity(0.75).lineLimit(1)
+                Text(member.status).font(theme.font(11)).opacity(0.75).lineLimit(1)
             }
         }
         .environment(\.blockLevel, primary.map { Double($0.left) / 100 })
@@ -146,9 +155,9 @@ struct PanelRateWidget: View {
             HStack(spacing: 4) {
                 Text(primary.label).lineLimit(1).opacity(0.75)
                 Spacer(minLength: 0)
-                Text(value).fontWeight(.bold).monospacedDigit()
+                Text(value).fontWeight(.bold).themeDigits(theme)
             }
-            .font(.brand(11))
+            .font(theme.font(11))
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -157,9 +166,9 @@ struct PanelRateWidget: View {
                             .frame(width: 28, height: 28)
                     }
                     Text(value)
-                        .font(.brand(widget.display == .bar ? 16 : 27, .display)).monospacedDigit()
+                        .font(theme.font(widget.display == .bar ? 16 : 27, .display)).themeDigits(theme)
                     if context.size.width >= 145 {
-                        Text(primary.label).font(.brand(11)).opacity(0.75).lineLimit(1)
+                        Text(primary.label).font(theme.font(11)).opacity(0.75).lineLimit(1)
                     }
                 }
                 if widget.display == .bar {
@@ -168,7 +177,7 @@ struct PanelRateWidget: View {
                 let reset = Format.reset(primary.resetsAt)
                 if !reset.isEmpty {
                     Text(reset == "now" ? "Reset due" : "Resets \(reset)")
-                        .font(.brand(10)).opacity(0.75).lineLimit(1)
+                        .font(theme.font(10)).opacity(0.75).lineLimit(1)
                 }
                 if !others.isEmpty {
                     let count = max(1, Int((context.size.height - 105) / 18) + 1)
@@ -176,14 +185,14 @@ struct PanelRateWidget: View {
                         HStack(spacing: 4) {
                             Text(window.label).opacity(0.75).lineLimit(1)
                             Spacer(minLength: 0)
-                            Text("\(window.left)%").fontWeight(.bold).monospacedDigit()
+                            Text("\(window.left)%").fontWeight(.bold).themeDigits(theme)
                         }
-                        .font(.brand(10))
+                        .font(theme.font(10))
                     }
                 }
                 if context.size.height >= 140, let lastUsed = member.state?.limits?.lastUsedAt {
                     Text("Last used \(lastUsed.formatted(.relative(presentation: .named)))")
-                        .font(.brand(10)).opacity(0.75).lineLimit(1)
+                        .font(theme.font(10)).opacity(0.75).lineLimit(1)
                 }
             }
         }
@@ -193,6 +202,7 @@ struct PanelRateWidget: View {
 private struct PanelUsageWidget: View {
     let app: AppModel
     let context: LayoutWidgetContext
+    @PanelTheme private var theme
 
     var body: some View {
         let widget = context.widget
@@ -202,10 +212,10 @@ private struct PanelUsageWidget: View {
                 if widget.kind == .spendSummary { spend(summary, ink: ink) }
                 else { breakdown(summary, ink: ink) }
             } else if let percent = app.importPercent {
-                ProgressView(value: Double(percent), total: 100) { Text("Importing usage…").font(.brand(11)) }.tint(ink)
+                ProgressView(value: Double(percent), total: 100) { Text("Importing usage…").font(theme.font(11)) }.tint(ink)
             } else {
                 Text(app.usageError ?? (app.hasUsage ? "Loading usage…" : "No local usage yet"))
-                    .font(.brand(11)).opacity(0.75).lineLimit(2)
+                    .font(theme.font(11)).opacity(0.75).lineLimit(2)
             }
         }
     }
@@ -214,12 +224,12 @@ private struct PanelUsageWidget: View {
         let display = context.widget.display
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .lastTextBaseline, spacing: 5) {
-                Text(Format.money(summary.cost)).font(.brand(display == .compact ? 17 : 29, .display))
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+                Text(Format.money(summary.cost)).font(theme.font(display == .compact ? 17 : 29, .display))
+                    .themeDigits(theme).lineLimit(1).minimumScaleFactor(0.65)
                     .hoverTip("Estimated at API list prices")
                 if context.size.width >= 190 {
                     Spacer(minLength: 0)
-                    Text("\(Format.tokens(summary.tokens)) tokens").font(.brand(10)).opacity(0.75).lineLimit(1)
+                    Text("\(Format.tokens(summary.tokens)) tokens").font(theme.font(10)).opacity(0.75).lineLimit(1)
                 }
             }
             if display == .chart || (display == .automatic && context.size.width >= 130) {
@@ -239,7 +249,7 @@ private struct PanelUsageWidget: View {
         let ranked = values.filter { $0.1 > 0 }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
         let total = ranked.reduce(0) { $0 + $1.1 }
         return VStack(alignment: .leading, spacing: 5) {
-            if ranked.isEmpty { Text("No usage in this period").font(.brand(11)).opacity(0.75) }
+            if ranked.isEmpty { Text("No usage in this period").font(theme.font(11)).opacity(0.75) }
             ForEach(Array(ranked.prefix(max(1, Int((context.size.height - 44) / 20)))), id: \.0) { title, value in
                 HStack(spacing: 5) {
                     Text(title).lineLimit(1)
@@ -247,9 +257,9 @@ private struct PanelUsageWidget: View {
                     if context.size.width > 145, context.widget.display != .number, context.widget.display != .compact {
                         RemainingBar(fraction: value / total, ink: ink).frame(width: context.size.width * 0.21)
                     }
-                    Text(costs ? Format.money(value) : Format.tokens(Int64(value))).monospacedDigit().lineLimit(1)
+                    Text(costs ? Format.money(value) : Format.tokens(Int64(value))).themeDigits(theme).lineLimit(1)
                 }
-                .font(.brand(11))
+                .font(theme.font(11))
             }
         }
     }
@@ -258,6 +268,7 @@ private struct PanelUsageWidget: View {
 struct PanelResourceWidget: View {
     let monitor: SystemMonitor
     let context: LayoutWidgetContext
+    @PanelTheme private var theme
 
     static func reading(_ target: String, snapshot: SystemSnapshot) -> (text: String, fraction: Double?)? {
         switch target {
@@ -291,8 +302,8 @@ struct PanelResourceWidget: View {
                         if let fraction = reading.fraction, widget.display == .ring, context.size.height >= 80 {
                             LayoutRing(fraction: fraction, ink: ink).frame(width: 24, height: 24)
                         }
-                        Text(reading.text).font(.brand(context.sizeClass == .small ? 12 : 20, .bold))
-                            .monospacedDigit().lineLimit(target == "network" ? 2 : 1).minimumScaleFactor(0.6)
+                        Text(reading.text).font(theme.font(context.sizeClass == .small ? 12 : 20, .bold))
+                            .themeDigits(theme).lineLimit(target == "network" ? 2 : 1).minimumScaleFactor(0.6)
                     }
                     if context.size.height >= 85, widget.display == .automatic || widget.display == .bar {
                         if target == "cpu", widget.display == .automatic, !monitor.cpuHistory.isEmpty {
@@ -303,7 +314,7 @@ struct PanelResourceWidget: View {
                     }
                 }
             } else {
-                Text(target == "battery" ? "No battery reading" : "Reading unavailable").font(.brand(11)).opacity(0.75)
+                Text(target == "battery" ? "No battery reading" : "Reading unavailable").font(theme.font(11)).opacity(0.75)
             }
         }
     }
@@ -313,12 +324,12 @@ struct PanelResourceWidget: View {
         if case .stringList(let stats) = context.widget.options?["stats"] { configured = stats }
         else { configured = context.widget.source.scope?.split(separator: ",").map(String.init) ?? LegacyLayoutConverter.knownStats }
         let stats = DashboardStat.allCases.filter { configured.contains($0.rawValue) }
-        return HStack(alignment: .top, spacing: Bento.gap) {
+        return HStack(alignment: .top, spacing: theme.gap) {
             ForEach(stats) { stat in
                 let reading = Self.reading(stat.rawValue, snapshot: snapshot)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(stat.title).font(.brand(10)).opacity(0.75)
-                    Text(reading?.text ?? "Pending").font(.brand(12, .bold)).monospacedDigit()
+                    Text(stat.title).font(theme.font(10)).opacity(0.75)
+                    Text(reading?.text ?? "Pending").font(theme.font(12, .bold)).themeDigits(theme)
                         .lineLimit(2).minimumScaleFactor(0.8)
                     if context.size.height >= 80, context.widget.display != .compact, let fraction = reading?.fraction {
                         RemainingBar(fraction: fraction, ink: ink)
@@ -332,16 +343,66 @@ struct PanelResourceWidget: View {
     private func apps(_ snapshot: SystemSnapshot) -> some View {
         VStack(spacing: 6) {
             if snapshot.apps.isEmpty {
-                Text("No app readings yet").font(.brand(11)).opacity(0.75)
+                Text("No app readings yet").font(theme.font(11)).opacity(0.75)
             }
             ForEach(snapshot.apps.prefix(max(1, Int((context.size.height - 38) / 25)))) { app in
                 HStack {
                     Text(app.name).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Format.memory(app.memory)).monospacedDigit()
+                    Text(Format.memory(app.memory)).themeDigits(theme)
                 }
-                .font(.brand(11))
+                .font(theme.font(11))
             }
         }
+    }
+}
+
+/// Renders the cached CLIProxyAPI status and account summary inside a themed layout cell.
+struct PanelProxyWidget: View {
+    let summary: CLIProxyStatusSummary
+    let context: LayoutWidgetContext
+    @PanelTheme private var theme
+
+    var body: some View {
+        let widget = context.widget
+        let compact = context.size.height < 80 || widget.display == .compact
+        let primary = summary.primaryValue(metric: widget.metric ?? widget.source.scope)
+        LayoutWidgetBlock(context: context, detail: summary.detail) { ink in
+            if compact {
+                HStack(spacing: 6) {
+                    Text(primary).font(theme.font(13, .bold)).themeDigits(theme).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(summary.secondaryLine).font(theme.font(10)).opacity(0.75).lineLimit(1)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .lastTextBaseline, spacing: 6) {
+                        Text(primary)
+                            .font(theme.font(summary.isConnected && summary.totalCount > 0 ? 24 : 18, .display))
+                            .themeDigits(theme)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                        if summary.isConnected, summary.totalCount > 0, context.size.width >= 150 {
+                            Text("active").font(theme.font(11)).opacity(0.75).lineLimit(1)
+                        }
+                    }
+                    if let fraction = summary.fraction, context.size.height >= 85,
+                       widget.display == .automatic || widget.display == .bar {
+                        RemainingBar(fraction: fraction, ink: ink)
+                    }
+                    Text(summary.secondaryLine)
+                        .font(theme.font(10.5))
+                        .opacity(0.75)
+                        .lineLimit(2)
+                    if context.size.height >= 120, let strategy = summary.routingStrategy, summary.isConnected {
+                        Text("Routing: \(strategy)")
+                            .font(theme.font(10))
+                            .opacity(0.65)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .environment(\.blockLevel, summary.fraction)
     }
 }

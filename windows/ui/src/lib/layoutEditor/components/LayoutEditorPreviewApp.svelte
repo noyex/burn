@@ -37,7 +37,7 @@
   let reportedSize = $state({ width: 0, height: 0 });
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const syntheticSnap = demoSnapshot(null, "week", null);
+  const syntheticSnap = demoSnapshot(null, "week", null, params.get("proxy"));
   const initialWidth = Number(params.get("width")) || 440;
 
   const controller = createLayoutEditorController({

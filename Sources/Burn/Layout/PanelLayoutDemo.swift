@@ -21,11 +21,11 @@ enum PanelLayoutDemo {
         /// Removes the temporary layout folder and defaults suite.
         func discard() {
             try? FileManager.default.removeItem(at: directory)
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }
     }
 
-    static var defaultAccountSettings: AccountSettings {
+    static func accountSettings(includingProxyGroup: Bool) -> AccountSettings {
         var accounts = AccountSettings()
         accounts.preferences[work] = AccountPreferences(label: "Work", color: "sky", icon: "work")
         accounts.preferences[personal] = AccountPreferences(label: "Personal", color: "coral", icon: "home")
@@ -38,6 +38,17 @@ enum PanelLayoutDemo {
             AccountGroup(id: "everyone", name: "Every Codex seat", accountIDs: [work, personal, research, ci],
                          presentation: "stacked", showsOnDashboard: false),
         ]
+        if includingProxyGroup {
+            let proxyWork = Account.id(sourceID: CLIProxyAccounts.sourceID, provider: .codex, key: "demo-codex-1")
+            let proxySide = Account.id(sourceID: CLIProxyAccounts.sourceID, provider: .codex, key: "demo-codex-2")
+            accounts.preferences[proxyWork] = AccountPreferences(label: "Work Codex", color: "sky", icon: "work")
+            accounts.preferences[proxySide] = AccountPreferences(label: "Side Codex", color: "coral", icon: "home")
+            accounts.groups.insert(
+                AccountGroup(id: "proxy-codex", name: "Proxy Codex team", accountIDs: [proxyWork, proxySide],
+                             presentation: "combined", color: "lavender"),
+                at: 0
+            )
+        }
         return accounts
     }
 
@@ -82,20 +93,20 @@ enum PanelLayoutDemo {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("burn-layout-demo-\(UUID().uuidString)", isDirectory: true)
         let settings = Settings(defaults: defaults, managesLoginItem: false)
-        settings.setAccountSettings(defaultAccountSettings)
+        settings.setAccountSettings(accountSettings(includingProxyGroup: proxy != nil))
 
         let proxyController = proxy.map { CLIProxyController(environment: $0) }
         let store = AccountStore(sources: (proxyController.map { [$0.accountSource()] } ?? []) + sources(now: now))
         let system = makePinnedSystemMonitor()
         let shelf = directory.appendingPathComponent("Shelf", isDirectory: true)
         writeScreenshots(to: shelf)
+        await proxyController?.refresh()
+        await store.refresh()
         let model = AppModel(accounts: store, settings: settings, proxy: proxyController,
                              persistence: LayoutPersistence(directory: directory),
                              system: system, fixtureUsage: usage(now: now), shelfDirectory: shelf, isolated: true)
         // Lists the synthetic screenshots only; no clipboard capture.
         model.shelf.start(capturing: false)
-        await proxyController?.refresh()
-        await store.refresh()
         return Sandbox(model: model, directory: directory, suite: suite)
     }
 

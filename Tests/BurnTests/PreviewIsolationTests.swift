@@ -44,6 +44,8 @@ struct PreviewIsolationTests {
         #expect(model.settings.isIsolatedDefaults)
         #expect(store.isIsolatedDefaults)
         #expect(store.selected == "fixture")
+        let profileTheme = try #require(store.presentation(for: LayoutThemeReference(themeId: "fixture")))
+        #expect(profileTheme.directory?.resolvingSymlinksInPath().path == sandbox.themesDirectory.resolvingSymlinksInPath().path)
         #expect(model.shelf.isIsolated)
         #expect(model.shelf.items.count == 4)
         let shelfPath = sandbox.shelfDirectory.resolvingSymlinksInPath().path
@@ -94,5 +96,31 @@ struct PreviewIsolationTests {
             try await PreviewRuntime.bootstrap(config, themeStore: store, tempBase: fixture)
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.path) == ["file"])
+    }
+
+    @Test(arguments: ["connected", "notFound"])
+    func layoutPreviewKeepsBothProxyAccountsInTheDemoGroup(state: String) async throws {
+        var config = PreviewConfiguration()
+        config.dataset = .layout
+        config.proxyDemoState = state
+        config.layoutGroup = "proxy-codex"
+        let sandbox = try await PreviewRuntime.bootstrap(config, themeStore: ThemeStore(isolated: true))
+        defer { sandbox.discard() }
+
+        let model = sandbox.model
+        let linked = state == "connected"
+        #expect(model.proxy.phase == (linked ? .connected : .notFound))
+        #expect(model.layoutDetail == .group("proxy-codex"))
+        let group = try #require(model.settings.accountSettings.groups.first { $0.id == "proxy-codex" })
+        #expect(group.accountIDs.count == 2)
+        let source = LayoutSourceRef(domain: .accountGroup, targetId: group.id)
+        let tile = try #require(model.layoutAccountTile(for: source))
+        guard case let .group(_, members) = tile.content else {
+            Issue.record("Expected the synthetic proxy group")
+            return
+        }
+        #expect(members.map(\.name) == ["Work Codex", "Side Codex"])
+        #expect(members.allSatisfy { ($0.state?.limits != nil) == linked })
+        #expect(model.layout?.profile.screens.flatMap(\.widgets).contains { $0.source == source } == true)
     }
 }

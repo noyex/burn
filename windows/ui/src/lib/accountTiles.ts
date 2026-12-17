@@ -99,7 +99,7 @@ export function usageAccountTiles(snap: Snapshot) {
       const account = byId.get(id) ?? null;
       return { id, name: account?.name ?? missingAccountName(snap.settings, id), account };
     });
-    if (members.some((member) => member.account)) {
+    if (members.length > 0) {
       tiles.push({ id: accountGroupTileId(group.id), kind: "group", group, members });
     }
   }

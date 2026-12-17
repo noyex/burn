@@ -73,6 +73,8 @@ final class ThemeStore {
     var previewAppearance: ThemeAppearance?
     /// The screen the preview panel shows while Studio edits that screen's scope.
     var previewScreen: ThemeScreenID?
+    /// Everything Studio edits, so a layout preview can show the screen it lives on.
+    var previewScope: ThemeScope?
     /// What the preview panel next to Settings shows: the theme under the pointer, else the draft.
     var preview: ThemePresentation? { hover ?? studio?.presentation }
     /// Scopes other parts of Burn offer to Theme Studio, by who registered them.
@@ -151,6 +153,7 @@ final class ThemeStore {
         studio = nil
         previewAppearance = nil
         previewScreen = nil
+        previewScope = nil
         clearHover()
     }
 

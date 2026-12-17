@@ -134,7 +134,9 @@ extension AppModel {
     }
 
     func migratedPanelLayout() -> LayoutDocument {
-        var snapshot = LegacyLayoutConverter.snapshot(from: settings, selectedThemeId: ThemeStore.shared.selected)
+        // Leave the default profile's themeRef unset so Settings -> Theme stays authoritative
+        // until the user assigns a dedicated profile theme.
+        var snapshot = LegacyLayoutConverter.snapshot(from: settings, selectedThemeId: nil)
         snapshot.providerOrder = orderedProviders.map(\.rawValue)
         let dashboard = accountTiles(for: .dashboard)
         let usage = accountTiles(for: .usage)

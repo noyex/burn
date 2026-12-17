@@ -37,7 +37,7 @@ type Listener = (s: Snapshot) => void;
 export async function getState(): Promise<Snapshot> {
   if (!inTauri) {
     const params = new URLSearchParams(location.search);
-    return demoSnapshot(params.get("demo"), undefined, params.get("theme"));
+    return demoSnapshot(params.get("demo"), undefined, params.get("theme"), params.get("proxy"));
   }
   return invoke<Snapshot>("get_state");
 }

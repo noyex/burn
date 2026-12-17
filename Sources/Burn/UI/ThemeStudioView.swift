@@ -125,10 +125,10 @@ struct ThemeStudioView: View {
             Picker("Applies to", selection: $scope) {
                 Text("Everything").tag(ThemeScope.global)
                 Section("Screens") {
-                    ForEach(ThemeScreenID.panel, id: \.self) { Text(ThemeScope.screen($0).title).tag(ThemeScope.screen($0)) }
+                    ForEach(screenScopes) { Text($0.title).tag($0.scope) }
                 }
                 Section("Every block of a kind") {
-                    ForEach(ThemeWidgetTypeID.panel, id: \.self) { Text(ThemeScope.widgetType($0).title).tag(ThemeScope.widgetType($0)) }
+                    ForEach(typeScopes) { Text($0.title).tag($0.scope) }
                 }
                 Section("One block") {
                     ForEach(singleBlocks) { Text($0.title).tag($0.scope) }
@@ -151,18 +151,34 @@ struct ThemeStudioView: View {
         }
     }
 
-    /// Provider cards, then whatever else registered its blocks.
+    /// Scopes a layout grid registered, by kind. Empty while the classic panel is shown.
+    private var registered: [ThemeStudioScope] {
+        store.registeredScopes.keys.sorted().flatMap { store.registeredScopes[$0] ?? [] }
+    }
+
+    /// The layout's screens when one is shown, else the classic panel's.
+    private var screenScopes: [ThemeStudioScope] {
+        let layout = registered.filter { if case .screen = $0.scope { true } else { false } }
+        return layout.isEmpty ? ThemeScreenID.panel.map { ThemeStudioScope(scope: .screen($0), title: ThemeScope.screen($0).title) } : layout
+    }
+
+    private var typeScopes: [ThemeStudioScope] {
+        let layout = registered.filter { if case .widgetType = $0.scope { true } else { false } }
+        return layout.isEmpty
+            ? ThemeWidgetTypeID.panel.map { ThemeStudioScope(scope: .widgetType($0), title: ThemeScope.widgetType($0).title) }
+            : layout
+    }
+
+    /// The layout's own widgets when one is shown, else the classic provider cards.
     private var singleBlocks: [ThemeStudioScope] {
-        let providers = ProviderID.allCases.map { ThemeStudioScope(scope: .widgetInstance(.provider($0)), title: $0.name + " card") }
-        let registered = store.registeredScopes.keys.sorted().flatMap { store.registeredScopes[$0] ?? [] }
-        var seen = Set<ThemeScope>()
-        return (providers + registered).filter { seen.insert($0.scope).inserted }
+        let layout = registered.filter { if case .widgetInstance = $0.scope { true } else { false } }
+        guard layout.isEmpty else { return layout }
+        return ProviderID.allCases.map { ThemeStudioScope(scope: .widgetInstance(.provider($0)), title: $0.name + " card") }
     }
 
     /// Scopes the file has that no picker section lists, e.g. a grid cell's from another Mac.
     private var otherScopes: [ThemeScope] {
-        let listed = Set(ThemeScreenID.panel.map(ThemeScope.screen) + ThemeWidgetTypeID.panel.map(ThemeScope.widgetType)
-            + singleBlocks.map(\.scope))
+        let listed = Set((screenScopes + typeScopes + singleBlocks).map(\.scope))
         return draft.scopesInFile.filter { !listed.contains($0) }
     }
 
@@ -672,7 +688,8 @@ struct ThemeStudioView: View {
     }
 
     private func updatePreviewScreen() {
-        if case let .screen(id) = scope, id == .usage || id == .dashboard {
+        store.previewScope = scope
+        if case let .screen(id) = scope, ThemeScreenID.panel.contains(id) {
             store.previewScreen = id
         } else {
             store.previewScreen = nil

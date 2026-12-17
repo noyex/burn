@@ -425,6 +425,39 @@ export interface ThemeState {
   look: ThemeLook;
 }
 
+export type ProxyProvider = Exclude<ProviderId, "cursor">;
+
+export interface ProxyAccount {
+  key: string;
+  label: string;
+  provider: ProxyProvider;
+  status: string;
+  disabled: boolean;
+  requiresSignIn: boolean;
+  priority: number | null;
+  weight: number | null;
+}
+
+export type ProxyConnectionStatus =
+  | "connected"
+  | "notRunning"
+  | "starting"
+  | "needsKey"
+  | "keyRejected"
+  | "locked"
+  | "managementOff"
+  | "error";
+
+export interface ProxyView {
+  endpoint: string | null;
+  status: ProxyConnectionStatus;
+  version: string | null;
+  message: string | null;
+  accounts: ProxyAccount[];
+  otherAccounts: number;
+  managed: boolean;
+}
+
 export interface Snapshot {
   connected: ProviderId[];
   limits: Partial<Record<ProviderId, LimitState>>;
@@ -440,6 +473,8 @@ export interface Snapshot {
   shelf: ShelfItem[];
   settings: Settings;
   theme: ThemeState;
+  /** Cached CLIProxyAPI state reported by the host without extra polling. */
+  proxy?: ProxyView | null;
   /** Whether Windows starts Burn at login. */
   launchAtLogin: boolean;
   version: string;

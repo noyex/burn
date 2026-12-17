@@ -315,6 +315,7 @@ struct LayoutEditorPreviewHost: View {
     var data: LayoutPreviewData = .standard
 
     @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var panelTheme
 
     var body: some View {
         LayoutWorkspaceView(model: model) { context in
@@ -324,7 +325,7 @@ struct LayoutEditorPreviewHost: View {
         }
         .padding(14)
         .frame(width: (width ?? model.panelWidth) + 28, alignment: .top)
-        .background(Theme(scheme).base)
+        .background(panelTheme.base)
         .hoverTipHost()
     }
 }

@@ -57,6 +57,8 @@ fn main() {
     let themes = Themes::new(&paths);
     let proxy = proxy::Proxy::new(&paths);
     let model = Model::with_account_sources(paths, vec![proxy.source()]);
+    let cached_proxy = proxy.clone();
+    model.set_proxy_reader(Box::new(move || cached_proxy.cached_view()));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

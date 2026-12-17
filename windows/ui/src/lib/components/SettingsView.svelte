@@ -35,6 +35,7 @@
     type PanelOrder,
     type BarConfig,
     type ProviderId,
+    type ProxyView,
     type Settings,
     type Snapshot,
     type ThemeLook,
@@ -61,6 +62,7 @@
     pickingAccounts = $bindable(false),
     showingProxy = $bindable(false),
     onProxyLogin,
+    onProxyView,
     selectedTheme,
     scopeCatalog,
     commit,
@@ -83,6 +85,7 @@
     pickingAccounts: boolean;
     showingProxy: boolean;
     onProxyLogin: (on: boolean) => void;
+    onProxyView?: (view: ProxyView) => void;
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
     /** Friendly screen/widget options from the live layout for Theme Studio scopes. */
@@ -174,7 +177,7 @@
   {:else if pickingAccounts}
     <AccountSettingsView {snap} onSave={onAccountSettings} onBack={() => (pickingAccounts = false)} />
   {:else if showingProxy}
-    <ProxySettingsView onBack={() => (showingProxy = false)} onLogin={onProxyLogin} />
+    <ProxySettingsView onBack={() => (showingProxy = false)} onLogin={onProxyLogin} onView={onProxyView} />
   {:else if provider}
     {@const p = provider}
     {@const main = windowOptions(windowsOf(p), cardWindowId(s, p))}

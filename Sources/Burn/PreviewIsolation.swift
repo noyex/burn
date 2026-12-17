@@ -337,7 +337,7 @@ enum PreviewRuntime {
             let usage: [Period: UsageSummary]
             switch config.dataset {
             case .layout:
-                settings.setAccountSettings(PanelLayoutDemo.defaultAccountSettings)
+                settings.setAccountSettings(PanelLayoutDemo.accountSettings(includingProxyGroup: config.proxyDemoState != nil))
                 sources = [proxyController.accountSource()] + PanelLayoutDemo.sources(now: now)
                 usage = PanelLayoutDemo.usage(now: now)
                 PanelLayoutDemo.writeScreenshots(to: shelfDirectory)
@@ -368,6 +368,12 @@ enum PreviewRuntime {
             let store = AccountStore(sources: sources)
             let system = PanelLayoutDemo.makePinnedSystemMonitor()
 
+            // Finish discovery before AppModel installs the proxy's background refresh callback.
+            if config.proxyDemoState != nil {
+                await proxyController.refresh()
+            }
+            await store.refresh()
+
             let model = AppModel(
                 accounts: store,
                 settings: settings,
@@ -380,10 +386,6 @@ enum PreviewRuntime {
 
             themeStore.onChange = { [weak model] in model?.settingsChanged() }
             model.shelf.start(capturing: false)
-            if config.proxyDemoState != nil {
-                await proxyController.refresh()
-            }
-            await store.refresh()
 
             if config.dataset == .layout {
                 if config.customBar { model.customizeBar() }
