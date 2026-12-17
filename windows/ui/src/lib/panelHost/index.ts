@@ -25,9 +25,12 @@ export {
   resolveProfileThemeId,
   summarizeWidgetForClipboard,
   syncSettingsChangeToDocument,
+  type ExternalMetricColumn,
   type ExternalMetricReading,
+  type ExternalMetricRow,
   type PanelExternalDataProvider,
 } from "./catalog";
 
 export { default as PanelWidgetRenderer } from "./PanelWidgetRenderer.svelte";
 export { default as PanelWorkspaceHost } from "./PanelWorkspaceHost.svelte";
+export { default as SystemMetricCard } from "./SystemMetricCard.svelte";

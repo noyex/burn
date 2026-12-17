@@ -35,6 +35,7 @@
   import ProviderBlock from "../components/ProviderBlock.svelte";
   import ScopedTheme from "../components/ScopedTheme.svelte";
   import SpendBlock from "../components/SpendBlock.svelte";
+  import SystemMetricCard from "./SystemMetricCard.svelte";
   import {
     isKnownGroupLayout,
     mapAccountIconToLayoutIcon,
@@ -346,21 +347,8 @@
         <span class="muted">{snap.usageError ?? "No token usage recorded for this period"}</span>
       {/if}
     </div>
-  {:else if ctx.widget.source.domain === "system" && !externalSystemReading}
-    <div
-      class="block status-card telemetry-empty"
-      style:--fill="var(--{ctx.surfaceToken})"
-      style:--ink={ctx.usesInkVar ? `var(--${ctx.surfaceToken}-ink)` : "var(--text)"}
-      data-telemetry-unavailable="system"
-    >
-      <BlockArt fill={ctx.surfaceToken} />
-      <div class="status-head">
-        <LayoutGlyph name={ctx.display.icon ?? "cpu"} size={13} />
-        <strong>{customTitle ?? ctx.widget.title ?? "System"}</strong>
-      </div>
-      <div class="telemetry-val tabular">--</div>
-      <span class="muted wrap">Not connected</span>
-    </div>
+  {:else if ctx.widget.source.domain === "system"}
+    <SystemMetricCard {ctx} reading={externalSystemReading} title={customTitle ?? ctx.widget.title} />
   {:else if ctx.widget.source.domain === "proxy" && !externalProxyReading}
     <div
       class="block status-card telemetry-empty"

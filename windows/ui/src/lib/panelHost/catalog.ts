@@ -55,14 +55,37 @@ import {
 } from "../types";
 import { canonicalAccountWidgetId, canonicalGroupWidgetId, friendlyWidgetLabel } from "./scopes";
 
+export interface ExternalMetricColumn {
+  id: string;
+  label: string;
+  value: string;
+  unit?: string;
+  progress?: number;
+  status?: "normal" | "warn" | "full";
+  available: boolean;
+}
+
+export interface ExternalMetricRow {
+  id: string;
+  label: string;
+  value: string;
+  meta?: string;
+  tone?: "primary" | "secondary";
+}
+
 export interface ExternalMetricReading {
   primaryValue: string;
+  primaryUnit?: string;
   primaryLabel: string;
   secondaryValue?: string;
   badge?: string;
   progress?: number;
   sparkline?: readonly number[];
   status?: "normal" | "warn" | "full";
+  columns?: readonly ExternalMetricColumn[];
+  rows?: readonly ExternalMetricRow[];
+  tooltip?: string;
+  available?: boolean;
 }
 
 /**
@@ -393,46 +416,82 @@ export function buildLivePanelCatalog(
     },
   );
 
-  // 5. System & Proxy integration slots (no fake metrics unless hostData provides them)
+  // 5. Native Windows System telemetry sources & Proxy integration slot
   sources.push(
     {
       domain: "system",
       targetId: "overview",
       label: "System Overview",
-      description: "CPU, memory, and disk telemetry slot",
+      description: "Live CPU, memory, and disk summary",
       defaultIcon: "cpu",
       defaultSurfaceToken: "neutral",
       metrics: [
         { id: "cpu,memory,disk", label: "CPU + Memory + Disk" },
         { id: "cpu,memory", label: "CPU + Memory" },
+        { id: "memory,disk", label: "Memory + Disk" },
+        { id: "cpu,memory,disk,network", label: "CPU + Memory + Disk + Network" },
+      ],
+    },
+    {
+      domain: "system",
+      targetId: "disk",
+      label: "Disk",
+      description: "System drive free and used space",
+      defaultIcon: "disk",
+      defaultSurfaceToken: "mono",
+      metrics: [
+        { id: "free", label: "Free space" },
+        { id: "used", label: "Used space %" },
       ],
     },
     {
       domain: "system",
       targetId: "cpu",
       label: "CPU",
-      description: "Processor load telemetry slot",
+      description: "Live processor load and sparkline",
       defaultIcon: "cpu",
-      defaultSurfaceToken: "neutral",
+      defaultSurfaceToken: "accent",
       metrics: [{ id: "utilization", label: "Utilization %" }],
     },
     {
       domain: "system",
       targetId: "memory",
       label: "Memory",
-      description: "RAM telemetry slot",
+      description: "Physical RAM in use",
       defaultIcon: "memory",
-      defaultSurfaceToken: "neutral",
-      metrics: [{ id: "used", label: "Used RAM %" }],
+      defaultSurfaceToken: "lavender",
+      metrics: [{ id: "used", label: "In use" }],
     },
     {
       domain: "system",
-      targetId: "disk",
-      label: "Disk",
-      description: "Storage telemetry slot",
-      defaultIcon: "disk",
+      targetId: "battery",
+      label: "Battery",
+      description: "Charge, power state, and health where present",
+      defaultIcon: "bolt",
+      defaultSurfaceToken: "sky",
+      metrics: [{ id: "charge", label: "Charge %" }],
+    },
+    {
+      domain: "system",
+      targetId: "network",
+      label: "Network",
+      description: "Live Ethernet and Wi-Fi throughput",
+      defaultIcon: "network",
+      defaultSurfaceToken: "coral",
+      metrics: [{ id: "throughput", label: "Down & up rate" }],
+    },
+    {
+      domain: "system",
+      targetId: "apps",
+      label: "Top Apps",
+      description: "Busiest apps by memory (names only)",
+      defaultIcon: "layers",
       defaultSurfaceToken: "neutral",
-      metrics: [{ id: "used", label: "Used space %" }],
+      metrics: [
+        { id: "4", label: "Top 4 apps" },
+        { id: "6", label: "Top 6 apps" },
+        { id: "8", label: "Top 8 apps" },
+      ],
     },
     {
       domain: "proxy",
@@ -463,23 +522,35 @@ export function buildLivePanelCatalog(
       category: "System & Proxy",
       kind: "resourceOverview",
       title: "System",
-      description: "Host CPU, memory, and disk summary slot",
+      description: "Live host CPU, memory, and disk summary",
       icon: "cpu",
       surfaceToken: "neutral",
       source: { domain: "system", targetId: "overview", scope: "cpu,memory,disk" },
       defaultSize: { w: 12, h: 2 },
-      tags: ["system", "cpu", "memory", "disk"],
+      tags: ["system", "cpu", "memory", "disk", "dashboard"],
+    },
+    {
+      id: "tpl-system-disk",
+      category: "System & Proxy",
+      kind: "resourceMetric",
+      title: "Disk",
+      description: "System drive free space and usage",
+      icon: "disk",
+      surfaceToken: "mono",
+      source: { domain: "system", targetId: "disk", scope: "free" },
+      defaultSize: { w: 12, h: 2 },
+      tags: ["disk", "storage", "system"],
     },
     {
       id: "tpl-system-cpu",
       category: "System & Proxy",
       kind: "resourceMetric",
       title: "CPU",
-      description: "Processor telemetry slot",
+      description: "Processor load with live sparkline",
       icon: "cpu",
-      surfaceToken: "neutral",
+      surfaceToken: "accent",
       source: { domain: "system", targetId: "cpu", scope: "utilization" },
-      defaultSize: { w: 4, h: 2 },
+      defaultSize: { w: 6, h: 2 },
       tags: ["cpu", "system"],
     },
     {
@@ -487,24 +558,48 @@ export function buildLivePanelCatalog(
       category: "System & Proxy",
       kind: "resourceMetric",
       title: "Memory",
-      description: "RAM telemetry slot",
+      description: "Physical RAM in use",
       icon: "memory",
-      surfaceToken: "neutral",
+      surfaceToken: "lavender",
       source: { domain: "system", targetId: "memory", scope: "used" },
-      defaultSize: { w: 4, h: 2 },
+      defaultSize: { w: 6, h: 2 },
       tags: ["memory", "ram", "system"],
     },
     {
-      id: "tpl-system-disk",
+      id: "tpl-system-battery",
       category: "System & Proxy",
       kind: "resourceMetric",
-      title: "Disk",
-      description: "Storage telemetry slot",
-      icon: "disk",
+      title: "Battery",
+      description: "Battery charge, time remaining, and health",
+      icon: "bolt",
+      surfaceToken: "sky",
+      source: { domain: "system", targetId: "battery", scope: "charge" },
+      defaultSize: { w: 6, h: 2 },
+      tags: ["battery", "power", "system"],
+    },
+    {
+      id: "tpl-system-network",
+      category: "System & Proxy",
+      kind: "resourceMetric",
+      title: "Network",
+      description: "Live download and upload throughput",
+      icon: "network",
+      surfaceToken: "coral",
+      source: { domain: "system", targetId: "network", scope: "throughput" },
+      defaultSize: { w: 6, h: 2 },
+      tags: ["network", "bandwidth", "throughput", "system"],
+    },
+    {
+      id: "tpl-system-apps",
+      category: "System & Proxy",
+      kind: "resourceOverview",
+      title: "Using most memory",
+      description: "Busiest apps by memory (names only)",
+      icon: "layers",
       surfaceToken: "neutral",
-      source: { domain: "system", targetId: "disk", scope: "used" },
-      defaultSize: { w: 4, h: 2 },
-      tags: ["disk", "storage", "system"],
+      source: { domain: "system", targetId: "apps", scope: "4" },
+      defaultSize: { w: 12, h: 3 },
+      tags: ["apps", "processes", "memory", "system"],
     },
     {
       id: "tpl-proxy-status",
@@ -891,6 +986,20 @@ function buildLiveDashboardScreen(snap: Snapshot): LayoutScreen {
     }
   }
 
+  // Live system readings strip on Dashboard (mirrors Swift DashboardSystem).
+  widgets.push({
+    id: "w-dashboard-system",
+    kind: "resourceOverview",
+    title: "System",
+    source: { domain: "system", targetId: "overview", scope: "cpu,memory,disk" },
+    frame: { x: 0, y: cursorY, w: 12, h: 2 },
+    constraints: { minW: 4, minH: 1 },
+    hidden: false,
+    locked: false,
+    themeRef: { surfaceToken: "neutral" },
+  });
+  cursorY += 2;
+
   // Spend summary on Dashboard when spending is enabled.
   widgets.push({
     id: "w-dashboard-spend",
@@ -947,31 +1056,70 @@ function buildLiveSystemScreen(): LayoutScreen {
     grid: { columns: LAYOUT_GRID_COLUMNS, packing: "vertical", rowUnit: "standard" },
     widgets: [
       {
+        id: "w-system-disk",
+        kind: "resourceMetric",
+        title: "Disk",
+        source: { domain: "system", targetId: "disk", scope: "free" },
+        frame: { x: 0, y: 0, w: 12, h: 2 },
+        constraints: { minW: 4, minH: 1 },
+        hidden: false,
+        locked: false,
+        themeRef: { surfaceToken: "mono" },
+      },
+      {
         id: "w-system-cpu",
         kind: "resourceMetric",
         title: "CPU",
         source: { domain: "system", targetId: "cpu", scope: "utilization" },
-        frame: { x: 0, y: 0, w: 4, h: 2 },
+        frame: { x: 0, y: 2, w: 6, h: 2 },
+        constraints: { minW: 2, minH: 1 },
         hidden: false,
         locked: false,
+        themeRef: { surfaceToken: "accent" },
       },
       {
         id: "w-system-memory",
         kind: "resourceMetric",
         title: "Memory",
         source: { domain: "system", targetId: "memory", scope: "used" },
-        frame: { x: 4, y: 0, w: 4, h: 2 },
+        frame: { x: 6, y: 2, w: 6, h: 2 },
+        constraints: { minW: 2, minH: 1 },
         hidden: false,
         locked: false,
+        themeRef: { surfaceToken: "lavender" },
       },
       {
-        id: "w-system-disk",
+        id: "w-system-battery",
         kind: "resourceMetric",
-        title: "Disk",
-        source: { domain: "system", targetId: "disk", scope: "used" },
-        frame: { x: 8, y: 0, w: 4, h: 2 },
+        title: "Battery",
+        source: { domain: "system", targetId: "battery", scope: "charge" },
+        frame: { x: 0, y: 4, w: 6, h: 2 },
+        constraints: { minW: 2, minH: 1 },
         hidden: false,
         locked: false,
+        themeRef: { surfaceToken: "sky" },
+      },
+      {
+        id: "w-system-network",
+        kind: "resourceMetric",
+        title: "Network",
+        source: { domain: "system", targetId: "network", scope: "throughput" },
+        frame: { x: 6, y: 4, w: 6, h: 2 },
+        constraints: { minW: 2, minH: 1 },
+        hidden: false,
+        locked: false,
+        themeRef: { surfaceToken: "coral" },
+      },
+      {
+        id: "w-system-apps",
+        kind: "resourceOverview",
+        title: "Using most memory",
+        source: { domain: "system", targetId: "apps", scope: "4" },
+        frame: { x: 0, y: 6, w: 12, h: 3 },
+        constraints: { minW: 4, minH: 2 },
+        hidden: false,
+        locked: false,
+        themeRef: { surfaceToken: "neutral" },
       },
     ],
     groups: [],

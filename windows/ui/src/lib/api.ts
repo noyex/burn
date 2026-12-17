@@ -15,6 +15,7 @@ import type {
   ThemeScopeContext,
   ThemeStudioMeta,
 } from "./types";
+import type { SystemRequest, SystemSnapshot } from "./systemMetrics";
 import {
   demoDuplicateTheme,
   demoPreviewThemeJson,
@@ -138,5 +139,10 @@ export const shelfDelete = (paths?: string[]) => call("shelf_delete", paths ? { 
 /** Copies an image of the current period's spend. Resolves whether it worked. */
 /** Copies an image of `period`'s spend (the one on screen, even before its numbers arrive). */
 export const shareCopy = (period: Period) => ask<boolean>("share_copy", { period }, true);
+/** Samples only the requested Windows system metrics while the panel is open; returns null outside Tauri. */
+export const sampleSystem = (request: SystemRequest) =>
+  ask<SystemSnapshot | null>("sample_system", { request }, null);
+/** Resets Windows rate-counter baselines when system widgets stop sampling. */
+export const resetSystemMetrics = () => call("reset_system_metrics");
 /** URL the webview can load a local file from (the shelf folder is allowed by the asset protocol). */
 export const fileUrl = (path: string) => convertFileSrc(path);

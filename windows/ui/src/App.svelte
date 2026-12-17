@@ -42,6 +42,8 @@
   } from "./lib/panelHost";
   import { setPatternsActive } from "./lib/patternCanvas";
   import { setShelfExpanded, setTab } from "./lib/settings";
+  import { computeSystemRequest } from "./lib/systemMetrics";
+  import { createReactiveSystemMetrics } from "./lib/systemMetricsStore.svelte";
   import { applyTheme } from "./lib/theme.svelte";
   import { tip } from "./lib/tip.svelte";
   import type {
@@ -61,8 +63,13 @@
 
   let snap = $state<Snapshot | null>(null);
   let controller = $state<LayoutEditorController | null>(null);
+  /** True while the panel window is open; drives on-demand system sampling. */
+  let panelOpen = $state(false);
   /** False while the panel is closed, so the content animates in on every open. */
   let visible = $state(false);
+  /** Shared on-demand Windows system metrics sampler connected via PanelExternalDataProvider. */
+  const systemMetrics = createReactiveSystemMetrics();
+  const hostData = systemMetrics.asProvider();
   let root: HTMLDivElement | undefined = $state();
   let content: HTMLDivElement | undefined = $state();
   let view = $state<"workspace" | "settings">("workspace");
@@ -126,7 +133,7 @@
       controller.reconcileDocument((doc) =>
         reconcileSnapshotWithDocument(syncSettingsChangeToDocument(doc, prev, next), snap!),
       );
-      controller.setCatalog(buildLivePanelCatalog(snap, controller.document));
+      controller.setCatalog(buildLivePanelCatalog(snap, controller.document, hostData));
     }
   }
 
@@ -140,7 +147,7 @@
     snap = updated;
     if (controller) {
       controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, updated));
-      controller.setCatalog(buildLivePanelCatalog(updated, controller.document));
+      controller.setCatalog(buildLivePanelCatalog(updated, controller.document, hostData));
     }
   }
 
@@ -267,6 +274,12 @@
     if (lookKey) applyTheme(JSON.parse(lookKey), appearance.dark);
   });
 
+  // Only sample native system metrics while the panel is open and the active screen shows visible system widgets.
+  $effect(() => {
+    const activeVisible = panelOpen && (view === "workspace" || previewShown);
+    systemMetrics.setRequest(computeSystemRequest(controller?.activeScreen, activeVisible));
+  });
+
   function launchAtLogin(on: boolean) {
     if (!snap) return;
     snap = { ...snap, launchAtLogin: on };
@@ -352,7 +365,7 @@
       baselineDocument: baseline,
       initialPreferences: initialPrefs,
       persistence: adapter,
-      catalog: buildLivePanelCatalog(initialSnap, initialDocument),
+      catalog: buildLivePanelCatalog(initialSnap, initialDocument, hostData),
       onChange: () => {
         syncActiveTabSetting(ctrl);
       },
@@ -376,18 +389,21 @@
         snap = s;
         if (controller) {
           controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
-          controller.setCatalog(buildLivePanelCatalog(s, controller.document));
+          controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
         }
       });
 
       await onPanel(
         () => {
           clock.now = Date.now();
+          panelOpen = true;
           setPatternsActive(true);
           visible = false;
           requestAnimationFrame(() => requestAnimationFrame(() => (visible = true)));
         },
         () => {
+          panelOpen = false;
+          systemMetrics.stop();
           setPatternsActive(false);
           visible = false;
           // Close editing/settings cleanly while preserving the active profile & screen layout.
@@ -438,6 +454,8 @@
     window.addEventListener("keydown", onKey);
     return () => {
       cancelled = true;
+      panelOpen = false;
+      systemMetrics.stop();
       clearTimeout(clearTimer);
       clearTimeout(copiedTimer);
       clearTimeout(toastTimer);
@@ -489,6 +507,7 @@
                 <PanelWorkspaceHost
                   {controller}
                   {snap}
+                  {hostData}
                   {selection}
                   shelfWidth={previewWidth}
                   previewOnly={true}
@@ -507,6 +526,7 @@
             <PanelWorkspaceHost
               {controller}
               {snap}
+              {hostData}
               {selection}
               shelfWidth={workspaceWidth}
               onPeriod={choosePeriod}

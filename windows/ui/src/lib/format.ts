@@ -80,3 +80,49 @@ export function bucketTitle(start: number, unit: "hour" | "day" | "week"): strin
       return `Week of ${dayMonth(d)}`;
   }
 }
+
+/** Splits byte count into `[number, unit]` matching `Format.swift` (`bytesParts`). */
+export function bytesParts(v: number, base = 1000): [string, string] {
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = Math.max(0, v) / base;
+  let i = 0;
+  const shown = (x: number) => (x < 9.95 ? Math.round(x * 10) / 10 : Math.round(x));
+  while (i < units.length - 1 && shown(value) >= base) {
+    value /= base;
+    i += 1;
+  }
+  const r = shown(value);
+  const text = r < 10 && Math.round(r) !== r ? r.toFixed(1) : String(Math.round(r));
+  return [text, units[i]];
+}
+
+/** Decimal units like Explorer/Finder: "182 GB", "8.4 GB", "1.2 TB", "640 MB". */
+export function bytes(v: number): string {
+  const [num, unit] = bytesParts(v, 1000);
+  return `${num} ${unit}`;
+}
+
+/** Binary units for RAM: 32 GiB reads "32 GB". */
+export function memoryParts(v: number): [string, string] {
+  return bytesParts(v, 1024);
+}
+
+export function memory(v: number): string {
+  const [num, unit] = memoryParts(v);
+  return `${num} ${unit}`;
+}
+
+/** "4.2 MB/s", "210 KB/s", "0 KB/s". */
+export function rate(bytesPerSecond: number): string {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond < 1000) return "0 KB/s";
+  return `${bytes(Math.floor(bytesPerSecond))}/s`;
+}
+
+/** "4h 10m", "45m". */
+export function minutes(m: number): string {
+  const rounded = Math.max(0, Math.round(m));
+  if (rounded < 60) return `${rounded}m`;
+  const h = Math.floor(rounded / 60);
+  const rem = rounded % 60;
+  return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
+}

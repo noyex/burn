@@ -329,8 +329,27 @@ describe("panelHost migration, scopes, accounts, and persistence", () => {
   it("uses real data only (no fake System or Proxy metrics) and syncs SettingsView changes safely", () => {
     const snap = demoSnapshot(null);
     const initial = createInitialPanelDocument(snap);
+    const dashboardScreen = initial.profiles[0].screens.find((s) => s.id === "screen-dashboard")!;
     const systemScreen = initial.profiles[0].screens.find((s) => s.id === "screen-system")!;
     const cpuWidget = systemScreen.widgets.find((w) => w.id === "w-system-cpu")!;
+
+    // Dashboard includes real System overview tile, and System screen includes all 6 live widgets.
+    expect(dashboardScreen.widgets.some((w) => w.id === "w-dashboard-system" && w.source.targetId === "overview")).toBe(
+      true,
+    );
+    expect(systemScreen.widgets.map((w) => w.id)).toEqual([
+      "w-system-disk",
+      "w-system-cpu",
+      "w-system-memory",
+      "w-system-battery",
+      "w-system-network",
+      "w-system-apps",
+    ]);
+
+    // Live catalog exposes all native system sources and keeps CLI Proxy honest/unwired.
+    const catalog = buildLivePanelCatalog(snap, initial);
+    const sysTargets = catalog.sources.filter((s) => s.domain === "system").map((s) => s.targetId);
+    expect(sysTargets).toEqual(["overview", "disk", "cpu", "memory", "battery", "network", "apps"]);
 
     // Without an external provider, System & Proxy return honest unavailable states, never fake percentages.
     const noProviderDatum = resolveLiveWidgetDatum(cpuWidget, snap);
