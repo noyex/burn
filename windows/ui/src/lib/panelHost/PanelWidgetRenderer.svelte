@@ -229,7 +229,23 @@
       </div>
     {/if}
   {:else if ctx.widget.kind === "accountCard" || ctx.widget.source.domain === "account"}
-    {#if effectiveAccount}
+    {#if effectiveAccount?.main}
+      <!-- One account reads like a provider card: big number, meter, sized by its cell. -->
+      {@const provider = effectiveAccount.snapshot.account.provider}
+      {@const pref = snap.settings.accountSettings.preferences[effectiveAccount.snapshot.account.id]}
+      <ProviderBlock
+        {provider}
+        state={effectiveAccount.snapshot.state}
+        primary={effectiveAccount.main}
+        size={providerCardSize}
+        color={effectiveAccount.color}
+        surfaceOverride={hasExplicitSurface ? ctx.surfaceToken : undefined}
+        usesInkVar={ctx.usesInkVar}
+        hidden={pref?.hiddenCardWindows ?? hiddenCardWindows(snap.settings, provider)}
+        customTitle={customTitle ?? effectiveAccount.name}
+        inheritScope={true}
+      />
+    {:else if effectiveAccount}
       <AccountTile
         account={effectiveAccount}
         variant={ctx.frame.h <= 1 || ctx.display.density === "minimal" ? "compact" : "tile"}
