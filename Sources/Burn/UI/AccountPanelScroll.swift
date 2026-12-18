@@ -21,3 +21,8 @@ struct AccountPanelScroll<Content: View>: View {
         .padding(.vertical, -shadowPadding / 2)
     }
 }
+
+extension EnvironmentValues {
+    /// Tallest a page's scrolling body may be so its header stays on screen, from the panel's height.
+    @Entry var panelBodyMaxHeight: CGFloat = 640
+}

@@ -24,6 +24,7 @@ struct CLIProxySettingsView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
 
     private var theme: Theme { Theme(scheme) }
     private static let ttlOptions = ["15m", "30m", "1h", "2h", "6h"]
@@ -36,13 +37,7 @@ struct CLIProxySettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Bento.gap) {
             header
-            ViewThatFits(in: .vertical) {
-                content
-                ScrollView(.vertical, showsIndicators: false) {
-                    content
-                }
-                .frame(height: 580)
-            }
+            AccountPanelScroll(maxHeight: min(580, maxBodyHeight)) { content }
         }
         .onAppear {
             addressInput = controller.endpoint?.description ?? "127.0.0.1:\(CLIProxyEndpoint.defaultPort)"

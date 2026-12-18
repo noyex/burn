@@ -13,6 +13,7 @@ struct AccountManagementView: View {
 
     @State private var page: Page?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
 
     private var theme: Theme { Theme(scheme) }
     private var inventory: [AccountTileMember] {
@@ -32,7 +33,7 @@ struct AccountManagementView: View {
             let inventory = inventory
             VStack(alignment: .leading, spacing: Bento.gap) {
                 AccountSettingsHeader(title: provider.map { "\($0.name) accounts" } ?? "Accounts & groups", onBack: onBack)
-                AccountPanelScroll(maxHeight: 470) {
+                AccountPanelScroll(maxHeight: min(470, maxBodyHeight)) {
                     VStack(alignment: .leading, spacing: Bento.gap) {
                         if provider == nil { groups }
                         SettingsSectionTitle("ACCOUNTS")
@@ -102,6 +103,7 @@ private struct AccountGroupEditor: View {
     let onBack: () -> Void
     @State private var draft: AccountGroup
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
 
     init(model: AppModel, group: AccountGroup, onBack: @escaping () -> Void) {
         self.model = model
@@ -124,7 +126,7 @@ private struct AccountGroupEditor: View {
                                   saveDisabled: name.isEmpty || draft.accountIDs.isEmpty) {
                 save()
             }
-            AccountPanelScroll(maxHeight: 470) {
+            AccountPanelScroll(maxHeight: min(470, maxBodyHeight)) {
                 VStack(alignment: .leading, spacing: Bento.gap) {
                     AccountSettingsRows {
                         AccountAppearanceRows(name: $draft.name, color: $draft.color, icon: $draft.icon, namePrompt: "Group name")
@@ -208,6 +210,7 @@ private struct AccountEditor: View {
     let onBack: () -> Void
     @State private var draft: AccountPreferences
     @State private var name: String
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
 
     init(model: AppModel, member: AccountTileMember, onBack: @escaping () -> Void) {
         self.model = model
@@ -221,6 +224,7 @@ private struct AccountEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Bento.gap) {
             AccountSettingsHeader(title: member.name, onBack: onBack, onSave: save)
+            AccountPanelScroll(maxHeight: maxBodyHeight) {
             AccountSettingsRows {
                 AccountAppearanceRows(name: $name, color: $draft.color, icon: $draft.icon, namePrompt: "Account name")
                 Divider()
@@ -243,6 +247,7 @@ private struct AccountEditor: View {
                         .labelsHidden().controlSize(.small).fixedSize()
                     }
                 }
+            }
             }
         }
     }
