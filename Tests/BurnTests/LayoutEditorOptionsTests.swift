@@ -45,6 +45,20 @@ struct LayoutEditorOptionsTests {
         #expect(LayoutStyleToken(surfaceToken: "made-up") == .neutral)
     }
 
+    @Test func limitWidgetsExcludeBarAndRingDisplayStyles() {
+        let catalog = LayoutWidgetCatalog.standard()
+        for kind in [LayoutWidgetKind.providerCard, .providerTile, .accountCard, .accountGroupSummary] {
+            let styles = catalog.displayStyles(for: kind)
+            #expect(!styles.contains(.bar), "\(kind) must not offer bar display")
+            #expect(!styles.contains(.ring), "\(kind) must not offer ring display")
+        }
+        #expect(catalog.displayStyles(for: .resourceMetric).contains(.bar))
+        #expect(catalog.displayStyles(for: .resourceMetric).contains(.ring))
+        for kind in [LayoutWidgetKind.resourceOverview, .proxyStatus] {
+            #expect(catalog.displayStyles(for: kind).contains(.bar), "\(kind) keeps bar display")
+        }
+    }
+
     @Test func standardCatalogIsSearchableAndEveryItemFits() throws {
         let catalog = LayoutWidgetCatalog.standard(accounts: [.init(id: "claude-work", name: "Work", provider: "claude")])
         #expect(Set(catalog.items.map(\.id)).count == catalog.items.count)
