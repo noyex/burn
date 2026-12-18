@@ -22,7 +22,12 @@ struct PanelLayoutWidget: View {
             }
         case .accountCard, .accountGroupSummary:
             if let tile = app.layoutAccountTile(for: source) {
-                AccountTileView(tile: tile, layout: context)
+                if case .account(let member) = tile.content {
+                    // One account reads like a provider card: big number, meter, fits the cell's size.
+                    PanelRateWidget(context: context.colored(member.color), member: member)
+                } else {
+                    AccountTileView(tile: tile, layout: context)
+                }
             } else if source.domain == .provider, let provider = ProviderID(rawValue: source.targetId) {
                 PanelRateWidget(context: context, member: app.layoutProviderMember(provider, widget: widget))
             } else {
@@ -114,6 +119,18 @@ extension AppModel {
         case .resourceOverview, .toolLauncher, .custom:
             return nil
         }
+    }
+}
+
+extension LayoutWidgetContext {
+    /// Paints the widget in an account's color unless the user gave the widget its own style.
+    func colored(_ color: CardColor?) -> LayoutWidgetContext {
+        guard widget.themeRef?.surfaceToken == nil, let color else { return self }
+        var widget = widget
+        widget.themeRef = LayoutThemeReference(themeId: widget.themeRef?.themeId, appearance: widget.themeRef?.appearance,
+                                               surfaceToken: color.rawValue)
+        return LayoutWidgetContext(widget: widget, catalog: catalog, size: size, columns: columns, rows: rows,
+                                   isEditing: isEditing)
     }
 }
 
