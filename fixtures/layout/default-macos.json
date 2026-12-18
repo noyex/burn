@@ -1,0 +1,355 @@
+{
+  "activeProfileId": "profile-default",
+  "documentId": "layout-macos-default",
+  "profiles": [
+    {
+      "activeScreenId": "screen-dashboard",
+      "id": "profile-default",
+      "name": "Default",
+      "screens": [
+        {
+          "builtInRole": "dashboard",
+          "grid": {
+            "columns": 12,
+            "packing": "vertical",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "square.grid.2x2",
+          "id": "screen-dashboard",
+          "kind": "grid",
+          "name": "Dashboard",
+          "widgets": [
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-dashboard-provider-claude",
+              "kind": "providerTile",
+              "locked": false,
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "claude"
+              },
+              "themeRef": {
+                "surfaceToken": "coral"
+              },
+              "title": "Claude"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 6,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-dashboard-provider-codex",
+              "kind": "providerTile",
+              "locked": false,
+              "source": {
+                "domain": "provider",
+                "scope": "highest",
+                "targetId": "codex"
+              },
+              "themeRef": {
+                "surfaceToken": "mono"
+              },
+              "title": "Codex"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 2
+              },
+              "hidden": false,
+              "id": "w-dashboard-provider-cursor",
+              "kind": "providerTile",
+              "locked": false,
+              "source": {
+                "domain": "provider",
+                "scope": "total",
+                "targetId": "cursor"
+              },
+              "themeRef": {
+                "surfaceToken": "lavender"
+              },
+              "title": "Cursor"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 6,
+                "y": 2
+              },
+              "hidden": false,
+              "id": "w-dashboard-provider-antigravity",
+              "kind": "providerTile",
+              "locked": false,
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "antigravity"
+              },
+              "themeRef": {
+                "surfaceToken": "sky"
+              },
+              "title": "Antigravity"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 12,
+                "x": 0,
+                "y": 4
+              },
+              "hidden": false,
+              "id": "w-dashboard-system",
+              "kind": "resourceOverview",
+              "locked": false,
+              "options": {
+                "stats": [
+                  "cpu",
+                  "memory",
+                  "disk"
+                ]
+              },
+              "source": {
+                "domain": "system",
+                "scope": "cpu,memory,disk",
+                "targetId": "overview"
+              },
+              "title": "System"
+            }
+          ]
+        },
+        {
+          "builtInRole": "usage",
+          "grid": {
+            "columns": 12,
+            "packing": "vertical",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "gauge.with.dots.needle.50percent",
+          "id": "screen-usage",
+          "kind": "grid",
+          "name": "Usage",
+          "widgets": [
+            {
+              "frame": {
+                "h": 3,
+                "w": 12,
+                "x": 0,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-usage-provider-claude",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "l"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "claude"
+              },
+              "themeRef": {
+                "surfaceToken": "coral"
+              },
+              "title": "Claude"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 3
+              },
+              "hidden": false,
+              "id": "w-usage-provider-codex",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "m"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "highest",
+                "targetId": "codex"
+              },
+              "themeRef": {
+                "surfaceToken": "mono"
+              },
+              "title": "Codex"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 6,
+                "y": 3
+              },
+              "hidden": false,
+              "id": "w-usage-provider-cursor",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "m"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "total",
+                "targetId": "cursor"
+              },
+              "themeRef": {
+                "surfaceToken": "lavender"
+              },
+              "title": "Cursor"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 5
+              },
+              "hidden": false,
+              "id": "w-usage-provider-antigravity",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "legacySize": "m"
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "antigravity"
+              },
+              "themeRef": {
+                "surfaceToken": "sky"
+              },
+              "title": "Antigravity"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 12,
+                "x": 0,
+                "y": 7
+              },
+              "hidden": false,
+              "id": "w-usage-spend",
+              "kind": "spendSummary",
+              "locked": false,
+              "source": {
+                "domain": "spend",
+                "scope": "today",
+                "targetId": "summary"
+              },
+              "title": "Spend"
+            }
+          ]
+        },
+        {
+          "builtInRole": "system",
+          "grid": {
+            "columns": 12,
+            "packing": "vertical",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "cpu",
+          "id": "screen-system",
+          "kind": "grid",
+          "name": "System",
+          "widgets": [
+            {
+              "frame": {
+                "h": 2,
+                "w": 4,
+                "x": 0,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-system-cpu",
+              "kind": "resourceMetric",
+              "locked": false,
+              "source": {
+                "domain": "system",
+                "targetId": "cpu"
+              },
+              "title": "CPU"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 4,
+                "x": 4,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-system-memory",
+              "kind": "resourceMetric",
+              "locked": false,
+              "source": {
+                "domain": "system",
+                "targetId": "memory"
+              },
+              "title": "Memory"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 4,
+                "x": 8,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-system-disk",
+              "kind": "resourceMetric",
+              "locked": false,
+              "source": {
+                "domain": "system",
+                "targetId": "disk"
+              },
+              "title": "Disk"
+            }
+          ]
+        },
+        {
+          "builtInRole": "shelf",
+          "grid": {
+            "columns": 12,
+            "packing": "none",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "photo.stack",
+          "id": "screen-shelf",
+          "kind": "shelf",
+          "name": "Shelf",
+          "shelf": {
+            "captureEnabled": true,
+            "compactColumns": 2,
+            "expanded": false,
+            "expandedColumns": 4,
+            "retentionDays": 7,
+            "showFooterActions": true
+          },
+          "widgets": []
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}

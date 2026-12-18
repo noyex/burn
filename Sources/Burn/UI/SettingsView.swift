@@ -7,6 +7,11 @@ struct SettingsView: View {
     let onArrange: () -> Void
     /// The theme page is open; the popover shows the panel next to it while it is.
     @Binding var pickingTheme: Bool
+    @Binding var managingAccounts: Bool
+    @Binding var showingProxy: Bool
+    @Binding var customizingBar: Bool
+    @Binding var showingBurnFiles: Bool
+    var maxBodyHeight: CGFloat = 640
     @State private var provider: ProviderID?
     @State private var draggedRow: ProviderID?
     @State private var dragStart = 0
@@ -21,8 +26,28 @@ struct SettingsView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if pickingTheme {
-                ThemeSettingsView {
+                ThemeSettingsView(burnFiles: model.burnFiles) {
                     withAnimation(.snappy(duration: 0.25)) { pickingTheme = false }
+                }
+                .transition(pageTransition)
+            } else if managingAccounts {
+                AccountManagementView(model: model) {
+                    withAnimation(.snappy(duration: 0.25)) { managingAccounts = false }
+                }
+                .transition(pageTransition)
+            } else if showingProxy {
+                CLIProxySettingsView(controller: model.proxy) {
+                    withAnimation(.snappy(duration: 0.25)) { showingProxy = false }
+                }
+                .transition(pageTransition)
+            } else if customizingBar {
+                MenuBarSettingsView(model: model, maxBodyHeight: maxBodyHeight) {
+                    withAnimation(.snappy(duration: 0.25)) { customizingBar = false }
+                }
+                .transition(pageTransition)
+            } else if showingBurnFiles {
+                BurnFilesView(model: model, maxBodyHeight: maxBodyHeight) {
+                    withAnimation(.snappy(duration: 0.25)) { showingBurnFiles = false }
                 }
                 .transition(pageTransition)
             } else if let provider {
@@ -49,7 +74,9 @@ struct SettingsView: View {
             }
             .padding(.bottom, 4)
 
-            SettingsSectionTitle("DASHBOARD")
+            AccountPanelScroll(maxHeight: maxBodyHeight) {
+                VStack(alignment: .leading, spacing: Bento.gap) {
+                    SettingsSectionTitle("DASHBOARD")
             SettingsGroup {
                 let order = model.orderedProviders
                 ForEach(Array(order.enumerated()), id: \.element) { i, p in
@@ -77,13 +104,45 @@ struct SettingsView: View {
             }
 
             SettingsSectionTitle("USAGE CARDS")
-            SettingsGroup { panelRows }
+            SettingsGroup {
+                panelRows
+                if model.supportsAccountManagement {
+                    Divider().opacity(0.6)
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) { managingAccounts = true }
+                    } label: {
+                        HStack {
+                            Text("Accounts & groups")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(theme.secondary)
+                        }
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
-            if !model.connected.isEmpty {
-                SettingsSectionTitle("MENU BAR")
-                SettingsGroup {
-                    ForEach(Array(model.connected.enumerated()), id: \.element) { i, p in
-                        if i > 0 { Divider().opacity(0.6) }
+            SettingsSectionTitle("MENU BAR")
+            SettingsGroup {
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { customizingBar = true }
+                } label: {
+                    HStack {
+                        Text("Layout and style")
+                        Spacer()
+                        Text(model.settings.barConfig.customized ? "Custom" : "Default").foregroundStyle(theme.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // The per-provider choices only apply until the bar is customized.
+                if !model.settings.barConfig.customized {
+                    ForEach(model.connected, id: \.self) { p in
+                        Divider().opacity(0.6)
                         menuBarRow(p)
                     }
                 }
@@ -106,12 +165,41 @@ struct SettingsView: View {
 
             SettingsGroup {
                 Button {
+                    withAnimation(.snappy(duration: 0.25)) { showingProxy = true }
+                } label: {
+                    HStack {
+                        Text("CLIProxyAPI")
+                        Spacer()
+                        Text(model.proxy.summary).foregroundStyle(theme.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            SettingsGroup {
+                Button {
                     withAnimation(.snappy(duration: 0.25)) { pickingTheme = true }
                 } label: {
                     HStack {
                         Text("Theme")
                         Spacer()
                         Text(ThemeStore.shared.selectedTitle).foregroundStyle(theme.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider().opacity(0.6)
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { showingBurnFiles = true }
+                } label: {
+                    HStack {
+                        Text("Import & export (.burn)")
+                        Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
                     }
                     .frame(height: 32)
@@ -126,8 +214,8 @@ struct SettingsView: View {
                     Text("Keep screenshots")
                     Spacer()
                     Picker("Keep screenshots", selection: Binding(
-                        get: { model.settings.shelfRetentionDays },
-                        set: { model.settings.shelfRetentionDays = $0; model.shelf.prune() })) {
+                        get: { model.shelfRetentionDays },
+                        set: { model.shelfRetentionDays = $0 })) {
                         Text("1 day").tag(1)
                         Text("7 days").tag(7)
                         Text("30 days").tag(30)
@@ -165,11 +253,47 @@ struct SettingsView: View {
             .font(.brand(11))
             .padding(.horizontal, 4)
             .padding(.top, 4)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var panelRows: some View {
+        // Once a layout exists the user can go back to the classic panel and return, both kept as they were.
+        if model.hasSavedLayout {
+            HStack {
+                Text("Panel")
+                Spacer()
+                PillSegmented(options: [true, false], selection: Binding(
+                    get: { model.layout != nil },
+                    set: { useLayout in
+                        withAnimation(.snappy(duration: 0.25)) {
+                            if useLayout { model.useLayoutPanel() } else { model.useClassicPanel() }
+                        }
+                    }), style: .segmented(theme), compact: true, accessibilityLabel: "Panel") { $0 ? "Layout" : "Classic" }
+            }
+            .frame(height: 32)
+            Divider().opacity(0.6)
+        }
+        // Card size presets and order belong to the classic panel; a layout places widgets itself.
+        if model.layout == nil {
+            classicPanelRows
+        }
+        Button(action: onArrange) {
+            HStack {
+                Text("Edit layout…")
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
+            }
+            .frame(height: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var classicPanelRows: some View {
         @Bindable var settings = model.settings
         HStack {
             Text("Layout")
@@ -192,16 +316,6 @@ struct SettingsView: View {
         }
         .frame(height: 32)
         Divider().opacity(0.6)
-        Button(action: onArrange) {
-            HStack {
-                Text("Arrange cards…")
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.secondary)
-            }
-            .frame(height: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func providerListRow(_ p: ProviderID) -> some View {

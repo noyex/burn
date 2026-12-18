@@ -32,7 +32,7 @@ jobs:
           BODY: ${{ github.event.pull_request.body }}
           NO_UI: ${{ contains(github.event.pull_request.labels.*.name, 'no-ui') }}
         run: |
-          files="$(gh pr diff "$PR" --repo "$REPO" --name-only)"
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')"
           ui_files="$(grep -E '^(Sources/Burn/UI/|Sources/Burn/Shelf/|assets/|docs/screenshot)' <<<"$files" || true)"
           if [[ -z "$ui_files" ]]; then
             echo "No UI files changed."

@@ -88,9 +88,12 @@ final class UsageDatabase: Sendable {
 
         var costs = [[ProviderID: Double]](repeating: [:], count: starts.count)
         var byProvider: [ProviderID: Double] = [:]
+        var tokensByProvider: [ProviderID: Int64] = [:]
+        var costByModel: [String: Double] = [:]
+        var tokensByModel: [String: Int64] = [:]
         var tokens: Int64 = 0
         var total = 0.0
-        let sql = "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output FROM usage WHERE ts_ms >= ? AND ts_ms < ?"
+        let sql = "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output, model FROM usage WHERE ts_ms >= ? AND ts_ms < ?"
         try query(db, sql, binds: [startsMs[0], Int64(end.timeIntervalSince1970 * 1000)]) { stmt in
             guard let c = sqlite3_column_text(stmt, 1), let p = ProviderID(rawValue: String(cString: c)) else { return }
             let ts = sqlite3_column_int64(stmt, 0)
@@ -104,11 +107,17 @@ final class UsageDatabase: Sendable {
             costs[lo][p, default: 0] += cost
             byProvider[p, default: 0] += cost
             total += cost
-            tokens += sqlite3_column_int64(stmt, 3)
+            let count = sqlite3_column_int64(stmt, 3)
+            let model = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? "Unknown model"
+            tokens += count
+            tokensByProvider[p, default: 0] += count
+            costByModel[model.isEmpty ? "Unknown model" : model, default: 0] += cost
+            tokensByModel[model.isEmpty ? "Unknown model" : model, default: 0] += count
         }
 
         let buckets = zip(starts, costs).map { UsageBucket(start: $0, cost: $1) }
-        return UsageSummary(period: period, cost: total, tokens: tokens, byProvider: byProvider, buckets: buckets, unit: unit)
+        return UsageSummary(period: period, cost: total, tokens: tokens, byProvider: byProvider, buckets: buckets, unit: unit,
+                            tokensByProvider: tokensByProvider, costByModel: costByModel, tokensByModel: tokensByModel)
     }
 
     private func query(_ db: OpaquePointer?, _ sql: String, binds: [Int64] = [], row: (OpaquePointer?) -> Void) throws {

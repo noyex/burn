@@ -1,6 +1,7 @@
 <!-- What the period's usage would have cost at API prices, on the accent block. -->
 <script lang="ts">
   import { bucketLabel, money, tokens } from "../format";
+  import { setThemeScope, useScopedTheme } from "../themeScope.svelte";
   import { tip } from "../tip.svelte";
   import { PERIODS, PERIOD_TITLE, PROVIDERS, PROVIDER_NAME, type Period, type UsageSummary } from "../types";
   import BlockArt from "./BlockArt.svelte";
@@ -13,17 +14,29 @@
     error,
     period,
     onPeriod,
-  }: { usage: UsageSummary | null; error: string | null; period: Period; onPeriod: (p: Period) => void } = $props();
+    customTitle,
+    inheritScope = false,
+  }: {
+    usage: UsageSummary | null;
+    error: string | null;
+    period: Period;
+    onPeriod: (p: Period) => void;
+    customTitle?: string;
+    inheritScope?: boolean;
+  } = $props();
+
+  setThemeScope(() => (inheritScope ? {} : { widgetType: "spend", widgetInstance: "spend" }));
+  const scoped = useScopedTheme();
 
   const split = $derived(
     usage ? PROVIDERS.filter((p) => (usage.byProvider[p] ?? 0) > 0).map((p) => `${PROVIDER_NAME[p]} ${money(usage.byProvider[p]!)}`) : [],
   );
 </script>
 
-<div class="block spend">
+<div class="block spend" style={scoped.style || undefined}>
   <BlockArt fill="accent" />
   <div class="top">
-    <span class="title" use:tip={"Estimated at API list prices"}>Spent</span>
+    <span class="title" use:tip={"Estimated at API list prices"}>{customTitle?.trim() || "Spent"}</span>
     <Segmented options={PERIODS} selected={period} label={(p) => PERIOD_TITLE[p]} onSelect={onPeriod} ariaLabel="Period" />
   </div>
   {#if usage}
@@ -34,13 +47,15 @@
     {#if split.length > 1}
       <div class="split tabular">{split.join(" · ")}</div>
     {/if}
-    {#key usage.period}
+    {#key `${usage.period}:${scoped.meters.chartStyle}`}
       <div class="chart"><SpendBars {usage} /></div>
     {/key}
-    <div class="axis">
-      <span>{bucketLabel(usage.buckets[0]?.start, usage.unit)}</span>
-      <span>{usage.period === "today" ? "now" : bucketLabel(usage.buckets.at(-1)?.start, usage.unit)}</span>
-    </div>
+    {#if scoped.meters.showLabels}
+      <div class="axis">
+        <span>{bucketLabel(usage.buckets[0]?.start, usage.unit)}</span>
+        <span>{usage.period === "today" ? "now" : bucketLabel(usage.buckets.at(-1)?.start, usage.unit)}</span>
+      </div>
+    {/if}
   {:else if error}
     <div class="error">{error}</div>
   {:else}
@@ -53,7 +68,11 @@
 
 <style>
   .spend {
-    background: var(--accent);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--accent) calc(var(--surface-opacity) * 100%), transparent);
     color: var(--accent-ink);
   }
   .top {
@@ -62,42 +81,42 @@
     justify-content: space-between;
   }
   .title {
-    font-weight: 700;
-    font-size: 12px;
+    font-weight: var(--font-weight-strong);
+    font-size: calc(12px * var(--type-scale));
   }
   .sum {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    margin-top: 8px;
+    margin-top: var(--item-gap);
   }
   .money {
     font-family: var(--font-display);
-    font-weight: 800;
-    font-size: 40px;
+    font-weight: var(--font-display-weight);
+    font-size: calc(40px * var(--display-scale));
     letter-spacing: -1.2px;
     line-height: 1;
   }
   .tokens,
   .split {
-    font-size: 11px;
+    font-size: calc(11px * var(--type-scale));
     opacity: 0.7;
   }
   .split {
     margin-top: 2px;
   }
   .chart {
-    margin-top: 10px;
+    margin-top: calc(var(--item-gap) * 1.25);
   }
   .axis {
     display: flex;
     justify-content: space-between;
-    font-size: 10px;
+    font-size: calc(10px * var(--type-scale));
     opacity: 0.55;
     margin-top: 4px;
   }
   .error {
-    font-size: 11px;
+    font-size: calc(11px * var(--type-scale));
     opacity: 0.7;
     margin-top: 10px;
   }

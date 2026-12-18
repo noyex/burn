@@ -1,0 +1,21 @@
+{
+  "name": "Glass",
+  "colors": {
+    "base": "#F5F6FF", "surface": "#FFFFFFB8", "neutral": "#FFFFFF99", "neutral-hover": "#FFFFFFB3", "raised": "#FFFFFF",
+    "text": "#12142B", "secondary": "#12142BB8", "switcher": "#12142BA6", "switcher-ink": "#FFFFFF",
+    "hairline": "#FFFFFFA6", "shadow": "#1B0F4A40",
+    "accent": "#FFFFFFC2", "accent-ink": "#12142B",
+    "coral": "#FFE6D9B8", "coral-ink": "#2A1208", "mono": "#12142BA6", "mono-ink": "#FFFFFF",
+    "lavender": "#E6DFFFB8", "lavender-ink": "#1E1640", "sky": "#D6ECFFB8", "sky-ink": "#0C2C42"
+  },
+  "shape": { "radius": 22, "gap": 8 },
+  "fonts": { "text": ["Avenir Next", "Segoe UI Variable Text", "Segoe UI"], "display": ["Avenir Next", "Segoe UI Variable Display", "Segoe UI"] },
+  "backgrounds": {
+    "accent": { "gradient": { "colors": ["#FFFFFF80", "#FFFFFF00"], "angle": 170 } },
+    "coral": { "gradient": { "colors": ["#FFFFFF73", "#FFFFFF00"], "angle": 170 } },
+    "mono": { "gradient": { "colors": ["#FFFFFF2E", "#FFFFFF00"], "angle": 170 } },
+    "lavender": { "gradient": { "colors": ["#FFFFFF73", "#FFFFFF00"], "angle": 170 } },
+    "sky": { "gradient": { "colors": ["#FFFFFF73", "#FFFFFF00"], "angle": 170 } },
+    "surface": { "gradient": { "colors": ["#FFFFFF66", "#FFFFFF00"], "angle": 180 } }
+  }
+}

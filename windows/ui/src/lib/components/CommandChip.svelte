@@ -1,5 +1,6 @@
 <!-- A shell command in monospace that copies itself. -->
 <script lang="ts">
+  import { isTauri } from "../api";
   import { tip } from "../tip.svelte";
   import Icons from "./Icons.svelte";
 
@@ -7,6 +8,7 @@
   let copied = $state(false);
 
   async function copy() {
+    if (!isTauri) return;
     try {
       await navigator.clipboard.writeText(command);
       copied = true;

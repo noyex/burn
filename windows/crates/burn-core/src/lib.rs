@@ -1,7 +1,10 @@
 //! Burn's data layer for Windows: provider limits, usage import from local session logs and
 //! API-price costs. A port of the Mac app's `Sources/Burn/Data`; per-record results must match it.
 
+pub mod accounts;
 pub mod antigravity;
+pub mod bar;
+pub mod cliproxy;
 pub mod cursor;
 pub mod database;
 pub mod importer;

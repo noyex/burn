@@ -8,18 +8,22 @@ use std::rc::Rc;
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_OPTIONS,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget,
+    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_FACTORY_OPTIONS, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINE_JOIN_ROUND,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory,
+    IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -29,7 +33,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::core::{BOOL, PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
-use crate::model::{Entry, Level, LevelColors, Provider, label};
+use crate::model::{Entry, Gauge, Level, LevelColors, Provider, Tone};
 
 // ---- Colours ---------------------------------------------------------------------------
 
@@ -37,6 +41,9 @@ use crate::model::{Entry, Level, LevelColors, Provider, label};
 pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
 
 impl Rgba {
+    fn with_alpha(self, a: f32) -> Rgba {
+        Rgba(self.0, self.1, self.2, self.3 * a)
+    }
     const fn hex(v: u32) -> Rgba {
         Rgba(((v >> 16) & 0xff) as f32 / 255.0, ((v >> 8) & 0xff) as f32 / 255.0, (v & 0xff) as f32 / 255.0, 1.0)
     }
@@ -54,6 +61,8 @@ pub struct Palette {
     pub warn: Rgba,
     pub full: Rgba,
     pub hover: Rgba,
+    /// The theme's `accent` … `sky`, by `Tone::index`.
+    pub tones: [Option<Rgba>; 5],
 }
 
 impl Palette {
@@ -66,6 +75,7 @@ impl Palette {
         if let Some(full) = colors.full {
             palette.full = Rgba::hex(full);
         }
+        palette.tones = colors.tones.map(|c| c.map(Rgba::hex));
         palette
     }
 
@@ -76,6 +86,7 @@ impl Palette {
                 warn: Rgba::hex(0xb65400),
                 full: Rgba::hex(0xc42b1c),
                 hover: Rgba(0.0, 0.0, 0.0, 0.05),
+                tones: [None; 5],
             }
         } else {
             Palette {
@@ -83,13 +94,15 @@ impl Palette {
                 warn: Rgba::hex(0xff9f0a),
                 full: Rgba::hex(0xff5a4f),
                 hover: Rgba(1.0, 1.0, 1.0, 0.07),
+                tones: [None; 5],
             }
         }
     }
 
-    fn level(&self, level: Level) -> Rgba {
+    /// An entry's color: the alert colors win, then the tone the user picked, then the text color.
+    fn entry(&self, level: Level, tone: Tone) -> Rgba {
         match level {
-            Level::Normal => self.text,
+            Level::Normal => tone.index().and_then(|i| self.tones[i]).unwrap_or(self.text),
             Level::Warn => self.warn,
             Level::Full => self.full,
         }
@@ -190,9 +203,16 @@ impl Drop for Frame {
 
 // Widget metrics, in DIPs.
 const TEXT_SIZE: f32 = 12.5;
+const NAME_SIZE: f32 = 11.0;
 const ICON: f32 = 14.0;
 const ICON_GAP: f32 = 5.0;
 const ENTRY_GAP: f32 = 12.0;
+const BAR: (f32, f32) = (22.0, 4.0);
+const RING: f32 = 14.0;
+const RING_LINE: f32 = 2.0;
+const DIVIDER_HEIGHT: f32 = 14.0;
+/// A faded entry: its number is from an earlier read.
+const STALE_ALPHA: f32 = 0.45;
 /// Between a provider's windows, e.g. "97% / 53%". A slash, since "·" already sets off the reset time.
 const SUB_GAP: f32 = 4.0;
 const PAD_X: f32 = 8.0;
@@ -273,24 +293,39 @@ impl Painter {
         let parts = entries
             .iter()
             .map(|e| {
-                let text = if e.logo { label(e) } else { format!("/ {}", label(e)) };
-                let layout = self.layout(&text, TEXT_SIZE, DWRITE_FONT_WEIGHT_MEDIUM, true)?;
-                let m = metrics(&layout)?;
-                Ok((e, layout, m))
+                let text = e.text();
+                let text = if text.is_empty() {
+                    None
+                } else {
+                    let layout = self.layout(&text, TEXT_SIZE, DWRITE_FONT_WEIGHT_MEDIUM, true)?;
+                    let m = metrics(&layout)?;
+                    Some((layout, m))
+                };
+                let name = match e.name.as_deref().filter(|n| !n.is_empty()) {
+                    Some(name) => {
+                        let layout = self.layout(name, NAME_SIZE, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+                        let m = metrics(&layout)?;
+                        Some((layout, m))
+                    }
+                    None => None,
+                };
+                Ok(Part { entry: e, name, text })
             })
             .collect::<Result<Vec<_>>>()?;
         let content: f32 = parts
             .iter()
             .enumerate()
-            .map(|(i, (e, _, m))| {
+            .map(|(i, p)| {
                 let gap = if i == 0 {
                     0.0
-                } else if e.logo {
-                    ENTRY_GAP
-                } else {
+                } else if p.entry.sub {
                     SUB_GAP
+                } else if p.entry.divider {
+                    2.0 * ENTRY_GAP + 1.0
+                } else {
+                    ENTRY_GAP
                 };
-                gap + if e.logo { ICON + ICON_GAP } else { 0.0 } + m.widthIncludingTrailingWhitespace.ceil()
+                gap + p.width()
             })
             .sum();
         let width = ((content + 2.0 * PAD_X) * scale).ceil() as i32;
@@ -300,6 +335,20 @@ impl Painter {
         let frame = dib(width, height)?;
         let rt = self.dc_target(&frame, dpi)?;
         let rt: ID2D1RenderTarget = windows::core::Interface::cast(&rt)?;
+        let round = unsafe {
+            self.d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 1.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )?
+        };
         unsafe {
             rt.BeginDraw();
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -313,24 +362,126 @@ impl Painter {
                 let brush = rt.CreateSolidColorBrush(&palette.hover.d2d(), None)?;
                 rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: 4.0, radiusY: 4.0 }, &brush);
             }
+            let mid = height_dip / 2.0;
             let mut x = PAD_X;
-            for (i, (entry, layout, m)) in parts.iter().enumerate() {
+            for (i, part) in parts.iter().enumerate() {
+                let entry = part.entry;
                 if i > 0 {
-                    x += if entry.logo { ENTRY_GAP } else { SUB_GAP };
+                    if entry.sub {
+                        x += SUB_GAP;
+                    } else {
+                        x += ENTRY_GAP;
+                        if entry.divider {
+                            let line = palette.text.with_alpha(0.3);
+                            let brush = rt.CreateSolidColorBrush(&line.d2d(), None)?;
+                            let top = mid - DIVIDER_HEIGHT / 2.0;
+                            rt.FillRectangle(
+                                &D2D_RECT_F { left: x, top, right: x + 1.0, bottom: top + DIVIDER_HEIGHT },
+                                &brush,
+                            );
+                            x += 1.0 + ENTRY_GAP;
+                        }
+                    }
                 }
-                let color = palette.level(Level::from_used(entry.used));
-                if entry.logo {
-                    draw_logo(&rt, entry.provider, color, x, (height_dip - ICON) / 2.0, ICON, scale);
-                    x += ICON + ICON_GAP;
+                let mut color = palette.entry(Level::from_used(entry.used), entry.tone);
+                if entry.stale {
+                    color = color.with_alpha(STALE_ALPHA);
                 }
                 let brush = rt.CreateSolidColorBrush(&color.d2d(), None)?;
-                let y = ((height_dip - m.height) / 2.0 * scale).round() / scale;
-                rt.DrawTextLayout(Vector2 { X: x, Y: y }, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-                x += m.widthIncludingTrailingWhitespace.ceil();
+                let mut cells = 0;
+                let mut gap = |x: &mut f32| {
+                    if cells > 0 {
+                        *x += ICON_GAP;
+                    }
+                    cells += 1;
+                };
+                if entry.logo {
+                    gap(&mut x);
+                    draw_logo(&rt, entry.provider, color, x, mid - ICON / 2.0, ICON, scale);
+                    x += ICON;
+                }
+                if let Some((layout, m)) = &part.name {
+                    gap(&mut x);
+                    let name = rt.CreateSolidColorBrush(&color.with_alpha(0.7).d2d(), None)?;
+                    let y = ((mid - m.height / 2.0) * scale).round() / scale;
+                    rt.DrawTextLayout(Vector2 { X: x, Y: y }, layout, &name, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    x += m.widthIncludingTrailingWhitespace.ceil();
+                }
+                if entry.gauge != Gauge::None {
+                    gap(&mut x);
+                    x += self.gauge(&rt, entry, Vector2 { X: x, Y: mid }, color, &round)?;
+                }
+                if let Some((layout, m)) = &part.text {
+                    gap(&mut x);
+                    let y = ((mid - m.height / 2.0) * scale).round() / scale;
+                    rt.DrawTextLayout(Vector2 { X: x, Y: y }, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    x += m.widthIncludingTrailingWhitespace.ceil();
+                }
             }
             rt.EndDraw(None, None)?;
         }
         Ok(frame)
+    }
+
+    /// The share left as a bar or a ring on a track of the same color. Returns its width.
+    /// `at` is the gauge's left edge, on the widget's middle line.
+    unsafe fn gauge(
+        &self,
+        rt: &ID2D1RenderTarget,
+        entry: &Entry,
+        at: Vector2,
+        color: Rgba,
+        round: &ID2D1StrokeStyle,
+    ) -> Result<f32> {
+        let left = entry.fraction_left();
+        let (x, mid) = (at.X, at.Y);
+        unsafe {
+            let fill = &rt.CreateSolidColorBrush(&color.d2d(), None)?;
+            let track = &rt.CreateSolidColorBrush(&color.with_alpha(0.3).d2d(), None)?;
+            match entry.gauge {
+                Gauge::None => Ok(0.0),
+                Gauge::Bar => {
+                    let (w, h) = BAR;
+                    let rect = D2D_RECT_F { left: x, top: mid - h / 2.0, right: x + w, bottom: mid + h / 2.0 };
+                    let r = h / 2.0;
+                    rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: r, radiusY: r }, track);
+                    if left > 0.0 {
+                        let filled = D2D_RECT_F { right: x + (w * left).max(h), ..rect };
+                        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: filled, radiusX: r, radiusY: r }, fill);
+                    }
+                    Ok(w)
+                }
+                Gauge::Ring => {
+                    let radius = (RING - RING_LINE) / 2.0;
+                    let center = Vector2 { X: x + RING / 2.0, Y: mid };
+                    let ellipse = D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius };
+                    rt.DrawEllipse(&ellipse, track, RING_LINE, None);
+                    if left > 0.0 {
+                        // From twelve o'clock, clockwise (y grows downward here).
+                        let angle = std::f32::consts::TAU * left.min(0.999);
+                        let point = |a: f32| Vector2 { X: center.X + radius * a.sin(), Y: center.Y - radius * a.cos() };
+                        let path = self.d2d.CreatePathGeometry()?;
+                        let sink = path.Open()?;
+                        sink.BeginFigure(point(0.0), D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddArc(&D2D1_ARC_SEGMENT {
+                            point: point(angle),
+                            size: D2D_SIZE_F { width: radius, height: radius },
+                            rotationAngle: 0.0,
+                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            arcSize: if angle > std::f32::consts::PI {
+                                D2D1_ARC_SIZE_LARGE
+                            } else {
+                                D2D1_ARC_SIZE_SMALL
+                            },
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        sink.Close()?;
+                        rt.DrawGeometry(&path, fill, RING_LINE, round);
+                    }
+                    Ok(RING)
+                }
+            }
+        }
     }
 
     fn dc_target(&self, frame: &Frame, dpi: u32) -> Result<windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget> {
@@ -350,6 +501,30 @@ impl Painter {
             rt.BindDC(frame.dc, &RECT { left: 0, top: 0, right: frame.width, bottom: frame.height })?;
             Ok(rt)
         }
+    }
+}
+
+/// One entry with its text laid out.
+struct Part<'a> {
+    entry: &'a Entry,
+    name: Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)>,
+    text: Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)>,
+}
+
+impl Part<'_> {
+    /// Logo, name, gauge and number, with a gap between whichever are drawn.
+    fn width(&self) -> f32 {
+        let gauge = match self.entry.gauge {
+            Gauge::None => 0.0,
+            Gauge::Bar => BAR.0,
+            Gauge::Ring => RING,
+        };
+        let text = |t: &Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)>| {
+            t.as_ref().map_or(0.0, |(_, m)| m.widthIncludingTrailingWhitespace.ceil())
+        };
+        let cells = [if self.entry.logo { ICON } else { 0.0 }, text(&self.name), gauge, text(&self.text)];
+        let drawn = cells.iter().filter(|w| **w > 0.0).count();
+        cells.iter().sum::<f32>() + ICON_GAP * drawn.saturating_sub(1) as f32
     }
 }
 

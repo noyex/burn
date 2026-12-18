@@ -4,6 +4,7 @@
   import {
     cardWindowId,
     hiddenCardWindows,
+    setAppearance,
     setCardColor,
     setCardSize,
     setCardWindow,
@@ -18,6 +19,7 @@
     setWidgetWindow,
     showsInPanel,
     showsInWidget,
+    toggleFavoriteTheme,
     widgetWindow,
     windowOptions,
   } from "../settings";
@@ -26,15 +28,24 @@
     LOGIN_COMMAND,
     PROVIDER_NAME,
     limitsOf,
+    type AccountSettings,
     type CardColor,
     type CardSize,
     type PanelLayout,
     type PanelOrder,
+    type BarConfig,
     type ProviderId,
+    type ProxyView,
     type Settings,
     type Snapshot,
+    type ThemeLook,
+    type ThemeStudioScopeCatalog,
   } from "../types";
   import CommandChip from "./CommandChip.svelte";
+  import AccountSettingsView from "./AccountSettingsView.svelte";
+  import { BurnFilesView, type BurnOutcomeNotice } from "../burnFileIntegration";
+  import type { LayoutProfile } from "../layoutEngine";
+  import type { ThemeDocument } from "../themeStudio";
   import Glyph from "./Glyph.svelte";
   import { BRAND } from "../level";
   import Icons from "./Icons.svelte";
@@ -42,16 +53,39 @@
   import Segmented from "./Segmented.svelte";
   import Select from "./Select.svelte";
   import Switch from "./Switch.svelte";
+  import TaskbarView from "./TaskbarView.svelte";
   import ThemeView from "./ThemeView.svelte";
+  import ProxySettingsView from "./ProxySettingsView.svelte";
   import ToggleRow from "./ToggleRow.svelte";
 
   let {
     snap,
     provider = $bindable(null),
     pickingTheme = $bindable(false),
+    pickingAccounts = $bindable(false),
+    showingProxy = $bindable(false),
+    showingBurnFiles = $bindable(false),
+    onProxyLogin,
+    onProxyView,
     selectedTheme,
+    scopeCatalog,
+    activeProfile,
+    profileCount = 1,
+    burnNotice = null,
+    burnError = null,
+    onImportBurnPicker,
+    onExportBurnThemeById,
+    onExportBurnThemeDoc,
+    onOpenBurnFile,
+    onExportBurnProfile,
+    onExportBurnLayout,
     commit,
+    onAccountSettings,
+    commitBar,
     onTheme,
+    onPreviewLook,
+    onScopeFocus,
+    onThemeSaved,
     onLaunch,
     onBack,
     onArrange,
@@ -62,11 +96,37 @@
     provider: ProviderId | null;
     /** The theme page is open. */
     pickingTheme: boolean;
+    pickingAccounts: boolean;
+    showingProxy: boolean;
+    showingBurnFiles?: boolean;
+    onProxyLogin: (on: boolean) => void;
+    onProxyView?: (view: ProxyView) => void;
     /** The theme marked as on; ahead of `snap.theme` right after a pick. */
     selectedTheme: string | null;
+    /** Friendly screen/widget options from the live layout for Theme Studio scopes. */
+    scopeCatalog?: ThemeStudioScopeCatalog;
+    activeProfile?: LayoutProfile;
+    profileCount?: number;
+    burnNotice?: BurnOutcomeNotice | null;
+    burnError?: string | null;
+    onImportBurnPicker?: () => void;
+    onExportBurnThemeById?: (themeId: string) => void;
+    onExportBurnThemeDoc?: (doc: ThemeDocument, name?: string) => void;
+    onOpenBurnFile?: (content: string, fileName: string) => void;
+    onExportBurnProfile?: (profile: LayoutProfile, includeTheme: boolean) => void;
+    onExportBurnLayout?: () => void;
     commit: (next: Settings) => void;
+    onAccountSettings: (next: AccountSettings) => Promise<void>;
+    /** Saves the custom taskbar widget on its own. */
+    commitBar: (next: BarConfig) => void;
     /** A theme was picked; null is the built-in look. */
     onTheme: (id: string | null) => void;
+    /** Temporary live preview look on the panel (hover or Theme Studio draft). */
+    onPreviewLook: (look: ThemeLook | null) => void;
+    /** Focuses the live preview panel on the screen selected in Theme Studio. */
+    onScopeFocus?: (focus: { screenId?: string; widgetInstanceId?: string }) => void;
+    /** Called after Theme Studio saves, duplicates or imports a new theme file. */
+    onThemeSaved: (id: string) => void;
     onLaunch: (on: boolean) => void;
     onBack: () => void;
     onArrange: () => void;
@@ -74,6 +134,9 @@
   } = $props();
 
   const s = $derived(snap.settings);
+  /** The taskbar page is open. */
+  let customizingBar = $state(false);
+  const barCustomized = $derived(snap.settings.bar?.customized ?? false);
   const LAYOUTS: PanelLayout[] = ["auto", "grid", "list", "custom"];
   const ORDERS: { id: PanelOrder; label: string }[] = [
     { id: "manual", label: "Manual" },
@@ -119,8 +182,43 @@
 {/snippet}
 
 <div class="settings">
-  {#if pickingTheme}
-    <ThemeView theme={snap.theme} selected={selectedTheme} onPick={onTheme} onBack={() => (pickingTheme = false)} />
+  {#if customizingBar}
+    <TaskbarView {snap} {commitBar} onBack={() => (customizingBar = false)} />
+  {:else if pickingTheme}
+    <ThemeView
+      theme={snap.theme}
+      selected={selectedTheme}
+      appearanceMode={s.appearance ?? "system"}
+      favorites={s.favoriteThemes ?? []}
+      {scopeCatalog}
+      onPick={onTheme}
+      onAppearance={(mode) => commit(setAppearance(s, mode))}
+      onToggleFavorite={(id) => commit(toggleFavoriteTheme(s, id))}
+      {onPreviewLook}
+      {onScopeFocus}
+      {onThemeSaved}
+      onExportBurnTheme={onExportBurnThemeDoc}
+      {onOpenBurnFile}
+      onBack={() => (pickingTheme = false)}
+    />
+  {:else if showingBurnFiles && activeProfile && onImportBurnPicker && onExportBurnThemeById && onExportBurnProfile && onExportBurnLayout}
+    <BurnFilesView
+      {snap}
+      {selectedTheme}
+      {activeProfile}
+      {profileCount}
+      notice={burnNotice}
+      error={burnError}
+      onImportPicker={onImportBurnPicker}
+      onExportTheme={onExportBurnThemeById}
+      onExportProfile={onExportBurnProfile}
+      onExportLayout={onExportBurnLayout}
+      onBack={() => (showingBurnFiles = false)}
+    />
+  {:else if pickingAccounts}
+    <AccountSettingsView {snap} onSave={onAccountSettings} onBack={() => (pickingAccounts = false)} />
+  {:else if showingProxy}
+    <ProxySettingsView onBack={() => (showingProxy = false)} onLogin={onProxyLogin} onView={onProxyView} />
   {:else if provider}
     {@const p = provider}
     {@const main = windowOptions(windowsOf(p), cardWindowId(s, p))}
@@ -203,7 +301,7 @@
       <div class="item"><ToggleRow label="Show spending" checked={s.showsSpending} onChange={(on) => commit(setShowsSpending(s, on))} /></div>
       <div class="item">
         <button class="row link" onclick={onArrange}>
-          <span class="label">Arrange panel</span>
+          <span class="label">Edit layout</span>
           <span class="secondary"><Icons name="chevron-right" size={10} /></span>
         </button>
       </div>
@@ -211,6 +309,12 @@
 
     {@render title("Providers")}
     <div class="group">
+      <div class="item">
+        <button class="row link" onclick={() => (pickingAccounts = true)}>
+          <span class="label">Manage accounts</span>
+          <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+        </button>
+      </div>
       {#each orderedProviders(snap) as p (p)}
         <div class="item row tight">
           <button class="row link open" onclick={() => (provider = p)} aria-label="{PROVIDER_NAME[p]} settings">
@@ -227,11 +331,30 @@
       {/each}
     </div>
 
+    <div class="group">
+      <div class="item">
+        <button class="row link" onclick={() => (showingProxy = true)}>
+          <span class="label">CLIProxyAPI</span>
+          <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+        </button>
+      </div>
+    </div>
+
     {@render title("Taskbar")}
     <div class="group">
       <div class="item"><ToggleRow label="Tray icon instead of widget" checked={s.trayOnly} onChange={(on) => commit(setTrayOnly(s, on))} /></div>
-      <!-- The tray icon shows no numbers, so what the widget shows only matters without it. -->
-      {#each s.trayOnly ? [] : snap.connected as p (p)}
+      {#if !s.trayOnly}
+        <div class="item">
+          <button class="row link" onclick={() => (customizingBar = true)}>
+            <span class="label">Layout and style</span>
+            <span class="secondary">{barCustomized ? "Custom" : "Default"}</span>
+            <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+          </button>
+        </div>
+      {/if}
+      <!-- The tray icon shows no numbers, so what the widget shows only matters without it; a custom
+           widget has its own page. -->
+      {#each s.trayOnly || barCustomized ? [] : snap.connected as p (p)}
         {@const win = windowOptions(windowsOf(p), widgetWindow(s, p), true)}
         <div class="item row tight">
           <button class="row link open" tabindex="-1" aria-hidden="true" onclick={() => commit(setShowsInWidget(s, p, !showsInWidget(s, p)))}>
@@ -257,6 +380,14 @@
           <span class="secondary"><Icons name="chevron-right" size={10} /></span>
         </button>
       </div>
+      {#if onImportBurnPicker}
+        <div class="item">
+          <button class="row link" onclick={() => (showingBurnFiles = true)}>
+            <span class="label">Import & export (.burn)</span>
+            <span class="secondary"><Icons name="chevron-right" size={10} /></span>
+          </button>
+        </div>
+      {/if}
     </div>
 
     {@render title("Shelf")}

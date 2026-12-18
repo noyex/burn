@@ -1,0 +1,35 @@
+{
+  "name": "Porcelain",
+  "colors": {
+    "base": "#F4F6FA", "surface": "#FFFFFF", "neutral": "#FFFFFF", "neutral-hover": "#EEF2FA", "raised": "#FFFFFF",
+    "text": "#10214A", "secondary": "#647090", "switcher": "#1D3B8F", "switcher-ink": "#FFFFFF",
+    "hairline": "#1D3B8F1F", "shadow": "#1D3B8F2B",
+    "accent": "#1D3B8F", "accent-ink": "#FFFFFF",
+    "coral": "#FFFFFF", "coral-ink": "#1D3B8F", "mono": "#FFFFFF", "mono-ink": "#10214A",
+    "lavender": "#FFFFFF", "lavender-ink": "#2B1F6E", "sky": "#FFFFFF", "sky-ink": "#0F3A66"
+  },
+  "shape": { "radius": 18, "gap": 8 },
+  "fonts": { "text": ["Avenir Next", "Segoe UI Variable Text", "Segoe UI"], "display": ["Avenir Next", "Segoe UI Variable Display", "Segoe UI"] },
+  "backgrounds": {
+    "accent": {
+      "gradient": { "colors": ["#2C55C9", "#1D3B8F", "#13296A"], "angle": 160 },
+      "pattern": { "type": "dots", "opacity": 0.16, "spacing": 5, "size": 1, "fade": "top" }
+    },
+    "coral": {
+      "gradient": { "colors": ["#FFFFFF", "#E9EFFB"], "angle": 180 },
+      "pattern": { "type": "lines", "color": "#1D3B8F", "opacity": 0.12, "spacing": 5, "size": 0.5, "fade": "top" }
+    },
+    "mono": {
+      "gradient": { "colors": ["#FFFFFF", "#E9EFFB"], "angle": 180 },
+      "pattern": { "type": "lines", "color": "#1D3B8F", "opacity": 0.12, "spacing": 5, "size": 0.5, "fade": "top" }
+    },
+    "lavender": {
+      "gradient": { "colors": ["#FFFFFF", "#EFEBFF"], "angle": 180 },
+      "pattern": { "type": "lines", "color": "#2B1F6E", "opacity": 0.1, "spacing": 5, "size": 0.5, "fade": "top" }
+    },
+    "sky": {
+      "gradient": { "colors": ["#FFFFFF", "#E6F3FF"], "angle": 180 },
+      "pattern": { "type": "lines", "color": "#0F3A66", "opacity": 0.1, "spacing": 5, "size": 0.5, "fade": "top" }
+    }
+  }
+}

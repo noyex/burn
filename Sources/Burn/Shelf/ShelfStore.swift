@@ -26,24 +26,39 @@ final class ShelfStore {
     private(set) var items: [ShelfItem] = []
 
     @ObservationIgnored private let settings: Settings
-    @ObservationIgnored private let pasteboard = NSPasteboard.general
+    /// Where screenshots are kept; previews and tests pass a temporary folder.
+    @ObservationIgnored let directory: URL
+    /// True in previews/demos: never reads or writes the real clipboard and never starts background timers.
+    @ObservationIgnored let isIsolated: Bool
+    @ObservationIgnored private let pasteboard: NSPasteboard?
     @ObservationIgnored private var changeCount: Int
     /// Hash of the newest capture, to skip copying the same image twice in a row.
     @ObservationIgnored private var newest: (url: URL, hash: String)?
     /// Captures run one after another so file names and the duplicate check never race.
     @ObservationIgnored private var captureQueue: Task<Void, Never>?
     @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored var layoutPolicy: (() -> ShelfSemantics?)?
 
-    init(settings: Settings) {
+    init(settings: Settings, directory: URL = ShelfStore.directory, isolated: Bool = false) {
+        if isolated {
+            precondition(
+                directory.resolvingSymlinksInPath().standardizedFileURL != Self.directory.resolvingSymlinksInPath().standardizedFileURL,
+                "Isolated ShelfStore must never use the default user Shelf directory"
+            )
+        }
         self.settings = settings
-        changeCount = pasteboard.changeCount
+        self.directory = directory
+        self.isIsolated = isolated
+        self.pasteboard = isolated ? nil : .general
+        changeCount = pasteboard?.changeCount ?? 0
     }
 
     /// `capturing: false` only shows what's saved, without watching the clipboard.
     func start(capturing: Bool = true) {
-        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        items = Self.loadItems()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        items = Self.loadItems(in: directory)
         prune()
+        guard !isIsolated else { return }
         if capturing { schedule(every: 0.5) { [weak self] in self?.poll() } }
         schedule(every: 3600) { [weak self] in self?.prune() }
     }
@@ -59,6 +74,7 @@ final class ShelfStore {
 
     /// Puts the items on the clipboard as images plus file URLs, so both image and file targets accept them.
     func copy(_ items: [ShelfItem]) {
+        guard !isIsolated, let pasteboard else { return }
         let entries: [NSPasteboardItem] = items.compactMap { item in
             guard let data = try? Data(contentsOf: item.url) else { return nil }
             let entry = NSPasteboardItem()
@@ -83,7 +99,7 @@ final class ShelfStore {
 
     /// Drops screenshots past the retention period and beyond `maxItems`.
     func prune() {
-        let days = settings.shelfRetentionDays
+        let days = layoutPolicy?()?.retentionDays ?? settings.shelfRetentionDays
         let cutoff = days > 0 ? Date.now.addingTimeInterval(-Double(days) * 86400) : .distantPast
         let doomed = items.enumerated().filter { i, item in i >= Self.maxItems || item.date < cutoff }.map(\.element)
         if !doomed.isEmpty { delete(doomed) }
@@ -92,9 +108,11 @@ final class ShelfStore {
     // MARK: Capture
 
     private func poll() {
+        guard !isIsolated, let pasteboard else { return }
         let count = pasteboard.changeCount
         guard count != changeCount else { return }
         changeCount = count
+        guard layoutPolicy?()?.captureEnabled ?? settings.shelfCaptureEnabled else { return }
         let types = Set(pasteboard.types ?? [])
         // Text, files and rich documents often carry an image rendition too; only take plain images.
         guard types.isDisjoint(with: Self.skippedTypes),
@@ -107,7 +125,7 @@ final class ShelfStore {
 
     private func capture(_ data: Data) async {
         let date = Date.now
-        let url = Self.fileURL(for: date)
+        let url = Self.fileURL(for: date, in: directory)
         // Copying the same image twice in a row (e.g. from a chat) shouldn't add a duplicate.
         let previous = newest.flatMap { $0.url == items.first?.url ? $0.hash : nil }
         let saved = await Task.detached { () -> String? in
@@ -126,7 +144,7 @@ final class ShelfStore {
         return NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
     }
 
-    nonisolated private static func fileURL(for date: Date) -> URL {
+    nonisolated private static func fileURL(for date: Date, in directory: URL) -> URL {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
@@ -140,7 +158,7 @@ final class ShelfStore {
         return url
     }
 
-    nonisolated private static func loadItems() -> [ShelfItem] {
+    nonisolated private static func loadItems(in directory: URL) -> [ShelfItem] {
         let keys: [URLResourceKey] = [.creationDateKey]
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []

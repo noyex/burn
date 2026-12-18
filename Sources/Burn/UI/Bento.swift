@@ -21,16 +21,12 @@ enum Bento {
 extension View {
     /// A solid bento block floating over the desktop.
     func block(_ fill: Color, padding: CGFloat = 12) -> some View {
-        self.padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .floating(fill, in: Bento.blockShape)
+        modifier(ThemedBlock(fill: fill, slot: nil, padding: padding))
     }
 
     /// A block filled with a theme token, carrying whatever background the theme gives that token.
     func block(_ slot: ThemeToken, padding: CGFloat = 12) -> some View {
-        self.padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .floating(slot, in: Bento.blockShape)
+        modifier(ThemedBlock(fill: nil, slot: slot, padding: padding))
     }
 
     /// Fills `shape` and lifts it off the desktop with a soft shadow.
@@ -59,23 +55,75 @@ extension View {
     }
 }
 
+private struct ThemedBlock: ViewModifier {
+    let fill: Color?
+    let slot: ThemeToken?
+    let padding: CGFloat
+    @PanelTheme private var theme
+
+    func body(content: Content) -> some View {
+        content.padding(theme.padding(padding))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(Floating(fill: fill, slot: slot, shape: theme.blockShape))
+    }
+}
+
 private struct Floating<S: InsettableShape>: ViewModifier {
     let fill: Color?
     let slot: ThemeToken?
     let shape: S
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
     func body(content: Content) -> some View {
-        let theme = Theme(scheme)
+        let effects = theme.style.effects
+        let border = theme.style.borders
+        let dash: [CGFloat] = border.style == .dashed ? [border.width * 3, border.width * 2] : []
         content.background {
-            shape.fill(fill ?? slot.map(theme.color) ?? .clear)
-                .overlay {
-                    if let background = slot.flatMap(theme.background) {
-                        BlockDecoration(background: background, theme: theme, seed: slot.map(PatternSeed.of) ?? 0).clipShape(shape)
+            ZStack {
+                if effects.material != .solid {
+                    if effects.material == .glass {
+                        Color.clear.glass(in: shape)
+                    } else {
+                        shape.fill(.regularMaterial)
                     }
                 }
-                .overlay { shape.strokeBorder(theme.hairline, lineWidth: 0.5) }
-                .shadow(color: theme.shadow, radius: 10, y: 4)
+                shape.fill(fill ?? slot.map(theme.color) ?? .clear)
+                    .overlay {
+                        if let background = slot.flatMap(theme.background) {
+                            BlockDecoration(background: background, theme: theme, seed: slot.map(PatternSeed.of) ?? 0).clipShape(shape)
+                        }
+                    }
+                    .opacity(effects.opacity * (effects.material == .solid ? 1 : 0.55))
+                    .blur(radius: effects.blur)
+                    .clipShape(shape)
+            }
+            .overlay {
+                if border.style != .none, border.width > 0 {
+                    shape.strokeBorder(theme.paint(border.color).opacity(border.opacity),
+                                       style: StrokeStyle(lineWidth: border.width, dash: dash))
+                }
+            }
+            .shadow(color: theme.shadow.opacity(shadowStrength * effects.shadowOpacity),
+                    radius: shadowRadius, y: effects.shadowY)
+        }
+    }
+
+    private var shadowStrength: Double {
+        switch theme.style.effects.shadow {
+        case .none: 0
+        case .subtle: 0.55
+        case .medium: 1
+        case .strong: 1.65
+        }
+    }
+
+    private var shadowRadius: CGFloat {
+        if theme.origins.effects.shadowRadius != .builtIn { return theme.style.effects.shadowRadius }
+        switch theme.style.effects.shadow {
+        case .none: return 0
+        case .subtle: return 5
+        case .medium: return 10
+        case .strong: return 20
         }
     }
 }
@@ -83,14 +131,14 @@ private struct Floating<S: InsettableShape>: ViewModifier {
 private struct Reveal: ViewModifier {
     let visible: Bool
     let index: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PanelTheme private var theme
 
     func body(content: Content) -> some View {
         content
             .opacity(visible ? 1 : 0)
-            .offset(y: visible || reduceMotion ? 0 : 6)
+            .offset(y: visible || !theme.motionEnabled ? 0 : 6)
             // Only animate in; hiding happens after the popover is gone.
-            .animation(visible ? .easeOut(duration: 0.22).delay(Double(index) * 0.03) : nil, value: visible)
+            .animation(visible ? theme.animation(0.22, delay: Double(index) * 0.03) : nil, value: visible)
     }
 }
 
@@ -111,25 +159,26 @@ struct PillSegmented<Value: Hashable>: View {
     let label: (Value) -> String
 
     @Namespace private var namespace
+    @PanelTheme private var theme
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.self) { option in
                 let selected = option == selection
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) { selection = option }
+                    withAnimation(theme.animation(0.25, spring: true)) { selection = option }
                 } label: {
                     Text(label(option))
-                        .font(.brand(compact ? 11 : 12, selected ? .bold : .medium))
+                        .font(theme.font(compact ? 11 : 12, selected ? .bold : .medium))
                         .foregroundStyle(selected ? style.selectedText : style.text)
                         .padding(.horizontal, compact ? 8 : 0)
                         .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 22 : 26)
-                        .contentShape(Bento.pill)
+                        .contentShape(theme.pill)
                 }
                 .buttonStyle(.plain)
                 .background {
                     if selected {
-                        Bento.pill
+                        theme.pill
                             .fill(style.selected)
                             .matchedGeometryEffect(id: "selection", in: namespace)
                     }
@@ -138,7 +187,7 @@ struct PillSegmented<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background(style.track, in: Bento.pill)
+        .background(style.track, in: theme.pill)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -148,16 +197,15 @@ struct PillSegmented<Value: Hashable>: View {
 struct IconSwitcher: View {
     @Binding var selection: PopoverTab
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
     @Namespace private var namespace
 
     var body: some View {
-        let theme = Theme(scheme)
         HStack(spacing: 0) {
             ForEach(PopoverTab.allCases, id: \.self) { tab in
                 let selected = tab == selection
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) { selection = tab }
+                    withAnimation(theme.animation(0.25, spring: true)) { selection = tab }
                 } label: {
                     Image(systemName: tab.symbol)
                         .font(.system(size: 13, weight: .semibold))
@@ -165,12 +213,12 @@ struct IconSwitcher: View {
                         .frame(width: 40, height: 30)
                         .background {
                             if selected {
-                                Bento.pill
+                                theme.pill
                                     .fill(theme.switcherInk.opacity(0.16))
                                     .matchedGeometryEffect(id: "selection", in: namespace)
                             }
                         }
-                        .contentShape(Bento.pill)
+                        .contentShape(theme.pill)
                 }
                 .buttonStyle(PressStyle())
                 .hoverTip(tab.title)
@@ -179,7 +227,7 @@ struct IconSwitcher: View {
             }
         }
         .padding(3)
-        .floating(theme.switcher, in: Bento.pill)
+        .floating(theme.switcher, in: theme.pill)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("View")
     }
@@ -243,10 +291,12 @@ struct PillButtonStyle: ButtonStyle {
 
 /// Subtle press feedback for custom-drawn buttons.
 struct PressStyle: ButtonStyle {
+    @PanelTheme private var theme
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && theme.motionEnabled ? 0.96 : 1)
+            .animation(theme.animation(0.12), value: configuration.isPressed)
     }
 }

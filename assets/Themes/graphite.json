@@ -1,0 +1,19 @@
+{
+  "name": "Graphite",
+  "colors": {
+    "base": "#1B1C1E", "surface": "#232427", "neutral": "#2A2B2F", "neutral-hover": "#323438", "raised": "#3A3C41",
+    "text": "#E9E7E3", "secondary": "#97948E", "switcher": "#2A2B2F", "switcher-ink": "#E9E7E3",
+    "hairline": "#FFFFFF17", "shadow": "#00000080",
+    "accent": "#FF5F1F", "accent-ink": "#1B0A02",
+    "coral": "#2A2B2F", "coral-ink": "#F2EEE8", "mono": "#E4E2DD", "mono-ink": "#18191B",
+    "lavender": "#2A2B2F", "lavender-ink": "#F2EEE8", "sky": "#2A2B2F", "sky-ink": "#F2EEE8"
+  },
+  "shape": { "radius": 10, "gap": 6 },
+  "backgrounds": {
+    "accent": { "pattern": { "type": "halftone", "opacity": 0.16, "spacing": 6, "size": 3.2 } },
+    "coral": { "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.05, "spacing": 10, "size": 0.5, "fade": "bottom" } },
+    "mono": { "pattern": { "type": "dots", "opacity": 0.14, "spacing": 4, "size": 0.8, "fade": "top" } },
+    "lavender": { "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.05, "spacing": 10, "size": 0.5, "fade": "bottom" } },
+    "sky": { "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.05, "spacing": 10, "size": 0.5, "fade": "bottom" } }
+  }
+}

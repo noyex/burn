@@ -27,6 +27,7 @@ fn fixture() -> String {
                 available: Vec::new(),
                 selected: None,
                 issues: Vec::new(),
+                diagnostics: Vec::new(),
                 theme_dir: None,
             };
             (entry.id.as_str(), one.state(&dirs).look)

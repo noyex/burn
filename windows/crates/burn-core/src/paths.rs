@@ -2,6 +2,12 @@
 //!
 //! Everything goes through a `Paths` value so tests can point it at a fixture home.
 //! Env overrides: `BURN_HOME` (the user's home), `BURN_DATA_DIR` (Burn's own files), `BURN_DB`.
+//!
+//! `BURN_HOME` redirects provider paths and defaults Burn's data folder to `<home>/.burn-dev`.
+//! `BURN_DATA_DIR` and `BURN_DB` still take precedence for the data folder and usage database.
+//! Readers can check `use_system_credentials()` to skip host credentials. The native app still
+//! uses host integrations such as the clipboard, login items, WebView storage, and updates.
+//! The browser preview is the isolated way to run UI demos.
 
 use std::env;
 use std::path::PathBuf;

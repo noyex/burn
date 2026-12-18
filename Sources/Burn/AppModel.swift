@@ -1,30 +1,22 @@
 import Foundation
 import Observation
 
-enum LimitState {
-    case loading
-    case loaded(ProviderLimits)
-    /// Credentials are missing or expired; the user has to sign in with the provider's CLI.
-    case signedOut
-    /// Keeps the last good value so a transient failure doesn't blank the UI.
-    case failed(String, last: ProviderLimits?)
-
-    var limits: ProviderLimits? {
-        switch self {
-        case .loading, .signedOut: nil
-        case .loaded(let l): l
-        case .failed(_, let last): last
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class AppModel {
     nonisolated static let warnPercent: Double = 80
 
-    private(set) var connected: [ProviderID] = []
-    private(set) var limits: [ProviderID: LimitState] = [:]
+    let accounts: AccountStore
+    /// The local CLIProxyAPI, if any. Its accounts reach the panel through `accounts`.
+    let proxy: CLIProxyController
+    var connected: [ProviderID] { ProviderID.allCases.filter { accounts.snapshots[Account.localID($0)] != nil } }
+    var limits: [ProviderID: LimitState] {
+        var limits: [ProviderID: LimitState] = [:]
+        for provider in ProviderID.allCases {
+            limits[provider] = accounts.snapshots[Account.localID(provider)]?.state
+        }
+        return limits
+    }
     private(set) var usage: UsageSummary?
     private(set) var lastSync: Date?
     private(set) var syncing = false
@@ -37,41 +29,210 @@ final class AppModel {
     var popoverVisible = true
     /// Cards wiggle and can be dragged, hidden or resized. Ends when the panel closes.
     var editingPanel = false
+    private(set) var layout: LayoutEditorModel?
+    /// A saved or loaded layout exists, so the panel can switch between it and the classic one.
+    private(set) var hasSavedLayout = false
+    /// An account group opened in full from a layout widget too small to show every account.
+    var layoutDetail: AccountTileID?
+    /// Coordinates portable `.burn` export, OS double-click intake, preview, and explicit import.
+    let burnFiles = BurnFileCoordinator()
 
     var period: Period = .all {
-        didSet { if period != oldValue { Task { await loadUsage() } } }
+        didSet {
+            guard period != oldValue else { return }
+            if let cached = layoutUsage[period] { usage = cached }
+            else if !fixtureMode { Task { await loadUsage() } }
+        }
     }
 
-    let settings = Settings()
+    let settings: Settings
     let shelf: ShelfStore
-    let updater = Updater()
-    let system = SystemMonitor()
+    let updater: Updater
+    let system: SystemMonitor
+    /// True in previews/demos: blocks background timers, live network/system polling, clipboard and external actions.
+    let isIsolated: Bool
 
     /// Called whenever something shown in the menu bar changes.
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
 
-    @ObservationIgnored private let fetchers: [any LimitsFetcher] = [
-        ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
-    ]
-    @ObservationIgnored private let db = UsageDatabase()
-    @ObservationIgnored private var limitsFetchedAt: Date?
-    @ObservationIgnored private var refreshingLimits = false
+    @ObservationIgnored private let db: UsageDatabase?
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
+    @ObservationIgnored private let layoutPersistence: LayoutPersistence?
+    @ObservationIgnored private var layoutUsageTask: Task<Void, Never>?
+    private(set) var layoutUsage: [Period: UsageSummary] = [:]
+    let fixtureMode: Bool
 
-    init() {
-        shelf = ShelfStore(settings: settings)
+    convenience init(additionalAccountSources: [AccountSource] = [], proxyEnvironment: CLIProxyEnvironment = .live()) {
+        let fetchers: [any LimitsFetcher] = [
+            ClaudeLimitsFetcher(), CodexLimitsFetcher(), CursorLimitsFetcher(), AntigravityLimitsFetcher(),
+        ]
+        let proxy = CLIProxyController(environment: proxyEnvironment)
+        let sources = fetchers.map(AccountSource.local) + [proxy.accountSource()] + additionalAccountSources
+        self.init(accounts: AccountStore(sources: sources), settings: Settings(), proxy: proxy, persistence: .standard)
+    }
+
+    /// `persistence` is where the layout lives; without one (tests) it stays in memory and
+    /// never touches the user's `layout.json`. `proxy` defaults to one that never finds a server;
+    /// pass one whose `accountSource()` is in `accounts` to show proxy accounts.
+    init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
+         persistence: LayoutPersistence? = nil,
+         system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
+         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false) {
+        self.accounts = accounts
+        self.settings = settings
+        let proxy = proxy ?? CLIProxyController(environment: .offline)
+        self.proxy = proxy
+        self.system = system
+        self.isIsolated = isolated
+        db = isolated ? nil : UsageDatabase()
+        self.updater = Updater(disabled: isolated)
+        layoutPersistence = persistence
+        fixtureMode = fixtureUsage != nil
+        layoutUsage = fixtureUsage ?? [:]
+        usage = fixtureUsage?[.all]
+        shelf = ShelfStore(settings: settings, directory: shelfDirectory, isolated: isolated)
+        shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
+        proxy.onAccountsChanged = { [weak self] in
+            Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
+        }
+        extendLayoutCatalog = { [weak self] catalog in
+            self?.appendCLIProxyCatalog(to: &catalog)
+        }
+        // `start()` loads usage once for whichever panel is shown, so this doesn't fetch it too.
+        if let persistence, FileManager.default.fileExists(atPath: persistence.documentURL.path) {
+            hasSavedLayout = true
+            if !settings.classicPanel { loadLayout(loadingUsage: false) }
+        }
+    }
+
+    /// The live panel stays on its existing layout until the user first opens the editor.
+    /// From then on `layout.json` exists and the panel always renders the layout.
+    func loadLayout(loadingUsage: Bool = true) {
+        guard layout == nil else { return }
+        let model = layoutPersistence.map {
+            LayoutEditorModel.load(from: $0, catalog: panelWidgetCatalog, legacy: migratedPanelLayout)
+        } ?? LayoutEditorModel(document: migratedPanelLayout(), catalog: panelWidgetCatalog)
+        model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
+        layout = model
+        hasSavedLayout = true
+        if loadingUsage, !fixtureMode { Task { await loadLayoutUsage() } }
+    }
+
+    /// The "Edit layout" entry of the classic panel: converts it to a layout once, then edits it.
+    func openLayoutEditor() {
+        editingPanel = false
+        useLayoutPanel()
+        layout?.beginEditing()
+    }
+
+    /// Back to the classic panel. The layout is saved first and stays on disk, so choosing the
+    /// layout again (or "Edit layout…") reopens it as it was. Classic preferences were never changed.
+    func useClassicPanel() {
+        layoutDetail = nil
+        if let layout {
+            // Flushes a pending save and leaves editing; no-op on an unchanged layout.
+            layout.endEditing()
+        }
+        layout = nil
+        settings.classicPanel = true
+        shelf.prune()
+    }
+
+    func useLayoutPanel() {
+        settings.classicPanel = false
+        loadLayout()
+    }
+
+    /// Re-reads `layout.json`, e.g. after a `.burn` import replaced it. Edits not yet written are
+    /// dropped rather than saved over the new file. Call `layout?.detachFromDisk()` before writing it.
+    func reloadLayout() {
+        layout?.detachFromDisk()
+        layout = nil
+        useLayoutPanel()
+    }
+
+    /// Reads the saved layout even while the classic panel is active.
+    var portableLayoutDocument: LayoutDocument {
+        layout?.documentForSaving
+            ?? layoutPersistence?.load(legacy: migratedPanelLayout).document
+            ?? migratedPanelLayout()
+    }
+
+    /// Commits the import synchronously on the main actor, then replaces the old editor before
+    /// any queued autosave can run. If saving fails, the current editor stays attached.
+    func applyImportedLayout(
+        _ document: LayoutDocument,
+        preferences: LayoutEditorPreferences? = nil,
+        activateProfileId: String? = nil,
+        localShelfPolicy: ShelfSemantics? = nil
+    ) throws {
+        let currentPrefs = preferences ?? layout?.preferences ?? layoutPersistence?.loadPreferences() ?? LayoutEditorPreferences()
+        let pruned = currentPrefs.pruned(for: document)
+        if let layoutPersistence {
+            try layoutPersistence.save(document, preferences: pruned)
+            reloadLayout()
+        } else {
+            settings.classicPanel = false
+            let model = LayoutEditorModel(document: document, preferences: pruned, catalog: panelWidgetCatalog)
+            model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
+            layout = model
+            hasSavedLayout = true
+        }
+        let profileId = activateProfileId ?? document.activeProfileId
+        if let localShelfPolicy,
+           let profile = document.profiles.first(where: { $0.id == profileId }),
+           !profile.screens.contains(where: { $0.kind == .shelf }) {
+            if settings.shelfRetentionDays > 0 {
+                settings.shelfRetentionDays = localShelfPolicy.retentionDays == 0
+                    ? 0 : max(settings.shelfRetentionDays, localShelfPolicy.retentionDays)
+            }
+            settings.shelfCaptureEnabled = localShelfPolicy.captureEnabled
+        }
+        layout?.showProfile(profileId)
+    }
+
+    /// Lets later features (proxy, imports) add sources and library entries to the editor.
+    @ObservationIgnored var extendLayoutCatalog: ((inout LayoutWidgetCatalog) -> Void)?
+
+    /// How long screenshots stay. A layout keeps its own value on its Shelf screen; Settings edits that one.
+    var shelfRetentionDays: Int {
+        get { activeShelfSemantics?.retentionDays ?? settings.shelfRetentionDays }
+        set {
+            settings.shelfRetentionDays = newValue
+            if let layout, let screen = layout.profile.screens.first(where: { $0.kind == .shelf }) {
+                layout.updateShelf(on: screen.id) { $0.retentionDays = newValue }
+            }
+            shelf.prune()
+        }
+    }
+
+    var activeShelfSemantics: ShelfSemantics? {
+        layout?.profile.screens.first(where: { $0.kind == .shelf })?.shelf
+    }
+
+    func refreshPanelData() {
+        guard !fixtureMode, !isIsolated else { return }
+        Task { await refreshLimits() }
+        if proxy.phase == .connected || proxy.phase == .idle || proxy.phase == .notFound || proxy.phase == .failed(.notRunning) {
+            Task { await proxy.refresh() }
+        }
+        if importingUsage { Task { await sync() } }
+        else { Task { await loadUsage() } }
     }
 
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
+        guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
         system.watchAlerts(settings.resourceAlerts)
         self.importingUsage = importingUsage
         Task { await refreshLimits() }
+        // Looks for a local CLIProxyAPI without a key; once connected it refreshes its accounts.
+        Task { await proxy.refresh() }
         Task {
-            await loadUsage()
+            if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
             if importingUsage { await sync() }
         }
         schedule(every: 120) { [weak self] in await self?.refreshLimits() }
@@ -101,9 +262,8 @@ final class AppModel {
     }
 
     func popoverOpened() {
-        if (limitsFetchedAt.map { Date.now.timeIntervalSince($0) > 30 }) ?? true {
-            Task { await refreshLimits() }
-        }
+        guard !isIsolated else { return }
+        Task { await refreshLimits(staleAfter: .seconds(30)) }
         if importingUsage, (lastSync.map { Date.now.timeIntervalSince($0) > 60 }) ?? true {
             Task { await sync() }
         }
@@ -117,34 +277,82 @@ final class AppModel {
         let provider: ProviderID
         let percent: Double
         let resetsAt: Date?
+        var name: String?
+        var look = BarLook()
+        var stale = false
+        var startsGroup = false
     }
 
     var menuBarEntries: [MenuBarEntry] {
-        connected.compactMap { p in
+        let bar = settings.barConfig
+        if bar.customized {
+            return barReadings.map {
+                MenuBarEntry(provider: $0.provider, percent: $0.percent, resetsAt: $0.resetsAt,
+                             name: $0.name, look: $0.look, stale: $0.stale, startsGroup: $0.startsGroup)
+            }
+        }
+        return connected.compactMap { p in
             guard settings.showsInMenuBar(p), let l = limits[p]?.limits,
                   let w = menuBarWindow(for: l) else { return nil }
             return MenuBarEntry(provider: p, percent: w.percent, resetsAt: w.resetsAt)
         }
     }
 
+    /// The custom bar resolved against the cached accounts; never starts a read.
+    var barReadings: [BarReading] {
+        BarResolver.resolve(settings.barConfig, snapshots: accounts.snapshots, accounts: settings.accountSettings)
+    }
+
     func menuBarWindow(for limits: ProviderLimits) -> LimitWindow? {
         Self.window(settings.menuBarWindow(limits.provider), in: limits)
     }
+
+    func setBarConfig(_ config: BarConfig) {
+        settings.setBarConfig(config)
+        onMenuBarChange?()
+    }
+
+    /// Saves account labels, visibility and groups, and redraws the menu bar right away.
+    func setAccountSettings(_ value: AccountSettings) {
+        settings.setAccountSettings(value)
+        onMenuBarChange?()
+    }
+
+    /// The window a new entry for `account` starts on: the account's own bar choice, else the provider's.
+    func defaultBarWindow(for account: Account) -> String {
+        if let window = settings.accountSettings.preferences[account.id]?.barWindow, !window.isEmpty { return window }
+        return account.id == Account.localID(account.provider) ? settings.menuBarWindow(account.provider) : BarItem.highest
+    }
+
+    /// Turns the custom bar on. The first time it starts from what the bar shows now, so nothing moves.
+    func customizeBar(_ on: Bool = true) {
+        var bar = settings.barConfig
+        guard bar.customized != on else { return }
+        if on, bar.items.isEmpty {
+            bar.items = connected.filter(settings.showsInMenuBar).map { p in
+                BarItem(account: Account.localID(p), provider: p, window: settings.menuBarWindow(p))
+            }
+        }
+        bar.customized = on
+        setBarConfig(bar)
+    }
+
+    /// Back to one entry per signed-in provider, dropping the custom ones.
+    func resetBar() { setBarConfig(BarConfig()) }
 
     func settingsChanged() { onMenuBarChange?() }
 
     // MARK: Panel
 
     /// Window shown big on the provider's card.
-    func cardWindow(for limits: ProviderLimits) -> LimitWindow? {
-        Self.window(settings.cardWindow(limits.provider), in: limits)
+    func cardWindow(for limits: ProviderLimits) -> LimitWindow? { cardWindow(for: limits, choice: nil) }
+
+    func cardWindow(for limits: ProviderLimits, choice: String?) -> LimitWindow? {
+        Self.window(choice ?? settings.cardWindow(limits.provider), in: limits)
     }
 
     private static func window(_ choice: String, in limits: ProviderLimits) -> LimitWindow? {
-        if choice != Settings.highest, let w = limits.windows.first(where: { $0.id == choice }) {
-            return w
-        }
-        return limits.windows.max { $0.percent < $1.percent }
+        BarResolver.window(choice, in: limits)
     }
 
     /// Every provider in the panel's order, hidden and signed out ones included.
@@ -155,18 +363,8 @@ final class AppModel {
         }
     }
 
-    /// Every connected provider, in order: the Usage tab shows them all.
-    var panelProviders: [ProviderID] {
-        orderedProviders.filter { connected.contains($0) }
-    }
-
-    /// Connected providers the user put on the dashboard, in order.
-    var dashboardProviders: [ProviderID] {
-        panelProviders.filter { settings.showsOnDashboard($0) }
-    }
-
-    /// Shown providers that get a card; the rest get a compact row about signing in or the error.
-    var cardProviders: [ProviderID] { panelProviders.filter(hasCard) }
+    /// Providers still placed and sized by the provider grid in Usage.
+    var cardProviders: [ProviderID] { accountTiles(for: .usage).compactMap(\.legacyProvider).filter(hasCard) }
 
     func hasCard(_ p: ProviderID) -> Bool {
         switch limits[p] ?? .loading {
@@ -183,43 +381,12 @@ final class AppModel {
 
     // MARK: Loading
 
-    private func refreshLimits() async {
-        guard !refreshingLimits else { return }
-        refreshingLimits = true
-        defer { refreshingLimits = false }
-        limitsFetchedAt = .now
-
-        // Re-detect on every refresh so signing in or out of a provider shows up without a restart.
-        // isConnected() spawns `security`, so keep it off the main actor.
-        let fetchers = fetchers
-        let now = await Task.detached { fetchers.filter { $0.isConnected() }.map(\.provider) }.value
-        if now != connected {
-            for p in connected where !now.contains(p) { limits[p] = nil }
-            for p in now where limits[p] == nil { limits[p] = .loading }
-            connected = now
-            onMenuBarChange?()
-        }
-
-        await withTaskGroup(of: (ProviderID, Result<ProviderLimits, Error>).self) { group in
-            for f in fetchers where connected.contains(f.provider) {
-                group.addTask {
-                    do { return (f.provider, .success(try await f.fetch())) }
-                    catch { return (f.provider, .failure(error)) }
-                }
-            }
-            for await (p, result) in group {
-                switch result {
-                case .success(let l): limits[p] = .loaded(l)
-                case .failure(LimitsError.tokenExpired), .failure(LimitsError.notConnected): limits[p] = .signedOut
-                case .failure(let e): limits[p] = .failed(e.localizedDescription, last: limits[p]?.limits)
-                }
-            }
-        }
-        onMenuBarChange?()
+    private func refreshLimits(staleAfter: Duration = .zero, sourceIDs: Set<String>? = nil) async {
+        await accounts.refresh(staleAfter: staleAfter, sourceIDs: sourceIDs) { [weak self] in self?.onMenuBarChange?() }
     }
 
     private func sync() async {
-        guard !syncing else { return }
+        guard !syncing, !fixtureMode, !isIsolated else { return }
         syncing = true
         do {
             _ = try await UsageImporter.shared.run { [weak self] p in
@@ -236,12 +403,42 @@ final class AppModel {
         }
         syncing = false
         importPercent = nil
-        await loadUsage()
+        if layout == nil { await loadUsage() }
+        else { await loadLayoutUsage() }
+    }
+
+    private func loadLayoutUsage() async {
+        guard !fixtureMode, let db else { return }
+        if let layoutUsageTask {
+            await layoutUsageTask.value
+            return
+        }
+        let task = Task {
+            let result = await Task.detached {
+                Result {
+                    let now = Date.now
+                    let summaries = try Period.allCases.map { ($0, try db.summary(for: $0, now: now)) }
+                    return (Dictionary(uniqueKeysWithValues: summaries), try db.hasAnyUsage())
+                }
+            }.value
+            switch result {
+            case .success(let (summaries, hasUsage)):
+                self.hasUsage = hasUsage
+                layoutUsage = summaries
+                usage = summaries[period]
+                usageError = nil
+            case .failure(let error):
+                usageError = error.localizedDescription
+            }
+        }
+        layoutUsageTask = task
+        await task.value
+        layoutUsageTask = nil
     }
 
     private func loadUsage() async {
+        guard !fixtureMode, let db else { return }
         let period = period
-        let db = db
         let (result, any) = await Task.detached {
             (Result { try db.summary(for: period) }, (try? db.hasAnyUsage()) ?? false)
         }.value

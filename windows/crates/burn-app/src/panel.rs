@@ -2,6 +2,7 @@
 //! from the taskbar, and hides on Esc or a click anywhere else.
 
 use crate::model::Model;
+use crate::system::SystemMetrics;
 use burn_taskbar::layout::{Edge, Rect, panel_rect};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,6 +37,8 @@ struct PanelState {
     size: Option<(f64, f64)>,
     /// Counts hides, so a pending suspend knows the panel was opened in between.
     hides: u64,
+    /// True while a native OS Open/Save dialog is active so focus loss does not dismiss the panel.
+    dialog_open: bool,
 }
 
 pub struct Panel {
@@ -49,6 +52,16 @@ impl Panel {
 
     pub fn is_visible(&self) -> bool {
         self.state.lock().map(|s| s.visible).unwrap_or(false)
+    }
+
+    pub fn is_dialog_open(&self) -> bool {
+        self.state.lock().map(|s| s.dialog_open).unwrap_or(false)
+    }
+
+    pub fn set_dialog_open(&self, open: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            s.dialog_open = open;
+        }
     }
 
     /// Opens the panel at `placement`, or closes it when it's open.
@@ -97,6 +110,9 @@ impl Panel {
             let _ = window.hide();
             #[cfg(windows)]
             self.suspend_later(app);
+        }
+        if let Some(metrics) = app.try_state::<Arc<SystemMetrics>>() {
+            metrics.mark_reset();
         }
         let _ = app.emit_to(LABEL, "panel-hidden", ());
     }

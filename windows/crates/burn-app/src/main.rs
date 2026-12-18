@@ -2,11 +2,14 @@
 //! usage would cost at API prices in a panel above it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod burn_files;
 mod commands;
 mod model;
 mod panel;
+mod proxy;
 #[cfg(windows)]
 mod shell;
+mod system;
 mod themes;
 mod update;
 
@@ -15,6 +18,7 @@ use model::Model;
 use panel::Panel;
 #[cfg(windows)]
 use std::sync::Arc;
+use system::SystemMetrics;
 use tauri::{Emitter, Manager, WindowEvent};
 use themes::Themes;
 
@@ -32,11 +36,18 @@ pub fn write_log(line: &str) {
 }
 
 fn main() {
-    // `burn.exe --check-theme <name or path>` prints what is wrong with a theme and exits, before
-    // the log, the webview or the single-instance lock: it must work while Burn runs.
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--check-theme") {
-        std::process::exit(check_theme(args.next().as_deref()));
+    // Parse CLI flags before touching logs, user directories, single-instance locks, or Tauri.
+    // Preview/demo flags are rejected fail-closed so they can never silently run the real backend.
+    match parse_cli_args(std::env::args().skip(1)) {
+        CliAction::CheckTheme(arg) => std::process::exit(check_theme(arg.as_deref())),
+        CliAction::Reject(message) => {
+            #[cfg(windows)]
+            burn_taskbar::win::console::print_line(&message);
+            #[cfg(not(windows))]
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+        CliAction::RunApp => {}
     }
     #[cfg(windows)]
     {
@@ -45,16 +56,29 @@ fn main() {
     }
     let paths = Paths::detect();
     let themes = Themes::new(&paths);
-    let model = Model::new(paths);
+    let proxy = proxy::Proxy::new(&paths);
+    let model = Model::with_account_sources(paths, vec![proxy.source()]);
+    let cached_proxy = proxy.clone();
+    model.set_proxy_reader(Box::new(move || cached_proxy.cached_view()));
+    let launch_args: Vec<String> = std::env::args().collect();
+    let burn_file_queue = burn_files::BurnFileQueue::new();
+    let launched_with_burn = burn_file_queue.enqueue_from_args(&launch_args);
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // A second launch opens the panel of the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A second launch opens the panel and forwards any double-clicked `.burn` file.
+            let queued = app.state::<burn_files::BurnFileQueue>().enqueue_from_args(&args);
             open_panel(app);
+            if queued {
+                burn_files::notify_opened(app);
+            }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(model.clone())
+        .manage(proxy)
         .manage(themes.clone())
+        .manage(burn_file_queue)
+        .manage(std::sync::Arc::new(SystemMetrics::new()))
         .manage(Panel::new())
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
@@ -62,6 +86,8 @@ fn main() {
             commands::hide_panel,
             commands::panel_visible,
             commands::set_settings,
+            commands::set_account_settings,
+            commands::set_bar_config,
             commands::set_launch_at_login,
             commands::quit,
             commands::shelf_copy,
@@ -70,7 +96,21 @@ fn main() {
             commands::shelf_delete,
             commands::content_resized,
             commands::set_theme,
+            commands::read_theme_json,
+            commands::preview_theme_json,
+            commands::save_theme_new,
+            commands::delete_created_theme,
+            commands::duplicate_theme,
+            commands::save_theme_image,
+            commands::get_theme_studio_meta,
+            commands::resolve_theme_scope,
             commands::open_themes_folder,
+            commands::sample_system,
+            commands::reset_system_metrics,
+            burn_files::take_pending_burn_file,
+            burn_files::pick_burn_file,
+            burn_files::save_burn_file,
+            proxy::cli_proxy,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -95,9 +135,13 @@ fn main() {
             {
                 model.set_launch_at_login(burn_taskbar::win::autostart::is_enabled());
                 shell::start(app.handle())?;
+                if launched_with_burn {
+                    open_panel(app.handle());
+                }
             }
             #[cfg(not(windows))]
             {
+                let _ = launched_with_burn;
                 // Development off Windows: there is no taskbar, so the panel stays open.
                 app.state::<Panel>().toggle(app.handle(), None);
             }
@@ -115,7 +159,10 @@ fn main() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::Focused(false) if cfg!(windows) => {
-                window.app_handle().state::<Panel>().hide(window.app_handle());
+                let panel = window.app_handle().state::<Panel>();
+                if !panel.is_dialog_open() {
+                    panel.hide(window.app_handle());
+                }
             }
             WindowEvent::CloseRequested { api, .. } => {
                 // Alt+F4 closes the panel, not the app.
@@ -184,4 +231,84 @@ fn push_alert_colors(app: &tauri::AppHandle) {
     }
     #[cfg(not(windows))]
     let _ = app;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    RunApp,
+    CheckTheme(Option<String>),
+    Reject(String),
+}
+
+fn is_disallowed_native_demo_flag(arg: &str) -> bool {
+    let name = arg.split('=').next().unwrap_or(arg);
+    matches!(
+        name,
+        "--preview"
+            | "--demo"
+            | "--proxy-demo"
+            | "--proxy"
+            | "--menu-bar"
+            | "--settings"
+            | "--themes"
+            | "--theme-file"
+            | "--themes-directory"
+            | "--tab"
+            | "--dark"
+            | "--light"
+    ) || ["--demo-", "--preview-", "--layout-", "--render-"].iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// Validates CLI flags before any real app state or backend starts.
+fn parse_cli_args(args: impl IntoIterator<Item = impl AsRef<str>>) -> CliAction {
+    let list: Vec<_> = args.into_iter().collect();
+    if let Some(flag) = list.iter().map(AsRef::as_ref).find(|arg| is_disallowed_native_demo_flag(arg)) {
+        return CliAction::Reject(format!(
+            "Burn: {flag} requires the isolated browser preview (`cd windows/ui && npm run dev`)."
+        ));
+    }
+    if list.first().map(AsRef::as_ref) == Some("--check-theme") {
+        return CliAction::CheckTheme(list.get(1).map(|arg| arg.as_ref().to_owned()));
+    }
+    CliAction::RunApp
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn allows_normal_launch_and_check_theme() {
+        assert_eq!(parse_cli_args(Vec::<&str>::new()), CliAction::RunApp);
+        assert_eq!(parse_cli_args(["--check-theme"]), CliAction::CheckTheme(None));
+        assert_eq!(parse_cli_args(["--check-theme", "aurora"]), CliAction::CheckTheme(Some("aurora".into())));
+    }
+
+    #[test]
+    fn rejects_preview_and_demo_flags_fail_closed() {
+        for flag in [
+            "--preview",
+            "--preview=true",
+            "--demo",
+            "--demo-bar",
+            "--demo-accounts",
+            "--layout-demo",
+            "--proxy-demo=connected",
+            "--proxy",
+            "--menu-bar",
+            "--render-bar",
+            "--themes",
+            "--settings",
+            "--theme-file",
+            "--theme-file=test.json",
+            "--themes-directory",
+            "--tab",
+            "--dark",
+            "--light",
+        ] {
+            assert!(matches!(parse_cli_args([flag]), CliAction::Reject(_)), "expected {flag} to be rejected");
+        }
+        assert!(matches!(parse_cli_args(["--preview", "--demo-bar"]), CliAction::Reject(_)));
+        assert!(matches!(parse_cli_args(["--check-theme", "aurora", "--preview"]), CliAction::Reject(_)));
+    }
 }

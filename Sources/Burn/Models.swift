@@ -58,6 +58,8 @@ struct ProviderLimits: Sendable {
     /// Ordered from shortest to longest window.
     let windows: [LimitWindow]
     let fetchedAt: Date
+    /// Account-scoped activity supplied by the source, when it has that information.
+    var lastUsedAt: Date? = nil
 }
 
 enum LimitsError: LocalizedError {
@@ -115,4 +117,7 @@ struct UsageSummary: Sendable {
     /// Contiguous buckets (zero-filled) covering the period, oldest first.
     let buckets: [UsageBucket]
     let unit: BucketUnit
+    var tokensByProvider: [ProviderID: Int64] = [:]
+    var costByModel: [String: Double] = [:]
+    var tokensByModel: [String: Int64] = [:]
 }

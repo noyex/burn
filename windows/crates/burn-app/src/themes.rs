@@ -2,9 +2,14 @@
 //! hands the panel a new `ThemeState` whenever what the active theme looks like changes.
 
 use burn_core::Paths;
-use burn_core::theme::{self, Loaded, ResolvedTheme, Rgba, ThemeDirs, ThemeState, Token};
+use burn_core::theme::{
+    self, Loaded, LookState, ResolvedTheme, Rgba, SavedImage, SavedTheme, ScopeContext, ThemeDirs, ThemePreviewState,
+    ThemeState, ThemeStudioMeta, Token,
+};
 use burn_taskbar::model::{AlertColors, LevelColors};
 use notify::{EventKind, RecursiveMode, Watcher};
+use serde_json::Value;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -26,6 +31,8 @@ struct Current {
 pub struct Themes {
     dirs: ThemeDirs,
     current: Mutex<Option<Current>>,
+    /// Theme IDs created via `save_new` during this session, eligible for import rollback only.
+    created_ids: Mutex<HashSet<String>>,
     /// Loads run one at a time, so an older read never lands after a newer one.
     reloading: Mutex<()>,
     apply: OnceLock<Apply>,
@@ -36,6 +43,7 @@ impl Themes {
         Arc::new(Themes {
             dirs: ThemeDirs { user: paths.themes_dir(), built_in: theme::built_in_dir() },
             current: Mutex::new(None),
+            created_ids: Mutex::new(HashSet::new()),
             reloading: Mutex::new(()),
             apply: OnceLock::new(),
         })
@@ -87,6 +95,84 @@ impl Themes {
         self.dirs.select(name).map_err(|e| format!("couldn't save the choice: {e}"))?;
         self.reload();
         Ok(())
+    }
+
+    /// Reads the raw JSON document for an existing user or built-in theme, or `{}` for Default.
+    pub fn read_raw_json(&self, id: Option<&str>) -> Result<Value, String> {
+        self.dirs.read_raw_json(id)
+    }
+
+    /// Parses an unsaved draft JSON document for live preview without modifying files on disk.
+    pub fn preview_json(&self, value: &Value, base_id: Option<&str>) -> ThemePreviewState {
+        self.dirs.preview_json(value, base_id, &theme::font_installed)
+    }
+
+    /// Saves a theme JSON as a brand-new file in the user folder without overwriting existing files.
+    pub fn save_new(&self, desired_id: &str, value: &Value, select: bool) -> Result<SavedTheme, String> {
+        let saved = self.dirs.save_new(desired_id, value)?;
+        lock(&self.created_ids).insert(saved.id.clone());
+        if select {
+            self.dirs.select(Some(&saved.id)).map_err(|e| format!("couldn't activate saved theme: {e}"))?;
+        }
+        self.reload();
+        Ok(saved)
+    }
+
+    /// Removes a theme file ONLY if it was newly created by `save_new` during this session.
+    pub fn delete_created_theme(&self, id: &str) -> Result<(), String> {
+        if !lock(&self.created_ids).remove(id) {
+            return Err("only newly created themes from this session can be rolled back".into());
+        }
+        self.dirs.delete_user_theme(id)?;
+        self.reload();
+        Ok(())
+    }
+
+    /// Duplicates a built-in, user or Default theme into a brand-new user JSON file.
+    pub fn duplicate(
+        &self,
+        source_id: Option<&str>,
+        desired_name: Option<&str>,
+        select: bool,
+    ) -> Result<SavedTheme, String> {
+        let saved = self.dirs.duplicate(source_id, desired_name)?;
+        if select {
+            self.dirs.select(Some(&saved.id)).map_err(|e| format!("couldn't activate duplicated theme: {e}"))?;
+        }
+        self.reload();
+        Ok(saved)
+    }
+
+    /// Saves a local PNG/JPEG image into the user themes folder without overwriting existing files.
+    pub fn save_image(&self, file_name: &str, base64_data: &str) -> Result<SavedImage, String> {
+        let bytes = theme::decode_base64(base64_data)?;
+        self.dirs.save_image(file_name, &bytes)
+    }
+
+    /// Returns installed fonts and user background images for Theme Studio pickers.
+    pub fn studio_meta(&self) -> ThemeStudioMeta {
+        ThemeStudioMeta { installed_fonts: theme::installed_families(), images: self.dirs.list_images() }
+    }
+
+    /// Resolves the active theme for a specific screen / widget-type / widget-instance scope context.
+    pub fn resolve_scope(
+        &self,
+        screen: Option<&str>,
+        widget_type: Option<&str>,
+        widget_instance: Option<&str>,
+    ) -> LookState {
+        let mut ctx = ScopeContext::global();
+        if let Some(s) = screen {
+            ctx = ctx.with_screen(s);
+        }
+        if let Some(t) = widget_type {
+            ctx = ctx.with_widget_type(t);
+        }
+        if let Some(i) = widget_instance {
+            ctx = ctx.with_widget_instance(i);
+        }
+        let resolved = self.theme().resolve(&ctx);
+        theme::look_state(&resolved, self.theme_dir().as_deref())
     }
 
     /// Reads the folders again; tells `apply` when the state changed.
@@ -179,6 +265,9 @@ pub fn alert_colors(theme: &ResolvedTheme) -> AlertColors {
     let levels = |dark| LevelColors {
         warn: theme.color(Token::MenuBarWarn, dark).map(rgb),
         full: theme.color(Token::MenuBarFull, dark).map(rgb),
+        // In `Tone::index` order, for entries the user colored.
+        tones: [Token::Accent, Token::Coral, Token::Mono, Token::Lavender, Token::Sky]
+            .map(|t| theme.color(t, dark).map(rgb)),
     };
     AlertColors { light: levels(false), dark: levels(true) }
 }
@@ -194,17 +283,22 @@ mod tests {
 
     #[test]
     fn alert_colors_follow_the_theme_per_appearance() {
-        assert_eq!(alert_colors(&ResolvedTheme::standard()), AlertColors::default());
+        let standard = alert_colors(&ResolvedTheme::standard());
+        assert_eq!((standard.light.warn, standard.light.full, standard.dark.full), (None, None, None));
+        // Tones always have a color: the built-in coral unless the theme sets one.
+        assert_eq!(standard.light.tones[1], Some(0xD97757));
+        assert_eq!(standard.dark.tones[2], Some(0xF2F1EE));
         let (theme, issues) = ResolvedTheme::parse(
-            br##"{"colors": {"menubar-warn": "#112233"}, "dark": {"menubar-full": "#AABBCC"}}"##,
+            br##"{"colors": {"menubar-warn": "#112233", "coral": "#010203"}, "dark": {"menubar-full": "#AABBCC"}}"##,
             "t",
             &|_| true,
             &|_| true,
         );
         assert!(issues.is_empty(), "{issues:?}");
         let colors = alert_colors(&theme);
-        assert_eq!(colors.light, LevelColors { warn: Some(0x112233), full: None });
-        assert_eq!(colors.dark, LevelColors { warn: Some(0x112233), full: Some(0xAABBCC) });
+        assert_eq!((colors.light.warn, colors.light.full), (Some(0x112233), None));
+        assert_eq!((colors.dark.warn, colors.dark.full), (Some(0x112233), Some(0xAABBCC)));
+        assert_eq!(colors.dark.tones[1], Some(0x010203));
     }
 
     #[test]

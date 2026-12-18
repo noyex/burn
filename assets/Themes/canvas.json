@@ -1,0 +1,35 @@
+{
+  "name": "Canvas",
+  "colors": {
+    "base": "#EFE9DD", "surface": "#F7F2E8", "neutral": "#E6DFD0", "neutral-hover": "#DDD5C3", "raised": "#FFFFFF",
+    "text": "#1A1814", "secondary": "#625B4F", "switcher": "#1A1814", "switcher-ink": "#F7F2E8",
+    "hairline": "#1A18141F", "shadow": "#1A181433",
+    "accent": "#F2C230", "accent-ink": "#1A1814",
+    "coral": "#C94128", "coral-ink": "#FFF6EC", "mono": "#2447A6", "mono-ink": "#FFFFFF",
+    "lavender": "#7A4B9E", "lavender-ink": "#FFFFFF", "sky": "#2A6F96", "sky-ink": "#FFFFFF"
+  },
+  "shape": { "radius": 4, "gap": 6, "pill": 4 },
+  "backgrounds": {
+    "accent": {
+      "gradient": { "colors": ["#FFFFFF1F", "#0000000F"], "angle": 180 },
+      "pattern": { "type": "grid", "opacity": 0.08, "spacing": 3, "size": 0.5 }
+    },
+    "coral": {
+      "gradient": { "colors": ["#FFFFFF14", "#0000001A"], "angle": 180 },
+      "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.1, "spacing": 3, "size": 0.5 }
+    },
+    "mono": {
+      "gradient": { "colors": ["#FFFFFF14", "#0000001A"], "angle": 180 },
+      "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.1, "spacing": 3, "size": 0.5 }
+    },
+    "lavender": {
+      "gradient": { "colors": ["#FFFFFF14", "#0000001A"], "angle": 180 },
+      "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.1, "spacing": 3, "size": 0.5 }
+    },
+    "sky": {
+      "gradient": { "colors": ["#FFFFFF14", "#0000001A"], "angle": 180 },
+      "pattern": { "type": "grid", "color": "#FFFFFF", "opacity": 0.1, "spacing": 3, "size": 0.5 }
+    },
+    "surface": { "pattern": { "type": "grid", "color": "#1A1814", "opacity": 0.05, "spacing": 3, "size": 0.5 } }
+  }
+}
