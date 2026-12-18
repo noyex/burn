@@ -22,6 +22,19 @@ struct PanelLayoutIntegrationTests {
         #expect(Set(keys).count == keys.count)
     }
 
+    @Test func accountCardTakesAccountColorUnlessTheWidgetHasItsOwn() {
+        let source = AccountTileID.account(work).layoutSource
+        func context(_ surface: String?) -> LayoutWidgetContext {
+            let widget = LayoutWidget(id: "w", kind: .accountCard, source: source, frame: LayoutFrame(x: 0, y: 0, w: 6, h: 2),
+                                      themeRef: surface.map { LayoutThemeReference(surfaceToken: $0) })
+            return LayoutWidgetContext(widget: widget, catalog: .standard(includesProxy: false), size: CGSize(width: 160, height: 112),
+                                       columns: 6, rows: 2, isEditing: false)
+        }
+        #expect(context(nil).colored(.sky).style == .sky)
+        #expect(context("accent").colored(.sky).style == .accent)
+        #expect(context(nil).colored(nil).style == .neutral)
+    }
+
     @Test func migrationSeedsAccountsAndKeepsPersonalDataOutOfWidgetIDs() async throws {
         let sandbox = await PanelLayoutDemo.makeSandbox()
         defer { sandbox.discard() }
@@ -258,6 +271,50 @@ struct PanelLayoutGroupSnapshots {
             let image = try #require(renderer.nsImage?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
             let png = try #require(image.representation(using: .png, properties: [:]))
             try png.write(to: output.appendingPathComponent("group-\(mode)-\(scheme == .dark ? "dark" : "light").png"))
+        }
+    }
+}
+
+/// Renders an account card next to a provider card in the sizes a layout gives them, to check
+/// that both read the same way.
+///
+///     BURN_LAYOUT_SNAPSHOT_DIR=/tmp/shots swift test --filter PanelLayoutAccountCardSnapshots
+@MainActor
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["BURN_LAYOUT_SNAPSHOT_DIR"] != nil))
+struct PanelLayoutAccountCardSnapshots {
+    @Test(arguments: [ColorScheme.light, .dark])
+    func accountCardsMatchProviderCards(scheme: ColorScheme) async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["BURN_LAYOUT_SNAPSHOT_DIR"] ?? NSTemporaryDirectory())
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let catalog = sandbox.model.panelWidgetCatalog
+        let sources: [(LayoutWidgetKind, LayoutSourceRef)] = [
+            (.providerCard, LayoutSourceRef(domain: .provider, targetId: ProviderID.codex.rawValue)),
+            (.accountCard, AccountTileID.account(PanelLayoutDemo.work).layoutSource),
+            (.accountCard, AccountTileID.account(PanelLayoutDemo.ci).layoutSource),
+        ]
+        let metrics = LayoutCanvasMetrics(width: 340, columns: 12, gap: 8)
+        for (w, h) in [(12, 2), (6, 2), (6, 1), (4, 3), (12, 3)] {
+            let frame = LayoutFrame(x: 0, y: 0, w: w, h: h)
+            let size = metrics.rect(for: frame).size
+            let cells = HStack(alignment: .top, spacing: 10) {
+                ForEach(Array(sources.enumerated()), id: \.offset) { _, entry in
+                    let widget = LayoutWidget(id: "w-\(entry.1.targetId)", kind: entry.0, source: entry.1, frame: frame)
+                    let context = LayoutWidgetContext(widget: widget, catalog: catalog, size: size, columns: w,
+                                                      rows: h, isEditing: false)
+                    PanelLayoutWidget(app: sandbox.model, context: context).frame(width: size.width, height: size.height)
+                }
+            }
+            let view = cells
+                .padding(10)
+                .background(Theme(scheme).base)
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try #require(renderer.nsImage?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            let png = try #require(image.representation(using: .png, properties: [:]))
+            try png.write(to: output.appendingPathComponent("account-card-\(w)x\(h)-\(scheme == .dark ? "dark" : "light").png"))
         }
     }
 }
