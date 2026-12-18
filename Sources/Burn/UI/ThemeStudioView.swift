@@ -19,6 +19,7 @@ struct ThemeStudioView: View {
     @State private var message: String?
     @State private var moreEffects = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
     @PanelTheme private var theme
 
     private var store: ThemeStore { .shared }
@@ -71,6 +72,8 @@ struct ThemeStudioView: View {
             notices
             sectionPicker
             Divider().opacity(0.6)
+            // Header, scope, sections and footer stay put; only the section scrolls.
+            AccountPanelScroll(maxHeight: max(200, maxBodyHeight - 140)) {
             VStack(alignment: .leading, spacing: 0) {
                 sectionBody
                 if section.paths.contains(where: { draft.isSet($0, in: scope) }) {
@@ -85,6 +88,7 @@ struct ThemeStudioView: View {
                 }
             }
             .padding(.horizontal, 4)
+            }
             Divider().opacity(0.6)
             footer
         }

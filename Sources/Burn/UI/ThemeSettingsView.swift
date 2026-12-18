@@ -10,6 +10,7 @@ struct ThemeSettingsView: View {
     @State private var copiedPrompt: String?
     @State private var message: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
 
     private var theme: Theme { Theme(scheme) }
     private var store: ThemeStore { ThemeStore.shared }
@@ -39,6 +40,8 @@ struct ThemeSettingsView: View {
             }
             .padding(.bottom, 4)
 
+            AccountPanelScroll(maxHeight: maxBodyHeight) {
+            VStack(alignment: .leading, spacing: Bento.gap) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Bento.gap), count: 4), spacing: Bento.gap) {
                 tile(id: nil, title: "Default", look: .standard)
                 ForEach(ordered) { tile(id: $0.id, title: $0.title, look: $0.look) }
@@ -72,6 +75,8 @@ struct ThemeSettingsView: View {
             .frame(maxWidth: .infinity, minHeight: 24)
             .contentShape(Rectangle())
             .hoverTip("Copies a prompt: your agent designs four themes to pick from")
+            }
+            }
         }
     }
 

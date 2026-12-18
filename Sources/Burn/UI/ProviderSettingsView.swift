@@ -7,6 +7,7 @@ struct ProviderSettingsView: View {
     let onBack: () -> Void
     @State private var managingAccounts = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelBodyMaxHeight) private var maxBodyHeight
 
     private var theme: Theme { Theme(scheme) }
 
@@ -29,6 +30,8 @@ struct ProviderSettingsView: View {
             }
             .padding(.bottom, 4)
 
+            AccountPanelScroll(maxHeight: maxBodyHeight) {
+            VStack(alignment: .leading, spacing: Bento.gap) {
             SettingsSectionTitle("CARD")
             SettingsGroup {
                 HStack {
@@ -95,6 +98,8 @@ struct ProviderSettingsView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+            }
             }
         }
     }

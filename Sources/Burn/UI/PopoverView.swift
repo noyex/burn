@@ -125,6 +125,7 @@ struct PopoverView: View {
                        showingProxy: $showingProxy, customizingBar: $customizingBar,
                        showingBurnFiles: $showingBurnFiles,
                        maxBodyHeight: settingsScrollMaxHeight)
+                    .environment(\.panelBodyMaxHeight, settingsScrollMaxHeight)
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
@@ -565,7 +566,7 @@ struct PopoverView: View {
                 Spacer()
             }
             if let tile {
-                AccountPanelScroll(maxHeight: 600, shadowPadding: 14) { AccountTileView(tile: tile) }
+                AccountPanelScroll(maxHeight: min(600, settingsScrollMaxHeight), shadowPadding: 14) { AccountTileView(tile: tile) }
             } else {
                 Text("This group no longer exists.").font(.brand(12)).foregroundStyle(theme.secondary)
                     .padding(.horizontal, 4)
