@@ -25,13 +25,13 @@
   .row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: calc(var(--item-gap) * 0.75);
     min-height: 46px;
-    padding: 10px;
-    background: var(--neutral);
+    padding: calc(var(--block-padding) * 0.833);
+    background: color-mix(in srgb, var(--neutral) calc(var(--surface-opacity) * 100%), transparent);
   }
   .name {
-    font-weight: 700;
+    font-weight: var(--font-weight-strong);
   }
   .spacer {
     flex: 1;

@@ -1,0 +1,329 @@
+{
+  "activeProfileId": "profile-studio",
+  "documentId": "layout-multi-profile-studio",
+  "profiles": [
+    {
+      "activeScreenId": "screen-command",
+      "id": "profile-studio",
+      "name": "Studio Workspace",
+      "screens": [
+        {
+          "grid": {
+            "columns": 12,
+            "packing": "vertical",
+            "rowUnit": "standard"
+          },
+          "groups": [
+            {
+              "collapsed": false,
+              "id": "group-accounts",
+              "name": "Accounts Cluster",
+              "themeRef": {
+                "surfaceToken": "neutral"
+              },
+              "widgetIds": [
+                "w-acct-alpha",
+                "w-acct-alpha-dup",
+                "w-grp-core"
+              ]
+            },
+            {
+              "collapsed": true,
+              "id": "group-ops",
+              "name": "Ops Strip",
+              "widgetIds": [
+                "w-proxy-local",
+                "w-tool-quick"
+              ]
+            }
+          ],
+          "icon": "sparkles",
+          "id": "screen-command",
+          "kind": "grid",
+          "name": "Command Center",
+          "themeRef": {
+            "appearance": "dark",
+            "themeId": "obsidian"
+          },
+          "widgets": [
+            {
+              "constraints": {
+                "maxW": 12,
+                "minH": 2,
+                "minW": 4
+              },
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-provider-claude",
+              "kind": "providerCard",
+              "locked": false,
+              "options": {
+                "compactHeader": true,
+                "hiddenWindows": [
+                  "3p-5h"
+                ]
+              },
+              "source": {
+                "domain": "provider",
+                "scope": "5h",
+                "targetId": "claude"
+              },
+              "themeRef": {
+                "surfaceToken": "coral"
+              },
+              "title": "Claude Limits"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 6,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-acct-alpha",
+              "kind": "accountCard",
+              "locked": false,
+              "source": {
+                "domain": "account",
+                "qualifier": "pool-a",
+                "scope": "5h",
+                "targetId": "acct-alpha"
+              },
+              "title": "Account Alpha"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 2
+              },
+              "hidden": false,
+              "id": "w-acct-alpha-dup",
+              "kind": "accountCard",
+              "locked": false,
+              "source": {
+                "domain": "account",
+                "qualifier": "pool-a",
+                "scope": "week",
+                "targetId": "acct-alpha"
+              },
+              "title": "Account Alpha (Weekly)"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 6,
+                "y": 2
+              },
+              "hidden": false,
+              "id": "w-grp-core",
+              "kind": "accountGroupSummary",
+              "locked": false,
+              "source": {
+                "domain": "accountGroup",
+                "scope": "active",
+                "targetId": "grp-core"
+              },
+              "title": "Core Group"
+            },
+            {
+              "frame": {
+                "h": 3,
+                "w": 8,
+                "x": 0,
+                "y": 4
+              },
+              "hidden": false,
+              "id": "w-usage-week",
+              "kind": "usageBreakdown",
+              "locked": false,
+              "options": {
+                "buckets": 7
+              },
+              "source": {
+                "domain": "usage",
+                "scope": "week",
+                "targetId": "usage-all"
+              },
+              "title": "Weekly Usage"
+            },
+            {
+              "frame": {
+                "h": 3,
+                "w": 4,
+                "x": 8,
+                "y": 4
+              },
+              "hidden": false,
+              "id": "w-spend-month",
+              "kind": "spendSummary",
+              "locked": false,
+              "source": {
+                "domain": "spend",
+                "scope": "month",
+                "targetId": "spend-all"
+              },
+              "themeRef": {
+                "surfaceToken": "accent"
+              },
+              "title": "Monthly Spend"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 6,
+                "x": 0,
+                "y": 7
+              },
+              "hidden": false,
+              "id": "w-proxy-local",
+              "kind": "proxyStatus",
+              "locked": false,
+              "source": {
+                "domain": "proxy",
+                "qualifier": "loopback",
+                "scope": "health",
+                "targetId": "proxy-main"
+              },
+              "title": "Local Proxy"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 3,
+                "x": 6,
+                "y": 7
+              },
+              "hidden": false,
+              "id": "w-system-cpu-custom",
+              "kind": "resourceMetric",
+              "locked": false,
+              "source": {
+                "domain": "system",
+                "targetId": "cpu"
+              },
+              "title": "CPU"
+            },
+            {
+              "frame": {
+                "h": 2,
+                "w": 3,
+                "x": 9,
+                "y": 7
+              },
+              "hidden": false,
+              "id": "w-tool-quick",
+              "kind": "toolLauncher",
+              "locked": false,
+              "source": {
+                "domain": "tools",
+                "scope": "quick",
+                "targetId": "tool-shelf-copy"
+              },
+              "title": "Quick Tools"
+            },
+            {
+              "frame": {
+                "h": 3,
+                "w": 6,
+                "x": 0,
+                "y": 9
+              },
+              "hidden": true,
+              "id": "w-shelf-preview-hidden",
+              "kind": "shelfPreview",
+              "locked": false,
+              "source": {
+                "domain": "tools",
+                "scope": "recent",
+                "targetId": "shelf"
+              },
+              "title": "Recent Captures"
+            }
+          ]
+        },
+        {
+          "builtInRole": "shelf",
+          "grid": {
+            "columns": 12,
+            "packing": "none",
+            "rowUnit": "standard"
+          },
+          "groups": [],
+          "icon": "photo.stack",
+          "id": "screen-shelf",
+          "kind": "shelf",
+          "name": "Shelf",
+          "shelf": {
+            "captureEnabled": true,
+            "compactColumns": 2,
+            "expanded": true,
+            "expandedColumns": 4,
+            "retentionDays": 14,
+            "showFooterActions": true
+          },
+          "widgets": []
+        }
+      ],
+      "themeRef": {
+        "appearance": "system",
+        "themeId": "nyx"
+      }
+    },
+    {
+      "activeScreenId": "screen-focus",
+      "id": "profile-focus",
+      "name": "Focus",
+      "screens": [
+        {
+          "grid": {
+            "columns": 12,
+            "packing": "vertical",
+            "rowUnit": "compact"
+          },
+          "groups": [],
+          "icon": "bolt",
+          "id": "screen-focus",
+          "kind": "grid",
+          "name": "Focus Strip",
+          "widgets": [
+            {
+              "frame": {
+                "h": 2,
+                "w": 12,
+                "x": 0,
+                "y": 0
+              },
+              "hidden": false,
+              "id": "w-focus-codex",
+              "kind": "providerCard",
+              "locked": true,
+              "source": {
+                "domain": "provider",
+                "scope": "highest",
+                "targetId": "codex"
+              },
+              "themeRef": {
+                "surfaceToken": "mono"
+              },
+              "title": "Codex Focus"
+            }
+          ]
+        }
+      ],
+      "themeRef": {
+        "appearance": "light",
+        "themeId": "frost"
+      }
+    }
+  ],
+  "schemaVersion": 1
+}

@@ -16,7 +16,7 @@ struct BlockDecoration: View {
                                startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 - dy),
                                endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 + dy))
             }
-            if let image = background.image, let picture = ThemeStore.shared.image(image.file) {
+            if let image = background.image, let picture = theme.image(image.file) {
                 // The overlay keeps a large picture from stretching the block.
                 Color.clear
                     .overlay { Image(nsImage: picture).resizable().scaledToFill() }
@@ -25,7 +25,8 @@ struct BlockDecoration: View {
             }
             if let pattern = background.pattern {
                 PatternCanvas(pattern: pattern, color: theme.paint(pattern.color),
-                              highlight: pattern.highlight.map(theme.paint), seed: seed)
+                              highlight: pattern.highlight.map(theme.paint), seed: seed,
+                              animated: theme.style.motion.animatedPatterns && theme.motionEnabled)
             }
         }
         .allowsHitTesting(false)
@@ -52,22 +53,19 @@ private struct PatternCanvas: View {
     let color: Color
     let highlight: Color?
     let seed: Double
+    let animated: Bool
 
     @Environment(\.patternsMoving) private var moving
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.blockLevel) private var level
 
     var body: some View {
         Group {
-            if pattern.kind.isAnimated {
-                // Paused (not removed) when still, so a frame stays on screen. ImageRenderer
-                // doesn't run timelines, so the share image gets the first frame.
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving || reduceMotion)) { timeline in
-                    let time = moving && !reduceMotion ? timeline.date.timeIntervalSinceReferenceDate : 6
-                    canvas(time: time)
+            if pattern.kind.isAnimated && animated && moving {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                    canvas(time: timeline.date.timeIntervalSinceReferenceDate)
                 }
             } else {
-                canvas(time: 0)
+                canvas(time: pattern.kind.isAnimated ? 6 : 0)
             }
         }
         .opacity(pattern.opacity)

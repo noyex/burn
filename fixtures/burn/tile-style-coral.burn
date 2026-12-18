@@ -1,0 +1,38 @@
+{
+  "format": "burn",
+  "kind": "tileStyle",
+  "name": "Coral Highlight Tile",
+  "tileStyle": {
+    "appearance": "dark",
+    "layer": {
+      "backgrounds": {
+        "coral": {
+          "pattern": {
+            "opacity": 0.2,
+            "size": 1.5,
+            "spacing": 6,
+            "type": "dots"
+          }
+        }
+      },
+      "borders": {
+        "color": "coral-ink",
+        "opacity": 0.35,
+        "style": "solid",
+        "width": 1
+      },
+      "meters": {
+        "style": "ring",
+        "thickness": 8
+      },
+      "reset": [
+        "backgrounds.coral.gradient"
+      ],
+      "shape": {
+        "radius": 16
+      }
+    },
+    "surfaceToken": "coral"
+  },
+  "version": 1
+}

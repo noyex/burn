@@ -4,6 +4,7 @@
  * hidden or no canvas is mounted, and under `prefers-reduced-motion` each canvas is drawn once.
  */
 import type { ThemeBackground } from "./types";
+import { onAppearanceChange } from "./appearance.svelte";
 
 type Pattern = NonNullable<ThemeBackground["pattern"]>;
 
@@ -224,9 +225,15 @@ let listening = false;
  * In the app the panel starts hidden; a plain browser (demo, screenshots) has no panel events.
  */
 let active = !(typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
+let allowAnimatedPatterns = true;
+let respectReduceMotion = true;
+let motionDurationScale = 1;
 
 const motionQuery = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-const reducedMotion = () => !!motionQuery?.matches;
+const isStill = () =>
+  !allowAnimatedPatterns ||
+  motionDurationScale <= 0 ||
+  (respectReduceMotion && !!motionQuery?.matches);
 
 /** A CSS color (maybe `var(--token)`) as the browser computes it for this canvas. */
 function resolve(canvas: HTMLCanvasElement, paint: string): string {
@@ -266,17 +273,22 @@ const running = () => active && !document.hidden;
 
 function loop(now: number) {
   frame = 0;
-  if (entries.size === 0 || !running() || reducedMotion()) return;
+  if (entries.size === 0 || !running() || isStill()) return;
   frame = requestAnimationFrame(loop);
   if (now - lastDraw < FRAME_MS - 1) return;
-  t += Math.min(now - (lastTick || now), 100) / 1000;
+  const speed = motionDurationScale > 0 ? 1 / Math.max(0.25, Math.min(2, motionDurationScale)) : 1;
+  t += (Math.min(now - (lastTick || now), 100) / 1000) * speed;
   lastTick = now;
   lastDraw = now;
   drawAll(now);
 }
 
 function sync() {
-  if (reducedMotion()) {
+  if (isStill()) {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
     t = STILL_T;
     drawAll(performance.now());
     return;
@@ -296,14 +308,34 @@ function listen() {
       frame = 0;
     } else sync();
   });
+  onAppearanceChange(() => refreshPatternColors());
   if (typeof matchMedia === "function") {
     motionQuery?.addEventListener("change", sync);
     // Token colors follow light/dark: look them up again and, when still, redraw right away.
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      for (const e of entries) e.resolvedAt = 0;
-      if (reducedMotion()) drawAll(performance.now());
+      refreshPatternColors();
     });
   }
+}
+
+/** Forces every mounted pattern canvas to re-resolve CSS token colors (after theme or appearance changes). */
+export function refreshPatternColors() {
+  for (const e of entries) e.resolvedAt = 0;
+  if (entries.size > 0 && (isStill() || !running())) {
+    drawAll(performance.now());
+  }
+}
+
+/** Applies resolved theme motion rules to animated patterns. Never overrides closed-panel pause. */
+export function setPatternsMotion(opts: {
+  animatedPatterns: boolean;
+  respectReduceMotion: boolean;
+  durationScale: number;
+}) {
+  allowAnimatedPatterns = opts.animatedPatterns;
+  respectReduceMotion = opts.respectReduceMotion;
+  motionDurationScale = opts.durationScale;
+  sync();
 }
 
 /** Pauses every pattern while the panel is hidden and resumes it when it is shown again. */
@@ -337,7 +369,7 @@ export function animatedPattern(canvas: HTMLCanvasElement, params: PatternParams
       entry.params = next;
       entry.seed = patternSeed(next.slot);
       entry.resolvedAt = 0;
-      if (reducedMotion()) draw(entry, performance.now());
+      if (isStill()) draw(entry, performance.now());
     },
     destroy() {
       observer?.disconnect();

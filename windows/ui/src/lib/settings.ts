@@ -2,7 +2,7 @@
 // shows it right away and sends the whole thing to the app.
 
 import { customSizeOf, defaultWindow, merge, order, sizes } from "./layout";
-import type { CardColor, CardSize, LimitWindow, PanelLayout, PanelOrder, ProviderId, Settings, Tab } from "./types";
+import type { AppearanceMode, CardColor, CardSize, LimitWindow, PanelLayout, PanelOrder, ProviderId, Settings, Tab } from "./types";
 
 const without = (list: ProviderId[], p: ProviderId) => list.filter((x) => x !== p);
 
@@ -87,3 +87,10 @@ export const setTab = (s: Settings, tab: Tab): Settings => ({ ...s, tab });
 export const setShelfExpanded = (s: Settings, shelfExpanded: boolean): Settings => ({ ...s, shelfExpanded });
 /** 0 keeps screenshots forever. */
 export const setShelfRetentionDays = (s: Settings, shelfRetentionDays: number): Settings => ({ ...s, shelfRetentionDays });
+export const setAppearance = (s: Settings, appearance: AppearanceMode): Settings => ({ ...s, appearance });
+export const isFavoriteTheme = (s: Settings, id: string): boolean => (s.favoriteThemes ?? []).includes(id);
+export function toggleFavoriteTheme(s: Settings, id: string): Settings {
+  const current = s.favoriteThemes ?? [];
+  const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+  return { ...s, favoriteThemes: next };
+}

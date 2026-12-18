@@ -1,10 +1,12 @@
 <!--
   What the theme draws on a block over its fill (BlockDecoration.swift): a gradient, then an
   image, then a pattern. First child of a `.block`; renders nothing in the built-in look.
+  Reads from the nearest scoped theme so screen / widget-type / widget-instance overrides apply.
 -->
 <script lang="ts">
   import { animatedPattern, isAnimatedPattern } from "../patternCanvas";
-  import { gradientCss, imageCss, patternCss, theme } from "../theme.svelte";
+  import { gradientCss, imageCss, patternCss } from "../theme.svelte";
+  import { useScopedTheme } from "../themeScope.svelte";
 
   /**
    * `fill` is the token of the block's fill: `accent`, `neutral`, `surface` or a card color.
@@ -12,7 +14,8 @@
    */
   let { fill, level = 0.5 }: { fill: string; level?: number } = $props();
 
-  const art = $derived(theme.backgrounds[fill]);
+  const scoped = useScopedTheme();
+  const art = $derived(scoped.backgrounds[fill]);
   const image = $derived(art?.image ? imageCss(art.image) : null);
   const animated = $derived(isAnimatedPattern(art?.pattern));
   const pattern = $derived(art?.pattern && !animated ? patternCss(art.pattern) : null);
@@ -52,14 +55,7 @@
     border-radius: inherit;
     overflow: hidden;
     pointer-events: none;
-  }
-  /* The block's own hairline sits under the art, so it is drawn again on top. */
-  .art::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 0.5px var(--hairline);
+    opacity: var(--surface-opacity, 1);
   }
   .layer {
     position: absolute;

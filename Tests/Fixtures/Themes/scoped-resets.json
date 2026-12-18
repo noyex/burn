@@ -1,0 +1,60 @@
+{
+  "name": "Scoped Resets",
+  "colors": {
+    "accent": "#7C5CFF",
+    "coral": "#101010",
+    "sky": "#101010",
+    "sky-ink": "#00FF00"
+  },
+  "shape": {
+    "radius": 20,
+    "gap": 10,
+    "pill": 0
+  },
+  "fonts": {
+    "text": "Installed Text"
+  },
+  "backgrounds": {
+    "coral": {
+      "gradient": { "colors": ["#101010", "#303030"], "angle": 45 },
+      "pattern": { "type": "dots", "spacing": 6 }
+    }
+  },
+  "typography": {
+    "scale": 1.25,
+    "weight": "bold"
+  },
+  "spacing": {
+    "density": "spacious",
+    "padding": 20
+  },
+  "borders": {
+    "width": 2,
+    "style": "dashed",
+    "color": "accent"
+  },
+  "meters": {
+    "style": "ring",
+    "fill": "accent"
+  },
+  "overrides": {
+    "screens": {
+      "usage": {
+        "reset": ["shape.radius", "backgrounds.coral.pattern", "dark.accent"],
+        "spacing": { "padding": 8 }
+      }
+    },
+    "widget-types": {
+      "clean-card": {
+        "reset": ["colors.coral", "colors.sky", "fonts.text", "typography", "meters.fill"],
+        "borders": { "width": 1 }
+      }
+    },
+    "widget-instances": {
+      "back-to-stock": {
+        "reset": "all",
+        "shape": { "radius": 6 }
+      }
+    }
+  }
+}

@@ -8,21 +8,22 @@ struct DashboardView: View {
     /// Opens Settings, where the dashboard is put together.
     let onEdit: () -> Void
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
-    private var theme: Theme { Theme(scheme) }
 
     var body: some View {
-        let shown = model.dashboardProviders
+        let placements = model.accountTiles(for: .dashboard)
+        let shown = placements.compactMap(\.legacyProvider)
+        let accounts = placements.filter { $0.legacyProvider == nil }
         let tiles = shown.filter(model.hasCard)
         let issues = shown.filter { !tiles.contains($0) }
         let stats = model.settings.dashboardStats
         let rows = Self.rows(tiles)
-        VStack(alignment: .leading, spacing: Bento.gap) {
-            if model.connected.isEmpty {
-                SignInBlock().reveal(visible, index: 0)
+        VStack(alignment: .leading, spacing: theme.gap) {
+            if model.accounts.snapshots.isEmpty {
+                SignInBlock().themeWidget(.notice).reveal(visible, index: 0)
             } else if !tiles.isEmpty {
-                CardGrid(rows: rows, spacing: Bento.gap) {
+                CardGrid(rows: rows, spacing: theme.gap) {
                     ForEach(tiles) { p in
                         tile(p)
                             .reveal(visible, index: rows.firstIndex { $0.contains(p) } ?? 0)
@@ -32,13 +33,18 @@ struct DashboardView: View {
             }
             ForEach(issues) { p in
                 ProviderIssueRow(provider: p, state: model.limits[p] ?? .loading)
+                    .themeWidget(.notice, instance: .provider(p))
                     .reveal(visible, index: rows.count)
+            }
+            ForEach(accounts) { tile in
+                AccountTileView(tile: tile).reveal(visible, index: rows.count)
             }
             if !stats.isEmpty {
                 DashboardSystem(snapshot: model.system.snapshot, stats: stats)
+                    .themeWidget(.readings)
                     .reveal(visible, index: rows.count + 1)
             }
-            if !model.connected.isEmpty, shown.isEmpty, stats.isEmpty {
+            if !model.accounts.snapshots.isEmpty, placements.isEmpty, stats.isEmpty {
                 empty.reveal(visible, index: 0)
             }
         }
@@ -54,12 +60,13 @@ struct DashboardView: View {
                       primary: model.limits[p]?.limits.flatMap { model.cardWindow(for: $0) },
                       color: model.settings.cardColor(p),
                       hidden: model.settings.hiddenCardWindows(p))
+            .themeWidget(.providerCard, instance: .provider(p))
             .frame(maxHeight: .infinity)
     }
 
     private var empty: some View {
         VStack(spacing: 10) {
-            Text("Nothing on the dashboard").font(.brand(12)).foregroundStyle(theme.secondary)
+            Text("Nothing on the dashboard").font(theme.font(12)).foregroundStyle(theme.secondary)
             Button("Choose what to show", action: onEdit)
                 .buttonStyle(PillButtonStyle(prominent: true))
         }
@@ -79,9 +86,9 @@ struct DashboardTile: View {
     /// Window ids the user switched off on the card.
     var hidden: Set<String> = []
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
-    private var ink: Color { Theme(scheme).ink(color) }
+    private var ink: Color { theme.ink(color) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -93,7 +100,7 @@ struct DashboardTile: View {
                     warning(primary)
                     Text(caption(primary))
                 }
-                .font(.brand(11))
+                .font(theme.font(11))
                 .opacity(0.75)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -103,11 +110,11 @@ struct DashboardTile: View {
                         warning(second)
                         Text(second.label).opacity(0.75)
                         Spacer(minLength: 4)
-                        Text("\(second.left)%").font(.brand(11, .bold)).monospacedDigit()
+                        Text("\(second.left)%").font(theme.font(11, .bold)).themeDigits(theme)
                             .contentTransition(.numericText(value: Double(second.left)))
-                            .animation(.snappy(duration: 0.3), value: second.left)
+                            .animation(theme.animation(0.3, spring: true), value: second.left)
                     }
-                    .font(.brand(11))
+                    .font(theme.font(11))
                     .lineLimit(1)
                     .padding(.top, 8)
                     RemainingBar(fraction: Double(second.left) / 100, ink: ink).padding(.top, 4)
@@ -115,7 +122,7 @@ struct DashboardTile: View {
             } else if state.limits == nil {
                 skeleton
             } else {
-                Text("No limits reported").font(.brand(11)).opacity(0.75).padding(.top, 10)
+                Text("No limits reported").font(theme.font(11)).opacity(0.75).padding(.top, 10)
             }
         }
         .foregroundStyle(ink)
@@ -132,13 +139,13 @@ struct DashboardTile: View {
         HStack(spacing: 6) {
             HStack(spacing: 5) {
                 ProviderGlyph(provider: provider, size: 12, color: ink)
-                Text(provider.name).font(.brand(12, .bold))
+                Text(provider.name).font(theme.font(12, .bold))
             }
             .layoutPriority(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let plan = state.limits?.plan {
                 Text(plan)
-                    .font(.brand(10.5))
+                    .font(theme.font(10.5))
                     .opacity(0.6)
                     .truncationMode(.tail)
             }
@@ -168,10 +175,10 @@ struct DashboardTile: View {
     private var skeleton: some View {
         Pulse {
             VStack(alignment: .leading, spacing: 6) {
-                Bento.pill.fill(ink.opacity(0.22)).frame(width: 58, height: 28)
-                Bento.pill.fill(ink.opacity(0.16)).frame(width: 70, height: 9)
+                theme.pill.fill(ink.opacity(0.22)).frame(width: 58, height: 28)
+                theme.pill.fill(ink.opacity(0.16)).frame(width: 70, height: 9)
                 Spacer(minLength: 8)
-                Bento.pill.fill(ink.opacity(0.16)).frame(maxWidth: .infinity).frame(height: 4)
+                theme.pill.fill(ink.opacity(0.16)).frame(maxWidth: .infinity).frame(height: 4)
             }
         }
         .padding(.top, 10)
@@ -193,9 +200,8 @@ struct DashboardSystem: View {
     let snapshot: SystemSnapshot
     let stats: [DashboardStat]
 
-    @Environment(\.colorScheme) private var scheme
+    @PanelTheme private var theme
 
-    private var theme: Theme { Theme(scheme) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -219,7 +225,7 @@ struct DashboardSystem: View {
                     Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10, weight: .semibold))
                 }
             }
-            .font(.brand(11))
+            .font(theme.font(11))
             .foregroundStyle(theme.secondary)
             .lineLimit(1)
             if let fraction = fraction(stat) {
@@ -228,8 +234,8 @@ struct DashboardSystem: View {
             } else {
                 Pulse {
                     VStack(alignment: .leading, spacing: 8) {
-                        Bento.pill.fill(theme.text.opacity(0.14)).frame(width: 48, height: 20)
-                        Bento.pill.fill(theme.text.opacity(0.1)).frame(maxWidth: .infinity).frame(height: 4)
+                        theme.pill.fill(theme.text.opacity(0.14)).frame(width: 48, height: 20)
+                        theme.pill.fill(theme.text.opacity(0.1)).frame(maxWidth: .infinity).frame(height: 4)
                     }
                 }
                 .padding(.top, 5)

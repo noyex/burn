@@ -21,3 +21,7 @@ sha2 = "0.10"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 ureq = { version = "3", features = ["json"] }
+
+[target.'cfg(windows)'.dependencies]
+# Already in the workspace (burn-app, burn-taskbar); here only for Credential Manager.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Credentials"] }

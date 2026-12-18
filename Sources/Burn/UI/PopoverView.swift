@@ -5,19 +5,22 @@ import SwiftUI
 @MainActor @Observable
 final class PanelCanvas {
     /// Room for the widest and tallest the content can get; the window never resizes while open.
-    static let maxSize = CGSize(width: PopoverView.expandedWidth + Bento.shadowInset.leading + Bento.shadowInset.trailing,
+    static let maxSize = CGSize(width: PopoverView.maxContentWidth + Bento.shadowInset.leading + Bento.shadowInset.trailing,
                                 height: 800)
     var width = maxSize.width
+    var height = maxSize.height
     var anchorX = maxSize.width / 2
 }
 
 struct PopoverView: View {
     let model: AppModel
     let canvas: PanelCanvas
-    /// `--settings` opens the preview window on Settings, for screenshots.
-    @State private var showingSettings = CommandLine.arguments.contains("--settings") || CommandLine.arguments.contains("--themes")
-    /// `--themes` opens it on the theme page.
-    @State private var pickingTheme = CommandLine.arguments.contains("--themes")
+    @State private var showingSettings: Bool
+    @State private var pickingTheme: Bool
+    @State private var managingAccounts = false
+    @State private var showingProxy: Bool
+    @State private var customizingBar: Bool
+    @State private var showingBurnFiles: Bool
     @State private var selection: Set<URL> = []
     @State private var confirmingClear = false
     @State private var copiedSelection = false
@@ -31,16 +34,65 @@ struct PopoverView: View {
     @State private var lastSwap: ProviderID?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PanelTheme private var theme
 
-    private var theme: Theme { Theme(scheme) }
+    init(model: AppModel, canvas: PanelCanvas, previewConfig: PreviewConfiguration? = nil) {
+        self.model = model
+        self.canvas = canvas
+        let page = previewConfig?.initialSettingsPage
+        _showingSettings = State(initialValue: page != nil)
+        _pickingTheme = State(initialValue: page == .themes)
+        _showingProxy = State(initialValue: page == .proxy)
+        _customizingBar = State(initialValue: page == .menuBar)
+        _showingBurnFiles = State(initialValue: page == .burnFiles)
+    }
     private static let usageWidth: CGFloat = 304
     static let expandedWidth: CGFloat = 644
+    /// Settings beside the widest layout panel.
+    static let maxContentWidth = usageWidth + previewGap + LayoutPanelWidth.maximum
     /// Doesn't depend on the tab, so the shelf keeps its grid while it fades out.
     private var shelfWidth: CGFloat { model.settings.shelfExpanded ? Self.expandedWidth : Self.usageWidth }
     /// Width of the blocks; the panel adds room for their shadows around it.
     private var width: CGFloat {
-        if showingSettings { return previewShown ? Self.usageWidth * 2 + Self.previewGap : Self.usageWidth }
+        if model.burnFiles.hasActivePresentation { return 340 }
+        if showingSettings { return previewShown ? Self.usageWidth + Self.previewGap + previewWidth : Self.usageWidth }
+        if let layout = model.layout { return layoutWidth(layout) }
         return model.settings.tab == .shelf ? shelfWidth : Self.usageWidth
+    }
+    private var previewWidth: CGFloat {
+        if let layout = model.layout {
+            return layoutWidth(layout, screen: studioPreviewScreen)
+        }
+        return classicPreviewTab == .shelf ? shelfWidth : Self.usageWidth
+    }
+
+    /// The screen Theme Studio edits in layout mode, or nil to stay on the current screen.
+    private var studioPreviewScreen: LayoutScreen? {
+        model.layout?.screen(for: ThemeStore.shared.previewScope)
+    }
+
+    /// The tab Theme Studio edits in classic mode, else the tab the user came from.
+    private var classicPreviewTab: PopoverTab {
+        switch ThemeStore.shared.previewScreen {
+        case .dashboard?: .dashboard
+        case .usage?: .usage
+        case .system?: .system
+        case .shelf?: .shelf
+        default: model.settings.tab
+        }
+    }
+
+    /// The active layout profile's own theme override, if any.
+    private var activeProfilePresentation: ThemePresentation? {
+        model.layout.flatMap { ThemeStore.shared.presentation(for: $0.profile.themeRef) }
+    }
+
+    /// The profile's panel width; an expanded Shelf screen grows to the wide preset.
+    private func layoutWidth(_ layout: LayoutEditorModel, screen: LayoutScreen? = nil) -> CGFloat {
+        let base = CGFloat(LayoutPanelWidth.clamp(layout.panelWidth))
+        let shown = screen ?? layout.screen
+        if shown.kind == .shelf, shown.shelf?.expanded == true { return max(base, Self.expandedWidth) }
+        return base
     }
     /// While a theme is being picked, the panel stands next to Settings as a live preview.
     private var previewShown: Bool { showingSettings && pickingTheme }
@@ -54,6 +106,7 @@ struct PopoverView: View {
 
     var body: some View {
         let visible = model.popoverVisible
+        let importPresented = model.burnFiles.hasActivePresentation
         ZStack(alignment: .topLeading) {
             if showingSettings {
                 HStack(alignment: .top, spacing: Self.previewGap) {
@@ -62,36 +115,82 @@ struct PopoverView: View {
                     }, onArrange: {
                         withAnimation(.snappy(duration: 0.25)) {
                             showingSettings = false
-                            model.settings.tab = .usage
-                            model.editingPanel = true
+                            pickingTheme = false
+                            showingProxy = false
+                            customizingBar = false
+                            showingBurnFiles = false
+                            model.openLayoutEditor()
                         }
-                    }, pickingTheme: $pickingTheme)
+                    }, pickingTheme: $pickingTheme, managingAccounts: $managingAccounts,
+                       showingProxy: $showingProxy, customizingBar: $customizingBar,
+                       showingBurnFiles: $showingBurnFiles,
+                       maxBodyHeight: settingsScrollMaxHeight)
+                    .environment(\.panelBodyMaxHeight, settingsScrollMaxHeight)
                     .block(.surface)
                     .frame(width: Self.usageWidth)
                     if previewShown {
-                        // The tab the user came from: the dashboard, or the Usage cards.
-                        let onDashboard = model.settings.tab == .dashboard
                         VStack(alignment: .leading, spacing: Bento.gap) {
-                            IconSwitcher(selection: .constant(onDashboard ? .dashboard : .usage)).padding(.bottom, 2)
-                            if onDashboard {
-                                DashboardView(model: model, visible: model.popoverVisible) {}
+                            if let layout = model.layout {
+                                layoutWorkspace(layout, previewScreen: studioPreviewScreen)
                             } else {
-                                usage
+                                let previewTab = classicPreviewTab
+                                IconSwitcher(selection: .constant(previewTab)).padding(.bottom, 2)
+                                switch previewTab {
+                                case .dashboard:
+                                    accountScrollable { DashboardView(model: model, visible: model.popoverVisible) {} }
+                                        .themeScope(.init(screen: .dashboard))
+                                case .usage:
+                                    VStack(alignment: .leading, spacing: usageGap) { usage }
+                                        .themeScope(.init(screen: .usage))
+                                case .system:
+                                    SystemView(monitor: model.system, visible: model.popoverVisible)
+                                        .themeScope(.init(screen: .system))
+                                case .shelf:
+                                    ShelfView(shelf: model.shelf, width: shelfWidth,
+                                              columns: model.settings.shelfExpanded ? 4 : 2,
+                                              maxHeight: model.settings.shelfExpanded ? 560 : 380,
+                                              selection: .constant([]))
+                                        .themeScope(.init(screen: .shelf))
+                                }
                             }
                         }
-                        .frame(width: Self.usageWidth)
+                        .frame(width: previewWidth)
+                        // What Theme Studio is editing or the pointer rests on, else the profile's theme.
+                        .environment(\.themePresentation, ThemeStore.shared.preview ?? activeProfilePresentation)
+                        .environment(\.colorScheme, previewScheme)
                         // Only there to be looked at.
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: -12)))
                     }
                 }
+                .frame(width: importPresented ? 0 : nil, height: importPresented ? 0 : nil)
+                .opacity(importPresented ? 0 : 1)
+                .allowsHitTesting(!importPresented)
+                .accessibilityHidden(importPresented)
                 .transition(tabTransition)
-            } else {
+            } else if !importPresented, let layout = model.layout, let detail = model.layoutDetail {
+                groupDetail(detail, layout: layout)
+                    .environment(\.themePresentation, activeProfilePresentation)
+                    .environment(\.colorScheme, activePanelScheme)
+                    .transition(tabTransition)
+            } else if !importPresented, let layout = model.layout {
+                layoutMain(layout)
+                    .environment(\.themePresentation, activeProfilePresentation)
+                    .environment(\.colorScheme, activePanelScheme)
+                    .transition(tabTransition)
+            } else if !importPresented {
                 main.transition(tabTransition)
+            }
+            if importPresented {
+                BurnImportPreviewView(model: model)
+                    .block(.surface)
+                    .frame(width: 340)
+                    .transition(tabTransition)
             }
         }
         .frame(width: width)
+        .environment(\.colorScheme, panelScheme)
         // Nearly invisible, but catches clicks in the gaps between blocks so they don't
         // fall through to the window below and close the panel.
         .background(Theme.hitArea)
@@ -109,10 +208,9 @@ struct PopoverView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Animated theme patterns stand still while the panel is closed.
         .environment(\.patternsMoving, visible)
-        // Reads every couple of seconds only while the System tab, or a dashboard with readings,
-        // is on screen. Here, not on `main`, which leaves the tree when Settings opens and would
-        // never see that change.
-        .onChange(of: visible && readingsShown && !showingSettings, initial: true) { _, live in
+        // Reads every couple of seconds only while a screen with readings is visible (including
+        // the Theme Studio preview; demo sandboxes pin the monitor so live polling stays off).
+        .onChange(of: visible && readingsShown, initial: true) { _, live in
             model.system.setLive(live)
         }
         .onChange(of: visible) { _, visible in
@@ -121,17 +219,64 @@ struct PopoverView: View {
             guard !visible else { return }
             var instant = Transaction()
             instant.disablesAnimations = true
+            ThemeStore.shared.clearHover()
             withTransaction(instant) {
                 showingSettings = false
                 pickingTheme = false
+                managingAccounts = false
+                showingProxy = false
+                customizingBar = false
+                showingBurnFiles = false
                 selection = []
                 confirmingClear = false
+                if model.layout?.isEditing == true { model.layout?.endEditing() }
+                model.layoutDetail = nil
             }
+        }
+        .onChange(of: layoutCatalog, initial: true) { _, catalog in
+            if let catalog { model.layout?.catalog = catalog }
+        }
+        .onChange(of: layoutThemeScopes, initial: true) { _, scopes in
+            ThemeStore.shared.registerScopes(scopes, from: "layout")
+        }
+        .onDisappear {
+            ThemeStore.shared.registerScopes([], from: "layout")
         }
     }
 
+    /// Rebuilt from live accounts, so names, groups and limit windows in the editor stay current.
+    private var layoutCatalog: LayoutWidgetCatalog? { model.layout == nil ? nil : model.panelWidgetCatalog }
+    /// Real screens and widgets of the active layout profile offered to Theme Studio's scope picker.
+    private var layoutThemeScopes: [ThemeStudioScope] { model.layout?.themeStudioScopes ?? [] }
+
+    /// Space between the Usage cards: the draft's while the preview next to Settings shows one.
+    private var usageGap: CGFloat {
+        let look = (previewShown ? ThemeStore.shared.preview?.look : nil) ?? ThemeStore.shared.theme
+        return look.resolved(screen: .usage).gap
+    }
+
+    /// Scrollable height cap for Settings and its subpages so the pinned header and footer never clip
+    /// past the canvas or screen bounds.
+    private var settingsScrollMaxHeight: CGFloat {
+        let chrome = Bento.shadowInset.top + Bento.shadowInset.bottom + 104
+        return max(320, min(640, canvas.height - chrome))
+    }
+
+    /// Day or night when the user picked one for Burn, else the system's.
+    private var panelScheme: ColorScheme { ThemeStore.shared.appearance.scheme ?? scheme }
+    /// Profile appearance override when a layout profile specifies one.
+    private var activePanelScheme: ColorScheme { model.layout?.profile.themeRef?.appearance?.colorScheme ?? panelScheme }
+    /// Theme Studio can look at the other appearance without changing the panel's.
+    private var previewScheme: ColorScheme { ThemeStore.shared.previewAppearance?.scheme ?? activePanelScheme }
+
     private var readingsShown: Bool {
-        switch model.settings.tab {
+        if showingSettings && !previewShown { return false }
+        if let layout = model.layout {
+            let screen = previewShown ? (studioPreviewScreen ?? layout.displayedScreen) : layout.displayedScreen
+            return screen.kind == .grid && screen.widgets.contains { !$0.hidden && $0.source.domain == .system }
+        }
+        let tab = previewShown ? classicPreviewTab : model.settings.tab
+        return switch tab {
         case .system: true
         case .dashboard: !model.settings.dashboardStats.isEmpty
         case .usage, .shelf: false
@@ -154,23 +299,29 @@ struct PopoverView: View {
             ZStack(alignment: .topLeading) {
                 switch settings.tab {
                 case .dashboard:
-                    DashboardView(model: model, visible: model.popoverVisible) {
-                        withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
+                    accountScrollable {
+                        DashboardView(model: model, visible: model.popoverVisible) {
+                            withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
+                        }
                     }
+                    .themeScope(.init(screen: .dashboard))
                     .frame(width: Self.usageWidth)
                     .transition(tabTransition)
                 case .usage:
                     VStack(alignment: .leading, spacing: Bento.gap) { usage }
+                        .themeScope(.init(screen: .usage))
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
                 case .system:
                     SystemView(monitor: model.system, visible: model.popoverVisible)
+                        .themeScope(.init(screen: .system))
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
                 case .shelf:
                     ShelfView(shelf: model.shelf, width: shelfWidth,
                               columns: settings.shelfExpanded ? 4 : 2, maxHeight: settings.shelfExpanded ? 560 : 380,
                               selection: $selection)
+                        .themeScope(.init(screen: .shelf))
                         .transition(tabTransition)
                 }
             }
@@ -205,20 +356,26 @@ struct PopoverView: View {
 
     // MARK: Usage
 
-    @ViewBuilder
     private var usage: some View {
+        accountScrollable { VStack(alignment: .leading, spacing: Bento.gap) { usageContent } }
+    }
+
+    @ViewBuilder
+    private var usageContent: some View {
         let visible = model.popoverVisible
         let editing = model.editingPanel
-        let shown = model.panelProviders
+        let placements = model.accountTiles(for: .usage)
+        let shown = placements.compactMap(\.legacyProvider)
+        let accounts = placements.filter { $0.legacyProvider == nil }
         let cards = shown.filter(model.hasCard)
         let issues = shown.filter { !cards.contains($0) }
         let sizes = model.settings.cardSizes(for: cards)
         let rows = PanelArrangement.rows(cards, sizes: sizes)
-        if model.connected.isEmpty {
-            SignInBlock().reveal(visible, index: 0)
+        if model.accounts.snapshots.isEmpty {
+            SignInBlock().themeWidget(.notice).reveal(visible, index: 0)
         } else {
             if !cards.isEmpty {
-                CardGrid(rows: rows, spacing: Bento.gap) {
+                CardGrid(rows: rows, spacing: usageGap) {
                     ForEach(cards) { p in
                         card(p, size: sizes[p] ?? .m)
                             .reveal(visible, index: rows.firstIndex { $0.contains(p) } ?? 0)
@@ -234,10 +391,16 @@ struct PopoverView: View {
             }
             ForEach(issues) { p in
                 ProviderIssueRow(provider: p, state: model.limits[p] ?? .loading)
+                    .themeWidget(.notice, instance: .provider(p))
                     .allowsHitTesting(!editing)
                     .wiggle(editing, seed: seed(p), amplitude: 0.35)
                     .reveal(visible, index: rows.count)
             }
+        }
+        ForEach(accounts) { tile in
+            AccountTileView(tile: tile)
+                .allowsHitTesting(!editing)
+                .reveal(visible, index: rows.count)
         }
         spend
             .allowsHitTesting(!editing)
@@ -247,9 +410,18 @@ struct PopoverView: View {
     }
 
     @ViewBuilder
+    private func accountScrollable<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if model.supportsAccountManagement {
+            AccountPanelScroll(maxHeight: 560, shadowPadding: 14, content: content)
+        } else {
+            content()
+        }
+    }
+
+    @ViewBuilder
     private var spend: some View {
         if model.hasUsage {
-            SpendBlock(model: model)
+            SpendBlock(model: model).themeWidget(.spend)
         } else if let pct = model.importPercent {
             ProgressView(value: Double(pct), total: 100) {
                 Text("Importing usage from local session logs…").font(.brand(11))
@@ -290,6 +462,7 @@ struct PopoverView: View {
                       primary: model.limits[p]?.limits.flatMap { model.cardWindow(for: $0) },
                       size: size, color: model.settings.cardColor(p),
                       hidden: model.settings.hiddenCardWindows(p))
+            .themeWidget(.providerCard, instance: .provider(p))
             .frame(maxHeight: .infinity)
     }
 
@@ -300,9 +473,133 @@ struct PopoverView: View {
 
     private static let cardSpace = "cards"
 
+    /// A long press or right click on the classic panel opens the layout editor.
     private func startEditing() {
-        guard !model.editingPanel else { return }
-        withAnimation(.snappy(duration: 0.25)) { model.editingPanel = true }
+        guard !model.editingPanel, model.layout?.isEditing != true else { return }
+        withAnimation(.snappy(duration: 0.25)) { model.openLayoutEditor() }
+    }
+
+    // MARK: Layout
+
+    /// The panel once the user has a layout: their screens, widgets and profiles.
+    private func layoutMain(_ layout: LayoutEditorModel) -> some View {
+        VStack(alignment: .leading, spacing: theme.gap) {
+            layoutWorkspace(layout)
+            if !layout.isEditing {
+                footer.padding(.top, 2).transition(.opacity)
+            }
+        }
+        .onChange(of: model.shelf.items) { _, items in
+            selection.formIntersection(items.map(\.id))
+        }
+        .onChange(of: layout.currentScreenId) { _, _ in selection = [] }
+    }
+
+    private func layoutWorkspace(_ layout: LayoutEditorModel, previewScreen: LayoutScreen? = nil) -> some View {
+        let shown = previewScreen ?? layout.screen
+        let burnActions = previewScreen == nil ? burnEditorActions(for: layout) : nil
+        return LayoutWorkspaceView(model: layout, maxCanvasHeight: 600, previewScreen: previewScreen, burnActions: burnActions) { context in
+            PanelLayoutWidget(app: model, context: context) { tool in runTool(tool) }
+        } shelf: { semantics in
+            ShelfView(shelf: model.shelf, width: layoutWidth(layout, screen: shown),
+                      columns: semantics.expanded ? semantics.expandedColumns : semantics.compactColumns,
+                      maxHeight: semantics.expanded ? 560 : 380,
+                      selection: previewScreen == nil ? $selection : .constant([]))
+        }
+        .environment(\.showAccountGroup) { id in
+            withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = .group(id) }
+        }
+    }
+
+    private func burnEditorActions(for layout: LayoutEditorModel) -> BurnLayoutEditorActions {
+        BurnLayoutEditorActions(
+            exportLayout: {
+                if model.burnFiles.exportLayoutInteractive(from: model),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            exportProfile: { profile, includeTheme in
+                let themeId = profile.themeRef?.themeId ?? ThemeStore.shared.selected
+                if model.burnFiles.exportProfileInteractive(profile, includeTheme: includeTheme, themeId: themeId, from: model),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            exportTileStyle: { widget in
+                if model.burnFiles.exportTileStyleInteractive(widget: widget, themeId: layout.profile.themeRef?.themeId),
+                   let notice = model.burnFiles.lastNotice {
+                    let suffix = notice.omissions.isEmpty ? "" : " (\(notice.omissions.count) omitted)"
+                    layout.show("\(notice.title)\(suffix)", canUndo: false)
+                } else if let err = model.burnFiles.lastError {
+                    layout.show(err, canUndo: false)
+                }
+            },
+            importBurnFile: { targetTile in
+                model.burnFiles.promptAndImport(targetTile: targetTile)
+            }
+        )
+    }
+
+    /// Every account of a group at its natural height, for a layout cell too small to hold them.
+    /// Its own page like Settings, so nothing on the grid moves and nothing scrolls inside a widget.
+    private func groupDetail(_ id: AccountTileID, layout: LayoutEditorModel) -> some View {
+        let tile = model.layoutAccountTile(for: id.layoutSource).map { tile -> AccountTile in
+            // The summary already sent the user here; show the accounts themselves.
+            guard case .group(var group, let members) = tile.content, group.mode == .combined else { return tile }
+            group.presentation = AccountGroupMode.stacked.rawValue
+            return AccountTile(id: tile.id, content: .group(group, members))
+        }
+        let back = {
+            withAnimation(.snappy(duration: 0.25)) { model.layoutDetail = nil }
+        }
+        return VStack(alignment: .leading, spacing: Bento.gap) {
+            HStack(spacing: Bento.gap) {
+                RoundIconButton(systemName: "chevron.left", label: "Back", action: back)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+            }
+            if let tile {
+                AccountPanelScroll(maxHeight: min(600, settingsScrollMaxHeight), shadowPadding: 14) { AccountTileView(tile: tile) }
+            } else {
+                Text("This group no longer exists.").font(.brand(12)).foregroundStyle(theme.secondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .onChange(of: layout.isEditing) { _, editing in if editing { back() } }
+    }
+
+    private func runTool(_ tool: String) {
+        switch tool {
+        case "refresh": model.refreshPanelData()
+        case "settings":
+            withAnimation(.snappy(duration: 0.25)) {
+                managingAccounts = false
+                showingSettings = true
+            }
+        default: break
+        }
+    }
+
+    /// Which footer row is shown: from the classic tab, or from the layout screen on display.
+    private enum FooterRow { case limits, shelf, system }
+
+    private var footerRow: FooterRow {
+        if let screen = model.layout?.screen {
+            if screen.kind == .shelf { return .shelf }
+            return screen.builtInRole == .system ? .system : .limits
+        }
+        switch model.settings.tab {
+        case .dashboard, .usage: return .limits
+        case .shelf: return .shelf
+        case .system: return .system
+        }
     }
 
     /// Follows the pointer with a copy of the card while the card itself leaves a gap that moves
@@ -349,9 +646,10 @@ struct PopoverView: View {
     // MARK: Footer
 
     private var footer: some View {
-        let onUsage = model.settings.tab == .usage
-        let onLimits = onUsage || model.settings.tab == .dashboard
-        let onShelf = model.settings.tab == .shelf
+        let row = footerRow
+        let onUsage = model.layout == nil && model.settings.tab == .usage
+        let onLimits = row == .limits
+        let onShelf = row == .shelf
         let editing = model.editingPanel
         return HStack(spacing: Bento.gap) {
             // The rows stay in the tree and crossfade: a row that was inserted or removed would
@@ -369,7 +667,7 @@ struct PopoverView: View {
                     Button("Activity Monitor") { openActivityMonitor() }
                         .buttonStyle(PillButtonStyle())
                 }
-                .footerRow(shown: model.settings.tab == .system)
+                .footerRow(shown: row == .system)
                 HStack(spacing: Bento.gap) {
                     Text("Drag to reorder").foregroundStyle(theme.secondary).padding(.leading, 8)
                     Spacer()
@@ -384,19 +682,31 @@ struct PopoverView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
             }
             if !editing {
+                if onLimits && model.supportsAccountManagement {
+                    RoundIconButton(systemName: "person.2", label: "Accounts & groups") {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            managingAccounts = true
+                            showingSettings = true
+                        }
+                    }
+                }
                 RoundIconButton(systemName: "gearshape", label: "Settings") {
-                    withAnimation(.snappy(duration: 0.25)) { showingSettings = true }
+                    withAnimation(.snappy(duration: 0.25)) {
+                        managingAccounts = false
+                        showingSettings = true
+                    }
                 }
                 .transition(.opacity)
             }
         }
-        .font(.brand(11))
+        .font(theme.font(11))
         .padding(4)
-        .floating(theme.surface, in: Bento.pill)
+        .floating(.surface, in: theme.pill)
         .animation(.easeOut(duration: 0.2), value: updateShown)
     }
 
     private func openActivityMonitor() {
+        guard !model.isIsolated else { return }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: .init())
     }
@@ -404,7 +714,7 @@ struct PopoverView: View {
     /// Kept out of the way while screenshots are selected or cards are arranged, the footer is full then.
     private var updateShown: Updater.Release? {
         guard !model.editingPanel else { return nil }
-        return model.settings.tab != .shelf || selection.isEmpty ? model.updater.available : nil
+        return footerRow != .shelf || selection.isEmpty ? model.updater.available : nil
     }
 
     private func updateButton(_ release: Updater.Release) -> some View {
@@ -430,7 +740,7 @@ struct PopoverView: View {
     /// Copies an image of the period's spend; morphs into "Copied" for a moment.
     private func shareButton(_ usage: UsageSummary) -> some View {
         Button {
-            guard ShareCard.copy(usage) else { return }
+            guard !model.isIsolated, ShareCard.copy(usage) else { return }
             withAnimation(.snappy(duration: 0.25)) { copiedShare = true }
             resetLater("share", after: 1.4) {
                 withAnimation(.easeOut(duration: 0.25)) { copiedShare = false }

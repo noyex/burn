@@ -354,6 +354,7 @@ name = "burn-app"
 version = "0.1.0"
 dependencies = [
  "burn-core",
+ "burn-system",
  "burn-taskbar",
  "chrono",
  "notify",
@@ -381,6 +382,16 @@ dependencies = [
  "sha2",
  "tiny-skia",
  "ureq",
+ "windows",
+]
+
+[[package]]
+name = "burn-system"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

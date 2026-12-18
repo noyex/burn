@@ -1,0 +1,34 @@
+{
+  "name": "Midnight",
+  "colors": {
+    "base": "#0B0B14", "surface": "#12121F", "neutral": "#16162A", "neutral-hover": "#1E1E38", "raised": "#26264A",
+    "text": "#EDEBFF", "secondary": "#8C89B3", "switcher": "#16162A", "switcher-ink": "#EDEBFF",
+    "hairline": "#7C5CFF40", "shadow": "#00000099",
+    "accent": "#5B3CF0", "accent-ink": "#FFFFFF",
+    "coral": "#12121F", "coral-ink": "#FFD7C2", "mono": "#12121F", "mono-ink": "#EDEBFF",
+    "lavender": "#16162A", "lavender-ink": "#E3DCFF", "sky": "#0F1A2B", "sky-ink": "#D5F0FF"
+  },
+  "shape": { "radius": 18, "gap": 8 },
+  "backgrounds": {
+    "accent": {
+      "gradient": { "colors": ["#8B6CFF", "#5B3CF0", "#2A1A8C"], "angle": 160 },
+      "pattern": { "type": "wave", "color": "#FFFFFF", "highlight": "#D9CCFF", "opacity": 0.45, "spacing": 6.5, "size": 1.2 }
+    },
+    "coral": {
+      "gradient": { "colors": ["#FF8A5C00", "#FF8A5C2E"], "angle": 180 },
+      "pattern": { "type": "dots", "color": "#FFFFFF", "opacity": 0.2, "spacing": 13, "size": 1 }
+    },
+    "mono": {
+      "gradient": { "colors": ["#7C5CFF00", "#7C5CFF33"], "angle": 180 },
+      "pattern": { "type": "dots", "color": "#FFFFFF", "opacity": 0.2, "spacing": 13, "size": 1 }
+    },
+    "lavender": {
+      "gradient": { "colors": ["#B79CFF00", "#B79CFF33"], "angle": 180 },
+      "pattern": { "type": "dots", "color": "#FFFFFF", "opacity": 0.2, "spacing": 13, "size": 1 }
+    },
+    "sky": {
+      "gradient": { "colors": ["#38BDF800", "#38BDF82E"], "angle": 180 },
+      "pattern": { "type": "dots", "color": "#FFFFFF", "opacity": 0.2, "spacing": 13, "size": 1 }
+    }
+  }
+}

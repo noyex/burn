@@ -1,0 +1,20 @@
+{
+  "name": "Paper",
+  "colors": {
+    "base": "#F3EEE3", "surface": "#FBF8F1", "neutral": "#EAE3D4", "neutral-hover": "#E1D9C7", "raised": "#FFFFFF",
+    "text": "#231F1A", "secondary": "#6C6458", "switcher": "#231F1A", "switcher-ink": "#FBF8F1",
+    "hairline": "#231F1A1F", "shadow": "#3A2E1A33",
+    "accent": "#F7F2E6", "accent-ink": "#231F1A",
+    "coral": "#BA5139", "coral-ink": "#FFF8EE", "mono": "#231F1A", "mono-ink": "#F6F0E1",
+    "lavender": "#DCD3E6", "lavender-ink": "#2A2240", "sky": "#D1DEE6", "sky-ink": "#1B2E3B"
+  },
+  "shape": { "radius": 8, "gap": 6 },
+  "fonts": { "text": ["Iowan Old Style", "Georgia"] },
+  "backgrounds": {
+    "accent": { "pattern": { "type": "grid", "color": "#3F5F8F", "opacity": 0.22, "spacing": 12, "size": 0.5 } },
+    "coral": { "pattern": { "type": "lines", "opacity": 0.08, "spacing": 4, "size": 0.5 } },
+    "mono": { "pattern": { "type": "dots", "opacity": 0.14, "spacing": 4, "size": 0.8, "fade": "top" } },
+    "lavender": { "pattern": { "type": "lines", "color": "#2A2240", "opacity": 0.06, "spacing": 4, "size": 0.5 } },
+    "sky": { "pattern": { "type": "dots", "color": "#1B2E3B", "opacity": 0.1, "spacing": 4, "size": 0.8, "fade": "top" } }
+  }
+}

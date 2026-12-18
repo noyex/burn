@@ -1,0 +1,70 @@
+{
+  "name": "Diagnostics Test",
+  "unknown-top": true,
+  "typography": {
+    "extra": 1,
+    "scale": 2.5,
+    "display-scale": "big",
+    "weight": "ultralight",
+    "tabular-numbers": 1
+  },
+  "spacing": {
+    "density": "huge",
+    "padding": 1,
+    "item-gap": false
+  },
+  "borders": {
+    "width": 10,
+    "style": "dotted",
+    "color": "menubar-warn",
+    "opacity": -0.5
+  },
+  "effects": {
+    "shadow": "massive",
+    "shadow-radius": 100,
+    "shadow-y": -50,
+    "material": "metal",
+    "blur": 99,
+    "opacity": 0.05
+  },
+  "motion": {
+    "preset": "wild",
+    "duration-scale": 5,
+    "animated-patterns": "yes"
+  },
+  "meters": {
+    "style": "pie",
+    "chart-style": "radar",
+    "thickness": 1,
+    "track-opacity": 2,
+    "show-labels": 0,
+    "fill": "nope"
+  },
+  "overrides": {
+    "bogus": {},
+    "screens": {
+      "": { "shape": { "radius": 8 } },
+      " padded ": { "shape": { "radius": 8 } },
+      "bad\nid": { "shape": { "radius": 8 } },
+      "not-object": 42,
+      "valid-screen": {
+        "extra": 1,
+        "reset": ["shape.nope", 5, "backgrounds.text"],
+        "shape": { "radius": 99 },
+        "fonts": { "text": "Missing Font" },
+        "backgrounds": {
+          "coral": {
+            "image": { "file": "../escape.png" }
+          }
+        }
+      }
+    },
+    "widget-types": "not-an-object",
+    "widget-instances": {
+      "w1": {
+        "reset": "unknown.target",
+        "colors": "bad"
+      }
+    }
+  }
+}

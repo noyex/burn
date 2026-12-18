@@ -48,9 +48,16 @@ cargo run -p burn-core --bin burn-cli -- import    # import and print totals (st
 `expected-usage.tsv`, written by the Mac app's importer. After changing the fixtures or the Swift
 parsers, regenerate it on a Mac with `scripts/update-usage-fixture.sh`.
 
-In a plain browser (`cd ui && npm run dev`) the panel shows demo data: `?demo=loading`,
-`?demo=signedOut`, `?demo=empty`, `?demo=importing`, `?demo=emptyShelf`. `?theme=circuit` turns
-on a built-in theme and `#settings/theme` opens the theme page.
+In a plain browser (`cd ui && npm run dev`) the panel uses synthetic data and keeps edits in memory
+until reload. `?demo=accounts` shows grouped and standalone accounts. `?demo=bar#settings` opens
+Settings with a custom Taskbar widget, two Codex readings and an offline account. Other fixtures
+include `?demo=loading`, `?demo=signedOut`, `?demo=empty`, `?demo=importing` and `?demo=emptyShelf`.
+`?theme=circuit` turns on a built-in theme and `#settings/theme` opens the theme page.
+
+Native `burn.exe` rejects preview flags. `BURN_HOME` redirects provider paths and defaults Burn's
+data folder to `<home>/.burn-dev`. `BURN_DATA_DIR` and `BURN_DB` still override the data folder and
+usage database. The native app still uses host services, including clipboard, taskbar, the login
+item registry key, WebView2 storage, updates and native logs. Use the browser for isolated demos.
 
 `cargo clippy -p burn-taskbar --target x86_64-pc-windows-msvc` type-checks the widget from a Mac.
 The rest bundles SQLite (C) and needs the Windows SDK: the **Windows** workflow lints, tests and

@@ -1,0 +1,178 @@
+{
+  "accounts": [
+    {
+      "id": "account-1",
+      "kind": "account",
+      "provider": "claude"
+    },
+    {
+      "id": "account-group-1",
+      "kind": "accountGroup"
+    }
+  ],
+  "format": "burn",
+  "kind": "profile",
+  "name": "Daily Workspace",
+  "profile": {
+    "activeScreenId": "screen-usage",
+    "id": "profile-main",
+    "name": "Daily Workspace",
+    "screens": [
+      {
+        "builtInRole": "usage",
+        "grid": {
+          "columns": 12,
+          "packing": "vertical",
+          "rowUnit": "standard"
+        },
+        "groups": [
+          {
+            "collapsed": false,
+            "id": "grp-visual",
+            "name": "Group 1",
+            "widgetIds": [
+              "widget-account-1",
+              "widget-group-1"
+            ]
+          }
+        ],
+        "id": "screen-usage",
+        "kind": "grid",
+        "name": "Usage",
+        "widgets": [
+          {
+            "frame": {
+              "h": 2,
+              "w": 6,
+              "x": 0,
+              "y": 0
+            },
+            "hidden": false,
+            "id": "widget-account-1",
+            "kind": "accountCard",
+            "locked": false,
+            "options": {
+              "customSurfaceToken": true,
+              "display": "ring"
+            },
+            "source": {
+              "domain": "account",
+              "qualifier": "account-group-1",
+              "scope": "5h",
+              "targetId": "account-1"
+            },
+            "themeRef": {
+              "surfaceToken": "coral"
+            }
+          },
+          {
+            "frame": {
+              "h": 2,
+              "w": 6,
+              "x": 6,
+              "y": 0
+            },
+            "hidden": false,
+            "id": "widget-group-1",
+            "kind": "accountGroupSummary",
+            "locked": false,
+            "source": {
+              "domain": "accountGroup",
+              "scope": "stacked",
+              "targetId": "account-group-1"
+            }
+          },
+          {
+            "frame": {
+              "h": 2,
+              "w": 12,
+              "x": 0,
+              "y": 2
+            },
+            "hidden": false,
+            "id": "w-system-overview",
+            "kind": "resourceOverview",
+            "locked": false,
+            "options": {
+              "click": "screen:screen-shelf"
+            },
+            "source": {
+              "domain": "system",
+              "scope": "cpu,memory,disk",
+              "targetId": "overview"
+            },
+            "title": "System Overview"
+          }
+        ]
+      },
+      {
+        "builtInRole": "shelf",
+        "grid": {
+          "columns": 12,
+          "packing": "vertical",
+          "rowUnit": "standard"
+        },
+        "groups": [],
+        "id": "screen-shelf",
+        "kind": "shelf",
+        "name": "Shelf",
+        "shelf": {
+          "compactColumns": 3,
+          "expanded": true,
+          "expandedColumns": 4,
+          "showFooterActions": true
+        },
+        "widgets": []
+      }
+    ],
+    "themeRef": {
+      "appearance": "dark",
+      "themeId": "burn:embedded"
+    }
+  },
+  "theme": {
+    "backgrounds": {
+      "coral": {
+        "pattern": {
+          "opacity": 0.3,
+          "spacing": 8,
+          "type": "dots"
+        }
+      }
+    },
+    "colors": {
+      "accent": "#7C5CFF"
+    },
+    "fonts": {
+      "text": [
+        "Avenir Next"
+      ]
+    },
+    "name": "Desk Theme",
+    "overrides": {
+      "widget-instances": {
+        "w-usage-provider-claude": {
+          "meters": {
+            "style": "ring"
+          }
+        },
+        "widget-account-1": {
+          "borders": {
+            "color": "accent",
+            "style": "solid",
+            "width": 2
+          }
+        },
+        "widget-group-1": {
+          "effects": {
+            "shadow": "strong"
+          }
+        }
+      }
+    },
+    "shape": {
+      "radius": 24
+    }
+  },
+  "version": 1
+}
