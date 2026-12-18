@@ -152,7 +152,7 @@ struct PanelRateWidget: View {
         let detail = member.status == "Connected" ? member.state?.limits?.plan : member.status
         LayoutWidgetBlock(context: context, detail: detail, provider: member.icon == nil ? member.provider : nil) { ink in
             if let primary {
-                limits(primary, ink: ink)
+                limits(primary)
             } else if case .loading = member.state {
                 Pulse { theme.pill.fill(ink.opacity(0.18)).frame(width: 56, height: 8) }
             } else {
@@ -163,7 +163,7 @@ struct PanelRateWidget: View {
     }
 
     @ViewBuilder
-    private func limits(_ primary: LimitWindow, ink: Color) -> some View {
+    private func limits(_ primary: LimitWindow) -> some View {
         let widget = context.widget
         let value = primary.left == 0 && primary.percent < 100 ? "<1%" : "\(primary.left)%"
         let compact = context.size.height < 80 || widget.display == .compact
@@ -178,18 +178,11 @@ struct PanelRateWidget: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    if widget.display == .ring {
-                        LayoutRing(fraction: Double(primary.left) / 100, ink: ink)
-                            .frame(width: 28, height: 28)
-                    }
                     Text(value)
-                        .font(theme.font(widget.display == .bar ? 16 : 27, .display)).themeDigits(theme)
+                        .font(theme.font(27, .display)).themeDigits(theme)
                     if context.size.width >= 145 {
                         Text(primary.label).font(theme.font(11)).opacity(0.75).lineLimit(1)
                     }
-                }
-                if widget.display == .bar {
-                    RemainingBar(fraction: Double(primary.left) / 100, ink: ink)
                 }
                 let reset = Format.reset(primary.resetsAt)
                 if !reset.isEmpty {

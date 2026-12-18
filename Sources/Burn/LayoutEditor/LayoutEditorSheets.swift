@@ -398,7 +398,9 @@ struct LayoutInspectorSheet: View {
                     dataSection
                     VStack(alignment: .leading, spacing: 6) {
                         FieldLabel("Display")
-                        ChoicePills(options: catalog.displayStyles(for: widget.kind), selection: widget.display,
+                        let displayOptions = catalog.displayStyles(for: widget.kind)
+                        ChoicePills(options: displayOptions,
+                                    selection: displayOptions.contains(widget.display) ? widget.display : .automatic,
                                     title: \.title, symbol: { $0.symbol }) { style in
                             model.update(widget.id) { $0.setOption(LayoutOptionKey.display, style == .automatic ? nil : .string(style.rawValue)) }
                         }

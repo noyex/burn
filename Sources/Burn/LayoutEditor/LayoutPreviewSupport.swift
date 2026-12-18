@@ -79,21 +79,7 @@ struct LayoutPreviewWidget: View {
     private func limitBody(primary: LayoutPreviewData.Window, second: LayoutPreviewData.Window?, ink: Color) -> some View {
         let style = resolvedStyle
         switch style {
-        case .ring:
-            HStack(spacing: 10) {
-                LayoutRing(fraction: Double(primary.left) / 100, ink: ink)
-                    .frame(width: ringSize, height: ringSize)
-                    .overlay { Text("\(primary.left)").font(.brand(ringSize * 0.32, .bold)).monospacedDigit() }
-                if context.size.width >= 150 {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(primary.label).font(.brand(12, .bold))
-                        Text(primary.reset).font(.brand(11)).opacity(0.75)
-                    }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        case .bar, .compact:
+        case .compact:
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(primary.label).font(.brand(11)).opacity(0.75)
@@ -101,15 +87,6 @@ struct LayoutPreviewWidget: View {
                     Text("\(primary.left)% left").font(.brand(12, .bold)).monospacedDigit()
                 }
                 RemainingBar(fraction: Double(primary.left) / 100, ink: ink)
-                if style == .bar, context.rows >= 2, let second {
-                    HStack {
-                        Text(second.label).font(.brand(11)).opacity(0.75)
-                        Spacer(minLength: 4)
-                        Text("\(second.left)%").font(.brand(11, .bold)).monospacedDigit()
-                    }
-                    .padding(.top, 2)
-                    RemainingBar(fraction: Double(second.left) / 100, ink: ink)
-                }
             }
         default:
             VStack(alignment: .leading, spacing: 2) {
@@ -123,7 +100,6 @@ struct LayoutPreviewWidget: View {
                         Text("\(second.left)%").font(.brand(11, .bold)).monospacedDigit()
                     }
                     .font(.brand(11))
-                    RemainingBar(fraction: Double(second.left) / 100, ink: ink).padding(.top, 2)
                 }
             }
         }
@@ -277,7 +253,6 @@ enum LayoutPreviewFixtures {
         let widgets = doc.profiles.first { $0.id == profileId }?.screens.first { $0.id == studio.id }?.widgets ?? []
         if let codex = widgets.first(where: { $0.source.targetId == "codex" }) {
             doc = (try? LayoutEngine.updateWidget(in: doc, profileId: profileId, screenId: studio.id, widgetId: codex.id) {
-                $0.setOption(LayoutOptionKey.display, .string(LayoutDisplayStyle.ring.rawValue))
                 $0.setClickAction(.openScreen("screen-usage"))
             }) ?? doc
         }
