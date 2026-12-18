@@ -173,11 +173,17 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("build Burn")
-        .run(|_app, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // On the UI thread, before the process ends: no ghost tray icon, no orphaned widget.
+                // On the UI thread, before the process ends: close WebView2, remove the tray icon
+                // and widget, and release Direct2D/DirectWrite COM objects outside ExitProcess.
                 #[cfg(windows)]
-                burn_taskbar::win::shutdown();
+                {
+                    panel::shutdown(app);
+                    burn_taskbar::win::shutdown();
+                }
+                #[cfg(not(windows))]
+                let _ = app;
             }
         });
 }

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, POINT};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
-    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
@@ -49,6 +49,13 @@ fn formats() -> Formats {
 pub fn listen(hwnd: HWND) {
     if let Err(e) = unsafe { AddClipboardFormatListener(hwnd) } {
         log!("clipboard listener failed: {e:?} (the shelf won't capture)");
+    }
+}
+
+/// Stops sending `WM_CLIPBOARDUPDATE` to `hwnd`.
+pub fn unlisten(hwnd: HWND) {
+    unsafe {
+        let _ = RemoveClipboardFormatListener(hwnd);
     }
 }
 
