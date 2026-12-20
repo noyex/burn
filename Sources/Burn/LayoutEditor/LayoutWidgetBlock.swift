@@ -54,6 +54,7 @@ struct LayoutWidgetBlock<Body: View>: View {
                             .menuIndicator(.hidden)
                             .fixedSize()
                             .accessibilityLabel("Period")
+                            .accessibilityValue(period.wrappedValue.title)
                         }
                     } else if let detail, !small {
                         Text(detail).font(theme.font(10.5)).opacity(0.6).lineLimit(1)

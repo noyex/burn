@@ -460,7 +460,9 @@ struct LayoutInspectorSheet: View {
                     }
                 }
                 if !metrics.isEmpty {
-                    ChoicePills(options: metrics.map(\.id), selection: widget.metric ?? metrics[0].id,
+                    // Spend widgets fall back to the source scope, the same as the panel does.
+                    let stored = spend ? (widget.metric ?? widget.source.scope).flatMap(Period.init(rawValue:))?.rawValue : widget.metric
+                    ChoicePills(options: metrics.map(\.id), selection: stored ?? metrics[0].id,
                                 title: { id in metrics.first { $0.id == id }?.title ?? id }) { id in
                         model.update(widget.id) { $0.setOption(LayoutOptionKey.metric, !spend && id == metrics[0].id ? nil : .string(id)) }
                     }
