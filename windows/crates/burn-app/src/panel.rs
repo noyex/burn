@@ -165,6 +165,20 @@ impl Panel {
     }
 }
 
+/// Closes the WebView2 controller before process exit.
+///
+/// On Windows shutdown (`WM_ENDSESSION`), `tao` invokes `RunEvent::Exit` and then calls
+/// `std::process::exit(0)` without dropping the event loop or its webviews. Closing the
+/// controller here tears down WebView2's composition surface cleanly before `ExitProcess`.
+#[cfg(windows)]
+pub fn shutdown(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.with_webview(|webview| unsafe {
+            let _ = webview.controller().Close();
+        });
+    }
+}
+
 /// Wakes the webview before the panel shows (making it visible resumes a suspended one), or
 /// hides and suspends it. WebView2 only suspends an invisible webview.
 #[cfg(windows)]

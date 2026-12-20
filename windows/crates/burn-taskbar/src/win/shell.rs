@@ -15,6 +15,8 @@ use windows::Win32::Graphics::Gdi::{
     MONITORINFO, MonitorFromRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::SetProcessShutdownParameters;
+use windows::Win32::System::WindowsProgramming::SHUTDOWN_NORETRY;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
@@ -129,6 +131,9 @@ struct Shell {
 /// Creates the shell's windows. Call once, on the thread that runs the message loop.
 pub fn start(host: Rc<dyn Host>, entries: Vec<Entry>, tray_only: bool) -> windows::core::Result<()> {
     unsafe {
+        // Shut down before Explorer and WebView2's child processes (default 0x280), while the
+        // taskbar and DWM are still alive, and never prompt to retry during OS shutdown.
+        let _ = SetProcessShutdownParameters(0x3FF, SHUTDOWN_NORETRY);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
@@ -231,19 +236,29 @@ pub fn copy_images(images: &[ImageFile]) -> bool {
     with_shell(|s| s.host).is_some_and(|hwnd| clipboard::write_images(hwnd, images))
 }
 
-/// Removes the widget and the tray icon. Call before the process exits.
+/// Removes the widget and the tray icon, destroys the shell windows, and drops all Direct2D /
+/// DirectWrite COM objects. Call on the UI thread before the process exits so TLS teardown
+/// inside `ExitProcess` never releases COM/DXGI interfaces under the OS loader lock.
 pub fn shutdown() {
-    with_shell(|s| {
-        s.hide_tray();
-        if let Some(widget) = s.widget.take() {
-            unsafe {
-                let _ = DestroyWindow(widget);
-            }
+    let shell = SHELL.with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()));
+    let _host = HOST.with(|cell| cell.try_borrow_mut().ok().and_then(|mut h| h.take()));
+    let Some(mut s) = shell else { return };
+    s.hide_tray();
+    unsafe {
+        if let Some(widget) = s.widget.take()
+            && IsWindow(Some(widget)).as_bool()
+        {
+            let _ = DestroyWindow(widget);
         }
-        unsafe {
+        if IsWindow(Some(s.host)).as_bool() {
             let _ = KillTimer(Some(s.host), TIMER_ID);
+            clipboard::unlisten(s.host);
+            let _ = DestroyWindow(s.host);
         }
-    });
+        let _ = DestroyIcon(s.icon);
+    }
+    // `s` (holding Painter's ID2D1Factory / IDWriteFactory) and `_host` (holding AppHandle)
+    // drop here on the UI thread, outside `ExitProcess` and the loader lock.
 }
 
 impl Shell {
@@ -672,6 +687,12 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 && let Some(h) = host()
             {
                 h.clipboard_image(image);
+            }
+        }
+        WM_QUERYENDSESSION => return LRESULT(1),
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                shutdown();
             }
         }
         WM_APP_TRAY => match loword(lparam.0 as usize) {
