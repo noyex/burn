@@ -202,10 +202,16 @@ struct CLIProxyIntegrationTests {
         let controller = CLIProxyController(environment: environment(secrets: FakeCLIProxySecrets("k"), opened: opened))
         await controller.refresh()
         await confirmation { changed in
-            controller.onAccountsChanged = { changed() }
+            // The controller marks the sign-in done before it refreshes the accounts,
+            // so wait for the refresh callback itself, not for the phase.
+            var refreshed = false
+            controller.onAccountsChanged = {
+                refreshed = true
+                changed()
+            }
             controller.startLogin(.codex)
-            let deadline = ContinuousClock.now + .seconds(2)
-            while controller.login?.phase != .done, ContinuousClock.now < deadline {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !refreshed, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
