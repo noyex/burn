@@ -149,6 +149,40 @@ struct PanelLayoutIntegrationTests {
             == "84%")
     }
 
+    @Test func spendPeriodChangesTheWidgetAndSurvivesReload() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        let app = sandbox.model
+        app.loadLayout()
+        let layout = try #require(app.layout)
+        let usage = try #require(layout.profile.screens.first { $0.builtInRole == .usage })
+        layout.showScreen(usage.id)
+        let original = try #require(usage.widgets.first { $0.kind == .spendSummary })
+        let classic = app.period
+        layout.update(original.id) { $0.title = "Renamed" }
+        layout.undo()
+        #expect(app.spendPeriodBinding(for: original).wrappedValue == .today)
+        #expect(layout.catalog.metrics(for: original.source).map(\.id) == Period.allCases.map(\.rawValue))
+        for period in [Period.week, .month, .today, .all] {
+            let current = try #require(layout.screen.widgets.first { $0.id == original.id })
+            app.spendPeriodBinding(for: current).wrappedValue = period
+            let updated = try #require(layout.screen.widgets.first { $0.id == original.id })
+            #expect(app.layoutUsageSummary(for: updated)?.period == period)
+            #expect(app.layoutCopyValue(for: updated) == app.layoutUsage[period].map { Format.money($0.cost) })
+            #expect(app.period == classic)
+        }
+        #expect(!layout.canUndo)
+        #expect(layout.canRedo)
+        layout.redo()
+        #expect(layout.screen.widgets.first { $0.id == original.id }?.metric == "all")
+        layout.undo()
+        #expect(layout.screen.widgets.first { $0.id == original.id }?.metric == "all")
+        layout.flush()
+        app.reloadLayout()
+        let saved = try #require(app.layout?.profile.screens.flatMap(\.widgets).first { $0.id == original.id })
+        #expect(app.layoutPeriod(for: saved) == .all)
+    }
+
     @Test func classicPanelStaysUntilTheEditorOpens() async throws {
         let sandbox = await PanelLayoutDemo.makeSandbox()
         defer { sandbox.discard() }

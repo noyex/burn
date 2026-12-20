@@ -124,15 +124,20 @@ struct LayoutPreviewWidget: View {
 
     @ViewBuilder
     private func spend(_ ink: Color) -> some View {
-        let week = context.widget.metric == "week"
-        let value = week ? data.spendWeek : data.spendToday
+        let period = (context.widget.metric ?? context.widget.source.scope).flatMap(Period.init(rawValue:)) ?? .today
+        let value = switch period {
+        case .today: data.spendToday
+        case .week: data.spendWeek
+        case .month: 312.1
+        case .all: 1204.5
+        }
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(value.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))).font(.brand(context.sizeClass == .small ? 18 : 26, .display))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text(week ? "This week" : "Today").font(.brand(11)).opacity(0.75)
+                Text(period.title).font(.brand(11)).opacity(0.75)
             }
             if context.widget.display == .automatic || context.widget.display == .chart, context.size.width > 220 {
                 bars(ink).frame(maxWidth: .infinity)

@@ -609,6 +609,12 @@ final class LayoutEditorModel {
         }
     }
 
+    func setSpendPeriod(_ period: Period, widgetId: String) {
+        guard !isEditing else { return }
+        history.setSpendPeriod(period, widgetId: widgetId)
+        scheduleSave()
+    }
+
     /// Edits one widget's fields (title, icon, source, metric, display, style, click action, lock).
     func update(_ id: String, _ message: String? = nil, _ mutate: @escaping (inout LayoutWidget) -> Void) {
         updateMany([id], message, mutate)
@@ -627,8 +633,8 @@ final class LayoutEditorModel {
 
     /// Binds a widget to another source, keeping the metric only when the new source offers it.
     func setSource(_ id: String, _ option: LayoutSourceOption) {
-        let metrics = Set(option.metrics.map(\.id))
         guard let current = screen.widgets.first(where: { $0.id == id }) else { return }
+        let metrics = Set((current.kind == .spendSummary ? LayoutWidgetCatalog.spendMetrics : option.metrics).map(\.id))
         let followsBrand = current.themeRef?.surfaceToken == nil
             || current.style == catalog.sourceOption(current.source)?.style
         update(id) { widget in
