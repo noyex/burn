@@ -140,6 +140,8 @@ struct LayoutWidgetCatalog: Equatable, Sendable {
         return sources.filter { domains.contains($0.source.domain) }
     }
 
+    static let spendMetrics = Period.allCases.map { LayoutMetricOption(id: $0.rawValue, title: $0.title) }
+
     func metrics(for source: LayoutSourceRef) -> [LayoutMetricOption] {
         sourceOption(source)?.metrics ?? []
     }
@@ -248,10 +250,7 @@ extension LayoutWidgetCatalog {
 
         let spendToday = LayoutSourceRef(domain: .spend, targetId: "summary", scope: "today")
         sources.append(LayoutSourceOption(source: spendToday, title: "Spend", symbol: "dollarsign.circle.fill",
-                                          style: .accent, metrics: [
-                                              .init(id: "today", title: "Today"), .init(id: "week", title: "This week"),
-                                              .init(id: "month", title: "This month"),
-                                          ]))
+                                          style: .accent, metrics: Self.spendMetrics))
         let usage = LayoutSourceRef(domain: .usage, targetId: "models")
         sources.append(LayoutSourceOption(source: usage, title: "Usage by model", symbol: "chart.bar.fill", metrics: [
             .init(id: "tokens", title: "Tokens"), .init(id: "cost", title: "Cost"),

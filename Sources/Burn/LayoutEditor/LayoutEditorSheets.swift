@@ -445,7 +445,8 @@ struct LayoutInspectorSheet: View {
     private var dataSection: some View {
         let sources = catalog.sources(for: widget.kind)
         let current = catalog.sourceOption(widget.source)
-        let metrics = catalog.metrics(for: widget.source)
+        let spend = widget.kind == .spendSummary
+        let metrics = spend ? LayoutWidgetCatalog.spendMetrics : catalog.metrics(for: widget.source)
         if !sources.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel("Shows")
@@ -461,7 +462,7 @@ struct LayoutInspectorSheet: View {
                 if !metrics.isEmpty {
                     ChoicePills(options: metrics.map(\.id), selection: widget.metric ?? metrics[0].id,
                                 title: { id in metrics.first { $0.id == id }?.title ?? id }) { id in
-                        model.update(widget.id) { $0.setOption(LayoutOptionKey.metric, id == metrics[0].id ? nil : .string(id)) }
+                        model.update(widget.id) { $0.setOption(LayoutOptionKey.metric, !spend && id == metrics[0].id ? nil : .string(id)) }
                     }
                 }
             }

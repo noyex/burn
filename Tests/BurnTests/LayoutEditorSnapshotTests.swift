@@ -83,7 +83,10 @@ struct LayoutEditorSnapshots {
     private func render(_ name: String, dark: Bool, width: CGFloat? = nil, _ make: () -> LayoutEditorModel) throws {
         let model = make()
         model.dismissNotice()
-        let view = LayoutEditorPreviewHost(model: model, width: width)
+        try capture(name, dark: dark, view: LayoutEditorPreviewHost(model: model, width: width))
+    }
+
+    private func capture(_ name: String, dark: Bool, view: some View) throws {
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: -5000, y: 0, width: 700, height: 900),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -169,6 +172,31 @@ struct LayoutEditorSnapshots {
             m.addScreen(named: "Evening")
             m.renaming = nil
             return m
+        }
+    }
+
+    @Test func renderSpendPeriods() async throws {
+        try #require(Self.sandboxed)
+        Self.registerRepoFonts()
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard(); ThemeStore.shared.select(nil) }
+        let app = sandbox.model
+        app.loadLayout()
+        let layout = try #require(app.layout)
+        let widget = try #require(layout.profile.screens.flatMap(\.widgets).first { $0.kind == .spendSummary })
+        for name in ["built-in-look", "loud-test"] {
+            try setTheme(name)
+            for dark in [false, true] {
+                let view = VStack(spacing: 8) {
+                    ForEach([304, 148, 280, 96], id: \.self) { width in
+                        let size = CGSize(width: width, height: width == 280 ? 84 : 112)
+                        let context = LayoutWidgetContext(widget: widget, catalog: layout.catalog, size: size,
+                                                          columns: width == 304 ? 12 : 6, rows: 2, isEditing: false)
+                        PanelLayoutWidget(app: app, context: context).frame(width: size.width, height: size.height)
+                    }
+                }.padding(8).background(Theme(dark ? .dark : .light).base)
+                try capture(name, dark: dark, view: view)
+            }
         }
     }
 

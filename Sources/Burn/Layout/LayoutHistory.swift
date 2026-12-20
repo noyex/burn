@@ -25,6 +25,24 @@ struct LayoutHistory: Equatable, Sendable {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
+    /// Keep a live widget choice across layout undo and redo without adding an edit or repacking cells.
+    mutating func setSpendPeriod(_ period: Period, widgetId: String) {
+        func update(_ document: inout LayoutDocument) {
+            for p in document.profiles.indices {
+                for s in document.profiles[p].screens.indices {
+                    guard let w = document.profiles[p].screens[s].widgets.firstIndex(where: {
+                        $0.id == widgetId && $0.kind == .spendSummary
+                    }) else { continue }
+                    document.profiles[p].screens[s].widgets[w].setOption(LayoutOptionKey.metric, .string(period.rawValue))
+                    return
+                }
+            }
+        }
+        update(&current)
+        for i in undoStack.indices { update(&undoStack[i]) }
+        for i in redoStack.indices { update(&redoStack[i]) }
+    }
+
     /// Returns a new history after applying `transform`. No-op edits do not add an undo step.
     func applying(_ transform: (LayoutDocument) throws -> LayoutDocument) throws -> LayoutHistory {
         let nextDoc = try transform(current)

@@ -81,10 +81,20 @@ extension AppModel {
                                  icon: nil, state: state ?? .signedOut, windows: shown)
     }
 
-    func layoutUsageSummary(for widget: LayoutWidget) -> UsageSummary? {
+    func layoutPeriod(for widget: LayoutWidget) -> Period {
         let selection = widget.kind == .spendSummary
             ? (widget.metric ?? widget.source.scope).flatMap(Period.init(rawValue:)) : nil
-        let requested = selection ?? period
+        return selection ?? period
+    }
+
+    func spendPeriodBinding(for widget: LayoutWidget) -> Binding<Period> {
+        Binding(get: { self.layoutPeriod(for: widget) }, set: { period in
+            self.layout?.setSpendPeriod(period, widgetId: widget.id)
+        })
+    }
+
+    func layoutUsageSummary(for widget: LayoutWidget) -> UsageSummary? {
+        let requested = layoutPeriod(for: widget)
         return layoutUsage[requested] ?? (usage?.period == requested ? usage : nil)
     }
 
@@ -224,7 +234,8 @@ private struct PanelUsageWidget: View {
     var body: some View {
         let widget = context.widget
         let summary = app.layoutUsageSummary(for: widget)
-        LayoutWidgetBlock(context: context, detail: summary?.period.title) { ink in
+        let period = widget.kind == .spendSummary ? app.spendPeriodBinding(for: widget) : nil
+        LayoutWidgetBlock(context: context, detail: summary?.period.title, period: period) { ink in
             if let summary, app.hasUsage {
                 if widget.kind == .spendSummary { spend(summary, ink: ink) }
                 else { breakdown(summary, ink: ink) }
@@ -239,9 +250,10 @@ private struct PanelUsageWidget: View {
 
     private func spend(_ summary: UsageSummary, ink: Color) -> some View {
         let display = context.widget.display
-        return VStack(alignment: .leading, spacing: 5) {
+        let short = context.size.height < 100
+        return VStack(alignment: .leading, spacing: short ? 2 : 5) {
             HStack(alignment: .lastTextBaseline, spacing: 5) {
-                Text(Format.money(summary.cost)).font(theme.font(display == .compact ? 17 : 29, .display))
+                Text(Format.money(summary.cost)).font(theme.font(short || display == .compact ? 17 : 29, .display))
                     .themeDigits(theme).lineLimit(1).minimumScaleFactor(0.65)
                     .hoverTip("Estimated at API list prices")
                 if context.size.width >= 190 {
@@ -249,8 +261,9 @@ private struct PanelUsageWidget: View {
                     Text("\(Format.tokens(summary.tokens)) tokens").font(theme.font(10)).opacity(0.75).lineLimit(1)
                 }
             }
+            .layoutPriority(1)
             if display == .chart || (display == .automatic && context.size.width >= 130) {
-                SpendBars(usage: summary, ink: ink).frame(height: min(38, max(14, context.size.height - 89)))
+                SpendBars(usage: summary, ink: ink).frame(maxHeight: 38)
             }
         }
     }
