@@ -147,7 +147,7 @@ struct LayoutWidgetCatalog: Equatable, Sendable {
     func displayStyles(for kind: LayoutWidgetKind) -> [LayoutDisplayStyle] {
         switch kind {
         case .providerCard, .providerTile, .accountCard, .accountGroupSummary:
-            [.automatic, .number, .bar, .ring, .compact]
+            [.automatic, .number, .compact]
         case .resourceMetric:
             [.automatic, .number, .bar, .ring]
         case .usageBreakdown, .spendSummary:
