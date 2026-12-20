@@ -130,6 +130,16 @@ Responses are parsed by the same code Burn uses for its own providers, so window
 - Codex SIWC binding, API-key providers (`/config/api-keys/*`), credential upload/verify and log routes
   are out of scope.
 
+## Spend
+
+On macOS and Windows, Burn also scans `~/.claude-proxy/projects`, `~/.codex-proxy/sessions` and
+`~/.codex-proxy/archived_sessions` when present. These are separate Claude Code and Codex profiles.
+Their local transcripts count toward the usual Claude and Codex totals at the same rates, even
+when the proxy is offline. Copies with the same usage IDs count once.
+
+Burn does not consume the proxy's usage queue. Requests from other clients that leave no
+supported local transcript are outside these totals.
+
 ## In the app
 
 | | macOS | Windows |

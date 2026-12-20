@@ -51,8 +51,12 @@ actor UsageImporter {
         let rates = await ModelRates.load()
         let known = try knownFiles(conn)
         let home = NSHomeDirectory()
+        // CLIProxy profiles keep separate transcripts. Use the same row IDs as the default profiles.
         let all = Self.discover(home + "/.claude/projects", kind: .claude)
+            + Self.discover(home + "/.claude-proxy/projects", kind: .claude)
             + Self.discover(home + "/.codex/sessions", kind: .codex)
+            + Self.discover(home + "/.codex-proxy/sessions", kind: .codex)
+            + Self.discover(home + "/.codex-proxy/archived_sessions", kind: .codex)
             + Self.discoverAntigravity(home: home)
         let jobs = all.filter { j in known[j.path].map { $0 != (j.size, j.mtime) } ?? true }
         let caches = Self.t3Caches(in: home + "/.t3/userdata")
