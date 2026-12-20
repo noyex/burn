@@ -7,6 +7,8 @@ codex:codex-c:1793782810000:gpt-5.1-codex:300:0:0:30:0#1	codex	gpt-5.1-codex	179
 codex:codex-fork:1793696700000:gpt-5.1-codex:40:0:0:4:0#1	codex	gpt-5.1-codex	1793696700000	codex-fork	/work/codex	40	0	0	4	0	standard			turn-f1	9.0e-05	log	<HOME>/.codex/sessions/2026/11/03/rollout-2026-11-03-fork.jsonl
 codex:old-codex:1761900003000:gpt-5.1-codex:100:10:0:20:5#1	codex	gpt-5.1-codex	1761900003000	old-codex		100	10	0	20	5	fast			turn-old	0.00065250000000000009	t3-cache	/gone/.codex/sessions/old.jsonl
 codex:old-codex:1761900004000:gpt-5.1-codex:100:10:0:20:5#1	codex	gpt-5.1-codex	1761900004000	old-codex		100	10	0	20	5	standard				0.00032625000000000004	t3-cache	/gone/.codex/sessions/old.jsonl
+codex:proxy-active:1793869210000:gpt-5.1-codex:300:100:0:60:0#1	codex	gpt-5.1-codex	1793869210000	proxy-active	/work/proxy	300	100	0	60	0	standard				0.0009875	log	<HOME>/.codex-proxy/sessions/2026/11/05/rollout-proxy.jsonl
+codex:proxy-archived:1793786410000:gpt-5:1000:0:0:100:0#1	codex	gpt-5	1793786410000	proxy-archived	/work/proxy	1000	0	0	100	0	standard				0.0022500000000000003	log	<HOME>/.codex-proxy/archived_sessions/rollout-archived.jsonl
 msg_10:req_10	claude	claude-sonnet-4-5	1793530800000	sess-a	/work/proj-a	20	0	0	30	0	standard				0.00051	log	<HOME>/.claude/projects/-work-proj-a/sess-a/subagents/agent-1.jsonl
 msg_1:req_1	claude	claude-sonnet-4-5	1793527205123	sess-a	/work/proj-a	10	3000	400	200	0	standard				0.00543	log	<HOME>/.claude/projects/-work-proj-a/sess-a.jsonl
 msg_2:req_2	claude	claude-opus-4-1	1793527260000	sess-a	/work/proj-a	5	50000	0	1000	0	fast				0.30015000000000003	log	<HOME>/.claude/projects/-work-proj-a/sess-a.jsonl
@@ -18,3 +20,4 @@ msg_8:req_8	claude	unknown-model	1793527680000	sess-a	/work/proj-a	1000	0	0	1000
 msg_9:req_9	claude	claude-sonnet-4-5	1793610001000	sess-b	/work/proj-b	1	3	4	2	0	standard				4.8899999999999996e-05	log	<HOME>/.claude/projects/-work-proj-b/sess-b.jsonl
 msg_old2:req_old2	claude	claude-opus-4-1	1761900002000	old-sess	-old-proj	1	2	3	4	0	fast	0.25	claude-sonnet-4-5		0.25	t3-cache	/gone/.claude/projects/-old-proj/old.jsonl
 msg_old:req_old	claude	claude-sonnet-4-5	1761900000000	old-sess	-old-proj	10	20	30	40	0	standard				0.0007485	t3-cache	/gone/.claude/projects/-old-proj/old.jsonl
+msg_proxy:	claude	claude-sonnet-4-5	1793869200000	proxy-claude	/work/proxy	100	200	0	50	0	standard				0.00111	log	<HOME>/.claude-proxy/projects/-work-proxy/proxy.jsonl

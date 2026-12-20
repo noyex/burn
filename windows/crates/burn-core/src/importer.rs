@@ -89,8 +89,13 @@ pub fn run_with_rates(
     let before: i64 = conn.query_row("SELECT count(*) FROM usage", [], |r| r.get(0))?;
 
     let known = known_files(&conn)?;
+    // CLIProxy profiles keep separate transcripts. Use the same row IDs as the default profiles.
     let mut all = discover(&paths.claude_projects(), Kind::Claude);
+    all.extend(discover(&paths.home.join(".claude-proxy").join("projects"), Kind::Claude));
     all.extend(discover(&paths.codex_sessions(), Kind::Codex));
+    let proxy = paths.home.join(".codex-proxy");
+    all.extend(discover(&proxy.join("sessions"), Kind::Codex));
+    all.extend(discover(&proxy.join("archived_sessions"), Kind::Codex));
     all.extend(discover_antigravity(paths));
     let jobs: Vec<Job> = all.iter().filter(|j| known.get(&j.key) != Some(&(j.size, j.mtime))).cloned().collect();
     let caches = t3_caches(&paths.t3_userdata());
