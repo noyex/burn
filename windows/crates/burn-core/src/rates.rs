@@ -86,7 +86,7 @@ const CACHE_MAX_AGE_SECS: f64 = 24.0 * 3600.0;
 
 /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
 /// Bump `BUILTIN_VERSION` on every change so stored costs get recomputed.
-pub const BUILTIN_VERSION: &str = "4";
+pub const BUILTIN_VERSION: &str = "5";
 
 static BUILTIN: LazyLock<HashMap<String, ModelRate>> = LazyLock::new(|| {
     let rate = |input: f64, output: f64, cache_read: f64, fast: Option<f64>| {
@@ -101,7 +101,12 @@ static BUILTIN: LazyLock<HashMap<String, ModelRate>> = LazyLock::new(|| {
         ModelRate { standard: std, fast: fast.map(|m| std.scaled(m)), ultrafast: None, context_tiers: Vec::new() }
     };
     let fable52 = rate(8.0, 40.0, 0.2, Some(2.0));
-    HashMap::from([("claude-fable-5-2".to_string(), fable52.clone()), ("claude-mythos-5-2".to_string(), fable52)])
+    HashMap::from([
+        ("claude-fable-5-2".to_string(), fable52.clone()),
+        ("claude-mythos-5-2".to_string(), fable52),
+        ("claude-opus-5-6".to_string(), rate(4.0, 20.0, 0.2, Some(2.0))),
+        ("claude-sonnet-5-6".to_string(), rate(2.0, 10.0, 0.1, None)),
+    ])
 });
 
 const UNPRICEABLE: [&str; 6] = ["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"];
@@ -679,6 +684,17 @@ mod tests {
             &p,
         );
         assert!((t.cost("claude-fable-5-2", None, Speed::Standard, 1_000_000, 0, 0, 0, 0, None) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn builtin_prices_claude_5_6() {
+        let r = ModelRates::from_document(&json!({}), &tmp_paths("builtin56"));
+        // 1M each of input, cache read, 5 min write, 1 h write and output.
+        let cost = |m: &str, s| r.cost(m, None, s, 1_000_000, 1_000_000, 2_000_000, 1_000_000, 1_000_000, None);
+        assert!((cost("claude-opus-5-6", Speed::Standard) - 37.2).abs() < 1e-9);
+        assert!((cost("claude-opus-5-6[1m]", Speed::Fast) - 74.4).abs() < 1e-9);
+        assert!((cost("claude-sonnet-5-6", Speed::Standard) - 18.6).abs() < 1e-9);
+        assert!((cost("anthropic/claude-sonnet-5-6", Speed::Fast) - 18.6).abs() < 1e-9);
     }
 
     #[test]

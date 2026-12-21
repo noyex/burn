@@ -114,7 +114,7 @@ struct ModelRates: Sendable {
 
     /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
     /// Bump `builtinVersion` on every change so stored costs get recomputed.
-    static let builtinVersion = "4"
+    static let builtinVersion = "5"
     static let builtin: [String: ModelRate] = {
         func rate(_ input: Double, _ output: Double, cacheRead: Double, fast: Double?) -> ModelRate {
             // Cache writes cost 1.25x input (5 min) and 2x input (1 h).
@@ -124,7 +124,12 @@ struct ModelRates: Sendable {
             return ModelRate(standard: std, fast: fast.map { std.scaled(by: $0) }, ultrafast: nil)
         }
         let fable52 = rate(8, 40, cacheRead: 0.2, fast: 2)
-        return ["claude-fable-5-2": fable52, "claude-mythos-5-2": fable52]
+        return [
+            "claude-fable-5-2": fable52,
+            "claude-mythos-5-2": fable52,
+            "claude-opus-5-6": rate(4, 20, cacheRead: 0.2, fast: 2),
+            "claude-sonnet-5-6": rate(2, 10, cacheRead: 0.1, fast: nil),
+        ]
     }()
 
     static func normalizeKey(_ model: String) -> String {
