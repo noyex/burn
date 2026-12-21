@@ -15,4 +15,14 @@ struct ModelRatesTests {
         #expect(abs(cost("claude-sonnet-5-6", .standard) - 18.6) < 1e-9)
         #expect(abs(cost("anthropic/claude-sonnet-5-6", .fast) - 18.6) < 1e-9)
     }
+
+    @Test func pricesBedrockNames() {
+        #expect(abs(cost("anthropic.claude-sonnet-5-6", .standard) - 18.6) < 1e-9)
+        #expect(abs(cost("bedrock/global.anthropic.claude-opus-5-6", .standard) - 37.2) < 1e-9)
+    }
+
+    /// Without the version, costs stored while offline would never be recomputed.
+    @Test func emptyHashCoversBuiltinVersion() {
+        #expect(ModelRates.empty.hash.contains(ModelRates.builtinVersion))
+    }
 }

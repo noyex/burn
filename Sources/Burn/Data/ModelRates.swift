@@ -66,7 +66,7 @@ struct ModelRates: Sendable {
     /// Identifies the table, overrides and aliases; a change means stored costs are stale.
     let hash: String
 
-    static let empty = ModelRates(table: [:], overrides: [:], aliases: [:], hash: "empty")
+    static let empty = ModelRates(table: [:], overrides: [:], aliases: [:], hash: "empty-\(builtinVersion)")
     static let sourceURL = URL(string: "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json")!
     /// T3's own rates file is trusted for this long, then Burn looks for fresher rates.
     private static let t3MaxAge: TimeInterval = 3 * 24 * 3600
@@ -109,7 +109,7 @@ struct ModelRates: Sendable {
         let key = Self.stripVariantSuffix(Self.normalizeKey(model))
         let bare = Self.bareName(key)
         if bare.isEmpty || Self.unpriceable.contains(bare) { return nil }
-        return table[key] ?? Self.builtin[key] ?? Self.builtin[bare]
+        return table[key] ?? Self.builtin[key] ?? Self.builtin[Self.builtinName(bare)]
     }
 
     /// Anthropic list prices for models LiteLLM doesn't list yet; the table wins once it has them.
@@ -143,6 +143,11 @@ struct ModelRates: Sendable {
 
     static func bedrockBaseName(_ key: String) -> String {
         key.hasPrefix("anthropic.") ? String(key.dropFirst("anthropic.".count)) : key
+    }
+
+    /// Drops a Bedrock vendor and region prefix: `us.anthropic.claude-x` -> `claude-x`.
+    private static func builtinName(_ bare: String) -> String {
+        bare.range(of: "anthropic.").map { String(bare[$0.upperBound...]) } ?? bare
     }
 
     static func stripVariantSuffix(_ key: String) -> String {

@@ -109,11 +109,16 @@ static BUILTIN: LazyLock<HashMap<String, ModelRate>> = LazyLock::new(|| {
     ])
 });
 
+/// Drops a Bedrock vendor and region prefix: `us.anthropic.claude-x` -> `claude-x`.
+fn builtin_name(bare: &str) -> &str {
+    bare.split_once("anthropic.").map_or(bare, |(_, name)| name)
+}
+
 const UNPRICEABLE: [&str; 6] = ["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"];
 
 impl ModelRates {
     pub fn empty() -> ModelRates {
-        ModelRates { hash: "empty".into(), ..Default::default() }
+        ModelRates { hash: format!("empty-{BUILTIN_VERSION}"), ..Default::default() }
     }
 
     /// `priceUsage(...).costUsd`: a provider-reported cost wins; otherwise list price at the record's speed.
@@ -160,7 +165,11 @@ impl ModelRates {
         if bare.is_empty() || UNPRICEABLE.contains(&bare) {
             return None;
         }
-        self.table.get(key.as_str()).or_else(|| BUILTIN.get(key.as_str())).or_else(|| BUILTIN.get(bare)).cloned()
+        self.table
+            .get(key.as_str())
+            .or_else(|| BUILTIN.get(key.as_str()))
+            .or_else(|| BUILTIN.get(builtin_name(bare)))
+            .cloned()
     }
 
     /// T3's rates copy, then fresh Burn cache, then network, then any stale copy, then nothing. Blocking.
@@ -695,6 +704,14 @@ mod tests {
         assert!((cost("claude-opus-5-6[1m]", Speed::Fast) - 74.4).abs() < 1e-9);
         assert!((cost("claude-sonnet-5-6", Speed::Standard) - 18.6).abs() < 1e-9);
         assert!((cost("anthropic/claude-sonnet-5-6", Speed::Fast) - 18.6).abs() < 1e-9);
+        assert!((cost("anthropic.claude-sonnet-5-6", Speed::Standard) - 18.6).abs() < 1e-9);
+        assert!((cost("bedrock/global.anthropic.claude-opus-5-6", Speed::Standard) - 37.2).abs() < 1e-9);
+    }
+
+    /// Without the version, costs stored while offline would never be recomputed.
+    #[test]
+    fn empty_hash_covers_builtin_version() {
+        assert!(ModelRates::empty().hash.contains(BUILTIN_VERSION));
     }
 
     #[test]
