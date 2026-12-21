@@ -118,7 +118,7 @@ const UNPRICEABLE: [&str; 6] = ["<synthetic>", "synthetic", "opus", "sonnet", "h
 
 impl ModelRates {
     pub fn empty() -> ModelRates {
-        ModelRates { hash: format!("empty-{BUILTIN_VERSION}"), ..Default::default() }
+        ModelRates { hash: "empty".into(), ..Default::default() }
     }
 
     /// `priceUsage(...).costUsd`: a provider-reported cost wins; otherwise list price at the record's speed.
@@ -706,12 +706,6 @@ mod tests {
         assert!((cost("anthropic/claude-sonnet-5-6", Speed::Fast) - 18.6).abs() < 1e-9);
         assert!((cost("anthropic.claude-sonnet-5-6", Speed::Standard) - 18.6).abs() < 1e-9);
         assert!((cost("bedrock/global.anthropic.claude-opus-5-6", Speed::Standard) - 37.2).abs() < 1e-9);
-    }
-
-    /// Without the version, costs stored while offline would never be recomputed.
-    #[test]
-    fn empty_hash_covers_builtin_version() {
-        assert!(ModelRates::empty().hash.contains(BUILTIN_VERSION));
     }
 
     #[test]

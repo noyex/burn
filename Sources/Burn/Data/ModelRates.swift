@@ -66,7 +66,7 @@ struct ModelRates: Sendable {
     /// Identifies the table, overrides and aliases; a change means stored costs are stale.
     let hash: String
 
-    static let empty = ModelRates(table: [:], overrides: [:], aliases: [:], hash: "empty-\(builtinVersion)")
+    static let empty = ModelRates(table: [:], overrides: [:], aliases: [:], hash: "empty")
     static let sourceURL = URL(string: "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json")!
     /// T3's own rates file is trusted for this long, then Burn looks for fresher rates.
     private static let t3MaxAge: TimeInterval = 3 * 24 * 3600
