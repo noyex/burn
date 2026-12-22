@@ -84,7 +84,7 @@ export interface AccountSettings {
 
 export type Period = "today" | "week" | "month" | "all";
 export const PERIODS: Period[] = ["today", "week", "month", "all"];
-export const PERIOD_TITLE: Record<Period, string> = { today: "Today", week: "7D", month: "30D", all: "All" };
+export const PERIOD_TITLE: Record<Period, string> = { today: "24h", week: "7D", month: "30D", all: "All" };
 
 export type BucketUnit = "hour" | "day" | "week";
 

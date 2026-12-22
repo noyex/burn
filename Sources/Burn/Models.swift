@@ -86,13 +86,14 @@ protocol LimitsFetcher: Sendable {
 }
 
 enum Period: String, CaseIterable, Identifiable, Sendable {
+    /// `today` is the last 24 hours; saved layouts reference the raw value, so it keeps its name.
     case today, week, month, all
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .today: "Today"
+        case .today: "24h"
         case .week: "7D"
         case .month: "30D"
         case .all: "All"

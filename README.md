@@ -23,7 +23,7 @@ Live rate limits for Claude Code, Codex and Cursor, plus what your usage would h
 
 - **Menu bar**: each provider's logo with what's left of its most-used limit. Turns orange at 20% left, red at 0%.
 - **Limits**: every window the provider reports (Claude 5h / weekly, Codex, Cursor monthly / API) with reset times.
-- **Usage**: cost, tokens and a per-provider chart for today, this week, this month and all time, computed locally from Claude Code and Codex session logs.
+- **Usage**: cost, tokens and a per-provider chart for the last 24 hours, 7 days, 30 days and all time, computed locally from Claude Code and Codex session logs.
 - **Share**: copies an image of your spend to the clipboard, ready to paste anywhere.
 - **Settings**: choose which providers appear in the menu bar and which limit each one shows; launch at login.
 - **Themes**: pick a built-in theme, or change colors, backgrounds, corners, spacing and fonts with a JSON file. Your coding agent can write one for you. Updates never overwrite it. See [docs/themes.md](docs/themes.md).

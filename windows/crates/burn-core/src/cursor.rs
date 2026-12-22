@@ -825,6 +825,15 @@ mod tests {
         assert_eq!(summary.cost, 12.34);
         assert_eq!(summary.tokens, 1075);
 
+        // The 24h period rolls: usage counts for exactly a day, across midnight.
+        let day = chrono::Duration::hours(24);
+        let minute = chrono::Duration::minutes(1);
+        let db = UsageDatabase::new(paths.db_path());
+        let almost_day = db.summary_at(Period::Today, now + day - minute).unwrap();
+        assert_eq!(almost_day.cost, 12.34);
+        assert_eq!(almost_day.buckets.len(), 25);
+        assert_eq!(db.summary_at(Period::Today, now + day + minute).unwrap().cost, 0.0);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

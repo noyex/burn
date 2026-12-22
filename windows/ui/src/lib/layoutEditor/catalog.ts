@@ -146,7 +146,7 @@ export const DEFAULT_SOURCES: readonly LayoutSourceOption[] = [
     defaultIcon: "wallet",
     defaultSurfaceToken: "accent",
     metrics: [
-      { id: "today", label: "Today" },
+      { id: "today", label: "24h" },
       { id: "week", label: "Last 7 days" },
       { id: "month", label: "Last 30 days" },
       { id: "all", label: "All time" },
@@ -161,7 +161,7 @@ export const DEFAULT_SOURCES: readonly LayoutSourceOption[] = [
     defaultSurfaceToken: "neutral",
     metrics: [
       { id: "week", label: "7-day tokens" },
-      { id: "today", label: "Today tokens" },
+      { id: "today", label: "24h tokens" },
       { id: "month", label: "30-day tokens" },
     ],
   },
@@ -534,7 +534,7 @@ export function resolveSyntheticWidgetDatum(widget: LayoutWidget): WidgetSynthet
 
   if (domain === "spend") {
     const map: Record<string, { value: string; label: string; sub: string; bars: number[] }> = {
-      today: { value: "$18.40", label: "Today", sub: "4.1M tokens", bars: [12, 24, 38, 29, 51, 44, 62] },
+      today: { value: "$18.40", label: "24h", sub: "4.1M tokens", bars: [12, 24, 38, 29, 51, 44, 62] },
       week: { value: "$142.80", label: "7D est. API", sub: "31.4M tokens", bars: [55, 22, 40, 26, 30, 88, 61] },
       month: { value: "$496.20", label: "30D est. API", sub: "109M tokens", bars: [45, 58, 49, 71, 64, 83, 76] },
       all: { value: "$1.84k", label: "All time", sub: "404M tokens", bars: [25, 39, 52, 60, 74, 85, 92] },
@@ -553,7 +553,7 @@ export function resolveSyntheticWidgetDatum(widget: LayoutWidget): WidgetSynthet
   if (domain === "usage") {
     return {
       primaryValue: "31.4M",
-      primaryLabel: scope === "today" ? "Today tokens" : "7D tokens",
+      primaryLabel: scope === "today" ? "24h tokens" : "7D tokens",
       secondaryValue: "Claude 62% · Codex 24% · Cursor 14%",
       progress: 62,
       sparkline: [32, 48, 44, 65, 58, 79, 70],

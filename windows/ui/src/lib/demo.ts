@@ -226,9 +226,10 @@ function usage(period: Period): UsageSummary {
   let unit: UsageSummary["unit"] = "day";
   if (period === "today") {
     unit = "hour";
-    buckets = Array.from({ length: 24 }, (_, i) => ({
-      start: today + i * h,
-      cost: i <= now.getHours() && i > 8 ? { claude: 2 + ((i * 7) % 5) * 1.6, codex: i % 4 === 0 ? 0.4 : 0 } : {},
+    const hour = new Date(now).setMinutes(0, 0, 0);
+    buckets = Array.from({ length: 25 }, (_, i) => ({
+      start: hour - (24 - i) * h,
+      cost: i > 8 ? { claude: 2 + ((i * 7) % 5) * 1.6, codex: i % 4 === 0 ? 0.4 : 0 } : {},
     }));
   } else if (period === "all") {
     unit = "week";

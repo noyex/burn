@@ -105,6 +105,7 @@ impl std::error::Error for LimitsError {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Period {
+    /// The last 24 hours; saved layouts reference the serialized name, so it stays.
     Today,
     Week,
     Month,
@@ -116,7 +117,7 @@ impl Period {
 
     pub fn title(self) -> &'static str {
         match self {
-            Period::Today => "Today",
+            Period::Today => "24h",
             Period::Week => "7D",
             Period::Month => "30D",
             Period::All => "All",

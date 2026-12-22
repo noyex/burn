@@ -51,16 +51,16 @@ impl UsageDatabase {
         let today = now.date_naive();
         let tomorrow = start_of_day(today + Days::new(1));
 
+        // Usage before this is left out, even when the first bucket starts earlier.
+        let mut since = None;
         let (unit, starts, end) = match period {
             Period::Today => {
-                let start = start_of_day(today);
-                let mut starts = Vec::new();
-                let mut cursor = start;
-                while cursor < tomorrow {
-                    starts.push(cursor);
-                    cursor += 3_600_000;
-                }
-                (BucketUnit::Hour, starts, tomorrow)
+                // Rolling 24 hours in clock-hour buckets, so the first one is usually partial.
+                let day_ago = now - chrono::Duration::hours(24);
+                since = Some(day_ago.timestamp_millis());
+                let end = start_of_hour(now) + HOUR_MS;
+                let starts = (start_of_hour(day_ago)..end).step_by(HOUR_MS as usize).collect();
+                (BucketUnit::Hour, starts, end)
             }
             Period::Week => (BucketUnit::Day, day_starts(today - Days::new(6), today, 1), tomorrow),
             Period::Month => (BucketUnit::Day, day_starts(today - Days::new(29), today, 1), tomorrow),
@@ -88,7 +88,7 @@ impl UsageDatabase {
             let mut stmt = db.prepare(
                 "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output FROM usage WHERE ts_ms >= ? AND ts_ms < ?",
             )?;
-            let mut rows = stmt.query([starts[0], end])?;
+            let mut rows = stmt.query([since.unwrap_or(starts[0]), end])?;
             while let Some(r) = rows.next()? {
                 let provider: Option<String> = r.get(1)?;
                 let Some(p) = provider.as_deref().and_then(ProviderId::parse) else { continue };
@@ -106,6 +106,15 @@ impl UsageDatabase {
         let buckets = starts.into_iter().zip(costs).map(|(start, cost)| UsageBucket { start, cost }).collect();
         Ok(UsageSummary { period, cost: total, tokens, by_provider, buckets, unit })
     }
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// Epoch ms of the local clock hour containing `t`.
+fn start_of_hour(t: DateTime<Local>) -> i64 {
+    let ms = t.timestamp_millis();
+    let offset = i64::from(t.offset().local_minus_utc()) * 1000;
+    ms - (ms + offset).rem_euclid(HOUR_MS)
 }
 
 /// Epoch ms of the first moment of `day` in local time (midnight, or later when DST skips it).

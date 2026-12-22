@@ -208,5 +208,13 @@ struct CursorTests {
         #expect(summary.byProvider[.cursor] == 12.34)
         #expect(summary.cost == 12.34)
         #expect(summary.tokens == 1075)
+
+        // The 24h period rolls: usage counts for exactly a day, across midnight.
+        let almostDay = try UsageDatabase(path: dbPath).summary(for: .today, now: now.addingTimeInterval(24 * 3600 - 60))
+        #expect(almostDay.cost == 12.34)
+        #expect(almostDay.buckets.count == 25)
+        #expect(almostDay.buckets.first?.total == 12.34 || almostDay.buckets[1].total == 12.34)
+        let overDay = try UsageDatabase(path: dbPath).summary(for: .today, now: now.addingTimeInterval(24 * 3600 + 60))
+        #expect(overDay.cost == 0)
     }
 }

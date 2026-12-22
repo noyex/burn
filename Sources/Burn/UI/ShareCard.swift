@@ -101,7 +101,7 @@ struct ShareCard: View {
 
     private var periodPhrase: String {
         switch usage.period {
-        case .today: return "Today"
+        case .today: return "Last 24 hours"
         case .week: return "Last 7 days"
         case .month: return "Last 30 days"
         case .all:

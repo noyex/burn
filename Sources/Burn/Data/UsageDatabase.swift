@@ -57,11 +57,18 @@ final class UsageDatabase: Sendable {
         let unit: BucketUnit
         let component: Calendar.Component
         let start: Date
-        // Exclusive end; buckets run until they reach it (24 hours, or 23/25 on DST days).
+        // Exclusive end; buckets run until they reach it.
         let end: Date
+        // Usage before this is left out, even when the first bucket starts earlier.
+        var since: Date?
         switch period {
         case .today:
-            (unit, component, start, end) = (.hour, .hour, todayStart, tomorrow)
+            // Rolling 24 hours in clock-hour buckets, so the first one is usually partial.
+            let dayAgo = now.addingTimeInterval(-24 * 3600)
+            since = dayAgo
+            (unit, component) = (.hour, .hour)
+            start = cal.dateInterval(of: .hour, for: dayAgo)?.start ?? dayAgo
+            end = cal.dateInterval(of: .hour, for: now)?.end ?? now
         case .week:
             (unit, component, start, end) = (.day, .day, cal.date(byAdding: .day, value: -6, to: todayStart)!, tomorrow)
         case .month:
@@ -94,7 +101,7 @@ final class UsageDatabase: Sendable {
         var tokens: Int64 = 0
         var total = 0.0
         let sql = "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output, model FROM usage WHERE ts_ms >= ? AND ts_ms < ?"
-        try query(db, sql, binds: [startsMs[0], Int64(end.timeIntervalSince1970 * 1000)]) { stmt in
+        try query(db, sql, binds: [Int64((since ?? start).timeIntervalSince1970 * 1000), Int64(end.timeIntervalSince1970 * 1000)]) { stmt in
             guard let c = sqlite3_column_text(stmt, 1), let p = ProviderID(rawValue: String(cString: c)) else { return }
             let ts = sqlite3_column_int64(stmt, 0)
             let cost = sqlite3_column_double(stmt, 2)

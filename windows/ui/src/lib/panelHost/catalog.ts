@@ -369,7 +369,7 @@ export function buildLivePanelCatalog(
       defaultIcon: "wallet",
       defaultSurfaceToken: "accent",
       metrics: [
-        { id: "today", label: "Today" },
+        { id: "today", label: "24h" },
         { id: "week", label: "Last 7 days" },
         { id: "month", label: "Last 30 days" },
         { id: "all", label: "All time" },
@@ -384,7 +384,7 @@ export function buildLivePanelCatalog(
       defaultSurfaceToken: "neutral",
       metrics: [
         { id: "week", label: "Current period" },
-        { id: "today", label: "Today" },
+        { id: "today", label: "24h" },
         { id: "month", label: "30 days" },
       ],
     },

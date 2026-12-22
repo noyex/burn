@@ -166,10 +166,10 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// "Today", "Last 7 days", "Last 30 days", "Since November 2026".
+/// "Last 24 hours", "Last 7 days", "Last 30 days", "Since November 2026".
 pub fn period_phrase(usage: &UsageSummary) -> String {
     match usage.period {
-        Period::Today => "Today".into(),
+        Period::Today => "Last 24 hours".into(),
         Period::Week => "Last 7 days".into(),
         Period::Month => "Last 30 days".into(),
         Period::All => {
@@ -1098,7 +1098,7 @@ mod tests {
 
     #[test]
     fn period_phrases() {
-        assert_eq!(period_phrase(&summary(Period::Today, &[], 1)), "Today");
+        assert_eq!(period_phrase(&summary(Period::Today, &[], 1)), "Last 24 hours");
         assert_eq!(period_phrase(&summary(Period::Week, &[], 7)), "Last 7 days");
         assert_eq!(period_phrase(&summary(Period::Month, &[], 30)), "Last 30 days");
         assert_eq!(period_phrase(&summary(Period::All, &[], 0)), "All time");
@@ -1121,7 +1121,7 @@ mod tests {
         let hashes = [
             (multi(), "befcdd1087b64fd5531dc63ff0f79c6bdb8ce8e931ec4c49b716d02914bad2aa"),
             (one, "8cc1d9a5ce5b09d4ba40c89e059cfccbbe1037cf85ef39091e15cfedde78722d"),
-            (two, "419770993be3a52afc1d4230b72c6b2842369375c678c1736c1bb46dfdfe26cf"),
+            (two, "256ec5cdd748fc817a270acb7e2bd4dc246fe1958280ee532e4757886d3ced3a"),
         ];
         for (usage, expected) in hashes {
             assert_eq!(hash(&svg_of(&usage, &standard(), None)), expected);
