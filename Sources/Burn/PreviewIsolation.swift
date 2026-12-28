@@ -46,6 +46,9 @@ struct PreviewConfiguration: Equatable, Sendable {
     var layoutClassic = false
     var layoutEdit = false
     var openBurnFile: URL?
+    /// Offers a made-up Wrapped in the panel and opens it.
+    var wrapped = false
+    var renderWrappedPrefix: String?
 }
 
 enum PreviewLaunchError: Error, Equatable, LocalizedError {
@@ -74,6 +77,7 @@ enum PreviewSandboxError: Error, LocalizedError {
     case unreadableThemesDirectory(String)
     case unreadableThemeFile(String)
     case barExportFailed(String)
+    case imageExportFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -87,6 +91,8 @@ enum PreviewSandboxError: Error, LocalizedError {
             "Could not read explicit theme file at '\(path)'."
         case .barExportFailed(let path):
             "Could not write menu bar snapshot to '\(path)'."
+        case .imageExportFailed(let path):
+            "Could not write image to '\(path)'."
         }
     }
 }
@@ -116,6 +122,8 @@ enum PreviewLaunch {
         "--tab",
         "--dark",
         "--light",
+        "--wrapped",
+        "--render-wrapped",
     ]
 
     private static func isPreviewOnlyFlag(_ arg: String) -> Bool {
@@ -196,6 +204,10 @@ enum PreviewLaunch {
                 config.appearance = .light
             } else if arg == "--render-bar" {
                 config.renderBarPrefix = try nextValue(for: "--render-bar")
+            } else if arg == "--wrapped" {
+                config.wrapped = true
+            } else if arg == "--render-wrapped" {
+                config.renderWrappedPrefix = try nextValue(for: "--render-wrapped")
             } else if arg == "--theme-file" {
                 config.themeFile = URL(fileURLWithPath: try nextValue(for: "--theme-file"))
             } else if arg == "--themes-directory" {
@@ -397,6 +409,7 @@ enum PreviewRuntime {
 
             themeStore.onChange = { [weak model] in model?.settingsChanged() }
             model.shelf.start(capturing: false)
+            if config.wrapped || config.renderWrappedPrefix != nil { model.wrappedFixture = DemoData.wrapped() }
 
             if config.dataset == .layout {
                 if config.customBar { model.customizeBar() }

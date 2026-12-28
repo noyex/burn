@@ -8,6 +8,7 @@ final class StatusItemController: NSObject {
     private let host: NSHostingController<PopoverView>
     private let panel = FloatingPanel()
     private let canvas = PanelCanvas()
+    private let wrapped = WrappedWindowController()
     private var outsideClicks: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var isOpen = false
@@ -45,6 +46,11 @@ final class StatusItemController: NSObject {
         item.button?.action = #selector(toggle)
         item.button?.imagePosition = .imageOnly
         model.onMenuBarChange = { [weak self] in self?.render() }
+        model.onOpenWrapped = { [weak self] in
+            guard let self else { return }
+            close()
+            wrapped.show(self.model)
+        }
         model.popoverVisible = false
         render()
     }

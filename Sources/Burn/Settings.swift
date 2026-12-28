@@ -100,6 +100,11 @@ final class Settings {
         didSet { defaults.set(shelfCaptureEnabled, forKey: "shelf.captureEnabled") }
     }
 
+    /// The last year whose Wrapped the user opened; until then its button carries a dot.
+    var wrappedOpened: Int {
+        didSet { defaults.set(wrappedOpened, forKey: "wrapped.opened") }
+    }
+
     init(defaults: UserDefaults = .standard, managesLoginItem: Bool = true, initialTabOverride: PopoverTab? = nil) {
         self.defaults = defaults
         self.managesLoginItem = managesLoginItem
@@ -123,6 +128,7 @@ final class Settings {
             defaults.set(tab.rawValue, forKey: "popover.tab")
         }
         shelfExpanded = defaults.bool(forKey: "shelf.expanded")
+        wrappedOpened = defaults.integer(forKey: "wrapped.opened")
         classicPanel = defaults.bool(forKey: "panel.classic")
         resourceAlerts = defaults.object(forKey: "menuBar.resourceAlerts") as? Bool ?? true
         shelfRetentionDays = defaults.object(forKey: "shelf.retentionDays") as? Int ?? 7

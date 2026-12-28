@@ -113,14 +113,22 @@ struct ShareCard: View {
         }
     }
 
-    /// Renders the card at 2x and puts it on the clipboard as PNG. Returns false if rendering failed.
     @MainActor
-    static func copy(_ usage: UsageSummary) -> Bool {
-        let renderer = ImageRenderer(content: ShareCard(usage: usage).environment(\.patternsMoving, false))
+    static func copy(_ usage: UsageSummary) -> Bool { ShareImage.copy(ShareCard(usage: usage)) }
+}
+
+@MainActor
+enum ShareImage {
+    /// The view at 2x as PNG, with animated patterns standing still.
+    static func png(_ view: some View) -> Data? {
+        let renderer = ImageRenderer(content: view.environment(\.patternsMoving, false))
         renderer.scale = 2
-        guard let image = renderer.cgImage,
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        else { return false }
+        return renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+
+    /// Puts the view on the clipboard as PNG. Returns false if rendering failed.
+    static func copy(_ view: some View) -> Bool {
+        guard let png = png(view) else { return false }
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         // Keeps the Shelf from saving Burn's own image as a screenshot.
