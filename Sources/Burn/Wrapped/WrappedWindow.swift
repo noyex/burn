@@ -6,11 +6,15 @@ import SwiftUI
 final class WrappedWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var player: WrappedPlayer?
+    /// Tells a story that was still loading when its window closed from the one on screen.
+    private var opening = 0
 
     func show(_ model: AppModel, appearance: NSAppearance? = nil) {
         if window == nil, let year = model.wrappedYear {
+            opening += 1
+            let opening = opening
             let view = WrappedView(year: year, isolated: model.isIsolated, load: { try await model.loadWrapped(year) },
-                                   onPlayer: { [weak self] in self?.player = $0 },
+                                   onPlayer: { [weak self] in self?.play($0, in: opening) },
                                    onClose: { [weak self] in self?.window?.close() })
             let host = NSHostingController(rootView: view)
             host.sizingOptions = []
@@ -32,6 +36,14 @@ final class WrappedWindowController: NSObject, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func play(_ player: WrappedPlayer, in opening: Int) {
+        guard let window, opening == self.opening else { return }
+        self.player = player
+        // The window can be covered before the story is ready.
+        player.hidden = !window.occlusionState.contains(.visible)
+        player.start()
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {

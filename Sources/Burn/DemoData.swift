@@ -36,7 +36,7 @@ enum DemoData {
     }
 
     /// A made-up 2026 for Wrapped, the same on every run.
-    static func wrapped(calendar: Calendar = .current) -> WrappedReport {
+    static func wrapped(calendar: Calendar = .wrapped) -> WrappedReport {
         let year = 2026
         var random = Steady(state: 7)
         var records: [WrappedRecord] = []

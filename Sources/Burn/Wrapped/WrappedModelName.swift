@@ -14,6 +14,10 @@ struct WrappedModel: Hashable, Sendable {
         if tool == .cursor || tool == .antigravity { id = ModelRates.bareName(CursorUsage.rateModel(for: id)) }
         // Bedrock names carry a region and a vendor: "us.anthropic.claude-x".
         if let vendor = id.range(of: "anthropic.") { id = String(id[vendor.upperBound...]) }
+        // A fine-tune is "ft:base:company::id". The company's name has no place on a card to share.
+        if id.hasPrefix("ft:") { id = id.split(separator: ":").dropFirst().first.map(String.init) ?? "" }
+        // Vertex adds the release after an at sign: "claude-opus-4-5@20251101".
+        id = String(id.prefix { $0 != "@" })
         guard !id.isEmpty, id != "unknown", !id.hasPrefix("<") else { return nil }
         if id == "default" || id == "auto" {
             name = "\(tool.name) Auto"
@@ -28,7 +32,8 @@ struct WrappedModel: Hashable, Sendable {
         guard let family = parts.first else { return nil }
         switch family {
         case "claude":
-            let rest = Array(parts.dropFirst())
+            // Bedrock ends the id with a revision: "-v1:0".
+            let rest = parts.dropFirst().filter { $0.wholeMatch(of: /v\d+(:\d+)?/) == nil }
             name = (words(rest) + [rest.filter(isVersion).joined(separator: ".")]).filter { !$0.isEmpty }.joined(separator: " ")
             provider = .claude
         case "gpt":

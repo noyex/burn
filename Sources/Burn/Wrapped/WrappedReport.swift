@@ -18,10 +18,20 @@ struct WrappedRecord: Sendable {
     var tokens: Int64 { read + written }
 }
 
+extension Calendar {
+    /// Burn stores days as Gregorian dates, whatever calendar the Mac shows.
+    static var wrapped: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = .current
+        calendar.timeZone = .current
+        return calendar
+    }
+}
+
 /// Which year Wrapped tells, and when Burn offers it.
 enum WrappedSeason {
     /// The year is offered in its December and in the January after; nil the rest of the time.
-    static func year(at now: Date, calendar: Calendar = .current) -> Int? {
+    static func year(at now: Date, calendar: Calendar = .wrapped) -> Int? {
         let parts = calendar.dateComponents([.year, .month], from: now)
         guard let year = parts.year else { return nil }
         return switch parts.month {
@@ -31,7 +41,7 @@ enum WrappedSeason {
         }
     }
 
-    static func interval(_ year: Int, calendar: Calendar = .current) -> DateInterval? {
+    static func interval(_ year: Int, calendar: Calendar = .wrapped) -> DateInterval? {
         calendar.date(from: DateComponents(year: year, month: 1, day: 1)).flatMap { calendar.dateInterval(of: .year, for: $0) }
     }
 }
@@ -101,6 +111,8 @@ struct WrappedReport: Sendable {
         let without: Double
         /// Share of everything read that came from the cache, 0...1.
         let share: Double
+        /// Some spend was billed by a provider and isn't in `with`.
+        let partial: Bool
         var saved: Double { without - with }
     }
 
@@ -141,7 +153,7 @@ struct WrappedReport: Sendable {
     let written: Int64
     let cost: Double
     let spend: Spend?
-    /// Most expensive first.
+    /// Most expensive first, without the ones that round to $0.
     let providers: [(provider: ProviderID, cost: Double)]
     let mainModel: MainModel?
     let hours: Hours?
@@ -171,7 +183,7 @@ extension WrappedReport {
     ]
 
     /// `records` in any order; the ones outside `year` are ignored.
-    init(year: Int, records: [WrappedRecord], calendar: Calendar = .current) {
+    init(year: Int, records: [WrappedRecord], calendar: Calendar = .wrapped) {
         self.year = year
         let interval = WrappedSeason.interval(year, calendar: calendar)
         let records = records
@@ -189,10 +201,16 @@ extension WrappedReport {
             return made
         }
         var models: [String: WrappedModel?] = [:]
+        // A model used in two tools is one model, in the color of the tool it was used in first.
+        var named: [String: WrappedModel] = [:]
         func model(_ r: WrappedRecord) -> WrappedModel? {
             let key = r.provider.rawValue + "|" + r.model
             if let hit = models[key] { return hit }
-            let made = WrappedModel(raw: r.model, ranIn: r.provider)
+            var made = WrappedModel(raw: r.model, ranIn: r.provider)
+            if let new = made {
+                made = named[new.name] ?? new
+                named[new.name] = made
+            }
             models[key] = .some(made)
             return made
         }
@@ -243,7 +261,7 @@ extension WrappedReport {
         cost = days.reduce(0) { $0 + $1.cost }
 
         spend = Self.spend(days, calendar: calendar)
-        providers = byProvider.filter { $0.value > 0 }.map { (provider: $0.key, cost: $0.value) }
+        providers = byProvider.filter { $0.value >= 0.5 }.map { (provider: $0.key, cost: $0.value) }
             .sorted { ($0.cost, $1.provider.rawValue) > ($1.cost, $0.provider.rawValue) }
 
         var led: [WrappedModel: Int] = [:]
@@ -268,7 +286,8 @@ extension WrappedReport {
         parallel = Self.parallel(records)
         nonstop = Self.nonstop(records)
         cache = cacheWithout - cacheWith >= 5 && read > 0
-            ? Cache(with: cacheWith, without: cacheWithout, share: Double(cached) / Double(read)) : nil
+            ? Cache(with: cacheWith, without: cacheWithout, share: Double(cached) / Double(read),
+                    partial: cost - cacheWith > cost * 0.01) : nil
 
         let words = Double(written) * 0.75
         books = Self.library.first { words / $0.words >= 3 }.map { Books(title: $0.title, copies: Int(words / $0.words)) }
@@ -296,7 +315,7 @@ extension WrappedReport {
 
     /// Months for a long history, weeks or days for a short one, so there are always bars to compare.
     private static func spend(_ days: [Day], calendar: Calendar) -> Spend? {
-        guard days.contains(where: { $0.cost > 0 }) else { return nil }
+        guard days.reduce(0, { $0 + $1.cost }) >= 1 else { return nil }
         let unit: Unit = days.count > 75 ? .month : days.count > 21 ? .week : .day
         var weeks = calendar
         weeks.firstWeekday = 2
@@ -329,7 +348,7 @@ extension WrappedReport {
     private static func hottest(_ active: [Day], records: [WrappedRecord], hour: (Date) -> Int, day: (Date) -> Date) -> Hottest? {
         guard active.count >= minActiveDays, let top = active.max(by: { $0.cost < $1.cost }), top.cost >= 1 else { return nil }
         let costs = active.map(\.cost).sorted()
-        let median = costs[costs.count / 2]
+        let median = (costs[(costs.count - 1) / 2] + costs[costs.count / 2]) / 2
         guard median > 0, top.cost / median >= 1.5 else { return nil }
         var hours = [Double](repeating: 0, count: 24)
         for r in records where day(r.date) == top.start { hours[hour(r.date)] += r.cost }
@@ -379,14 +398,12 @@ extension WrappedReport {
 
 extension UsageDatabase {
     /// Whether the year has enough in it to be worth telling. Cheap: runs on every usage load.
-    func hasWrapped(_ year: Int) -> Bool {
-        guard FileManager.default.fileExists(atPath: path),
-              let db = try? SQLiteConnection(path: path, flags: SQLITE_OPEN_READONLY),
-              let days = try? db.scalarInt("""
-              SELECT COUNT(*) FROM (SELECT DISTINCT day FROM usage
-              WHERE day >= '\(year)-01-01' AND day < '\(year + 1)-01-01' LIMIT \(WrappedReport.minActiveDays))
-              """) else { return false }
-        return days >= WrappedReport.minActiveDays
+    func hasWrapped(_ year: Int) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        return try SQLiteConnection(path: path, flags: SQLITE_OPEN_READONLY).scalarInt("""
+        SELECT COUNT(*) FROM (SELECT DISTINCT day FROM usage
+        WHERE day >= '\(year)-01-01' AND day < '\(year + 1)-01-01' LIMIT \(WrappedReport.minActiveDays))
+        """) >= WrappedReport.minActiveDays
     }
 
     /// Synchronous and slow on a long history; call off the main actor.

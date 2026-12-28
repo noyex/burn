@@ -10,6 +10,8 @@ final class WrappedPlayer {
     private(set) var run = 0
     private(set) var forward = true
     private(set) var paused: Bool
+    /// With Reduce Motion nothing moves until asked, the second time around too.
+    private let startsPaused: Bool
     /// The window can't be seen; the story waits without looking paused.
     var hidden = false { didSet { if hidden != oldValue { hidden ? hold() : go() } } }
     /// Seconds of the slide played before `since`, the moment it last started running.
@@ -21,6 +23,7 @@ final class WrappedPlayer {
         self.slides = slides
         self.index = index
         self.paused = paused
+        startsPaused = paused
     }
 
     var slide: WrappedSlide { slides[index] }
@@ -46,7 +49,7 @@ final class WrappedPlayer {
     }
 
     func replay() {
-        paused = false
+        paused = startsPaused
         show(0, forward: false)
     }
 
@@ -82,6 +85,7 @@ struct WrappedView: View {
     let year: Int
     let isolated: Bool
     let load: () async throws -> WrappedReport
+    /// Gets the story once it is ready, and starts it.
     let onPlayer: (WrappedPlayer) -> Void
     let onClose: () -> Void
 
@@ -107,10 +111,11 @@ struct WrappedView: View {
         .task {
             do {
                 let report = try await load()
+                guard !Task.isCancelled else { return }
                 let player = WrappedPlayer(slides: WrappedSlide.all(for: report), paused: reduceMotion)
                 self.player = player
                 self.report = report
-                if !report.isTooFew { onPlayer(player); player.start() }
+                if !report.isTooFew { onPlayer(player) }
             } catch {
                 failure = "Couldn't read your usage: \(error.localizedDescription)"
             }
@@ -202,7 +207,10 @@ struct WrappedStory: View {
         Group {
             Button("") { player.step(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
             Button("") { player.step(1) }.keyboardShortcut(.rightArrow, modifiers: [])
-            Button("") { player.toggle() }.keyboardShortcut(.space, modifiers: [])
+            // With Full Keyboard Access, Space presses the focused button, and Pause is one of them.
+            if !NSApp.isFullKeyboardAccessEnabled {
+                Button("") { player.toggle() }.keyboardShortcut(.space, modifiers: [])
+            }
             Button("", action: onClose).keyboardShortcut(.cancelAction)
         }
         .hidden()

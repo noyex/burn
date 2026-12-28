@@ -245,7 +245,9 @@ final class AppModel {
 
     private func refreshWrappedYear() async {
         guard let db, !fixtureMode else { return }
-        wrappedYear = await Task.detached { WrappedSeason.year(at: .now).flatMap { db.hasWrapped($0) ? $0 : nil } }.value
+        guard let year = WrappedSeason.year(at: .now) else { wrappedYear = nil; return }
+        // A failed read says nothing about the year; the gift stays as it was.
+        if let offered = await Task.detached(operation: { try? db.hasWrapped(year) }).value { wrappedYear = offered ? year : nil }
     }
 
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {

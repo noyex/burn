@@ -325,6 +325,7 @@ enum WrappedFormat {
     private static func date(_ date: Date, _ format: String) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = .wrapped
         f.dateFormat = format
         return f.string(from: date)
     }
@@ -334,6 +335,16 @@ enum WrappedFormat {
     static func month(_ d: Date) -> String { date(d, "MMMM") }
     static func shortMonth(_ d: Date) -> String { date(d, "MMM") }
     static func time(_ d: Date) -> String { date(d, "h:mm a") }
+
+    /// When a run ended, with the date only when it isn't obvious.
+    static func end(of run: DateInterval, calendar: Calendar = .wrapped) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: run.start), to: calendar.startOfDay(for: run.end)).day ?? 0
+        return switch days {
+        case 0: time(run.end)
+        case 1: "\(time(run.end)) the next day"
+        default: "\(longDay(run.end)), \(time(run.end))"
+        }
+    }
 
     static func hour(_ h: Int) -> String {
         switch h {
@@ -348,11 +359,15 @@ enum WrappedFormat {
     static func days(_ n: Int) -> String { n == 1 ? "1 day" : "\(count(n)) days" }
 
     /// `share` of the way to `total`, in the unit the total ends up in, so it doesn't jump on the way.
+    /// Ends on what `Format.tokens` says everywhere else.
     static func tokens(_ total: Int64, at share: Double) -> String {
-        guard total >= 1_000_000_000 else {
-            return total >= 1_000_000 ? "\(Int(Double(total) / 1e6 * share))M" : "\(Int(Double(total) / 1e3 * share))K"
+        let v = Double(total) * share
+        return switch total {
+        case 1_000_000_000...: String(format: "%.1fB", v / 1e9)
+        case 1_000_000...: String(format: "%.0fM", v / 1e6)
+        case 1_000...: String(format: "%.0fK", v / 1e3)
+        default: "\(Int(v))"
         }
-        return String(format: "%.1fB", Double(total) / 1e9 * share)
     }
 
     /// Whole dollars: nobody retells a year in cents.

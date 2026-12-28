@@ -175,10 +175,16 @@ enum WrappedLayout {
     static func widths(_ shares: [Double], in width: CGFloat, gap: CGFloat, least: CGFloat) -> [CGFloat] {
         let room = max(width - gap * CGFloat(shares.count - 1), 0)
         let least = min(least, room / CGFloat(max(shares.count, 1)))
-        let small = shares.filter { room * $0 < least }
-        let rest = 1 - small.reduce(0, +)
-        let left = room - least * CGFloat(small.count)
-        return shares.map { room * $0 < least ? least : max(least, left * $0 / max(rest, 0.0001)) }
+        var small: Set<Int> = []
+        while true {
+            let rest = shares.indices.filter { !small.contains($0) }
+            let total = max(rest.reduce(0) { $0 + shares[$1] }, 0.0001)
+            let left = room - least * CGFloat(small.count)
+            // Room given to the small blocks can push the next one below the least.
+            let more = rest.filter { left * shares[$0] / total < least }
+            if more.isEmpty { return shares.indices.map { small.contains($0) ? least : left * shares[$0] / total } }
+            small.formUnion(more)
+        }
     }
 }
 
@@ -249,7 +255,7 @@ private struct StreakSlide: View {
                     line: "\(WrappedFormat.longDay(first)) to \(WrappedFormat.longDay(last)). \(report.activeDays) active days in total.") {
             GeometryReader { geo in
                 // 0 is Monday.
-                let offset = (Calendar.current.component(.weekday, from: report.days[0].start) + 5) % 7
+                let offset = (Calendar.wrapped.component(.weekday, from: report.days[0].start) + 5) % 7
                 let weeks = (offset + report.days.count + 6) / 7
                 let gap: CGFloat = weeks > 30 ? 3 : 4
                 let labels = metrics.label + 14
@@ -292,7 +298,7 @@ private struct StreakSlide: View {
         var out: [(week: Int, name: String)] = []
         var previous = -1
         for (i, day) in report.days.enumerated() {
-            let month = Calendar.current.component(.month, from: day.start)
+            let month = Calendar.wrapped.component(.month, from: day.start)
             guard month != previous else { continue }
             previous = month
             let week = (i + offset) / 7
@@ -373,14 +379,13 @@ private struct NonstopSlide: View {
     @PanelTheme private var theme
 
     var body: some View {
-        let sameDay = Calendar.current.isDate(run.start, inSameDayAs: run.end)
-        let end = sameDay ? WrappedFormat.time(run.end) : "\(WrappedFormat.time(run.end)) the next day"
+        let end = WrappedFormat.end(of: run)
         WrappedPage(metrics: metrics, title: "\(Format.minutes(Int(run.duration / 60))) without a break.",
                     line: "\(WrappedFormat.longDay(run.start)), \(WrappedFormat.time(run.start)) to \(end). Never 15 minutes without a request.") {
             GeometryReader { geo in
                 let side = min(geo.size.width, geo.size.height) - metrics.label * 3.6
                 let width = side * 0.15
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: run.start)
+                let parts = Calendar.wrapped.dateComponents([.hour, .minute], from: run.start)
                 let from = (Double(parts.hour ?? 0) + Double(parts.minute ?? 0) / 60) / 24
                 ZStack {
                     Circle().inset(by: width / 2).stroke(look.inkColor(theme).opacity(0.14), lineWidth: width)
@@ -412,11 +417,12 @@ private struct CacheSlide: View {
 
     var body: some View {
         WrappedPage(metrics: metrics, title: "The cache saved you \(WrappedFormat.money(cache.saved)).",
-                    line: "\(WrappedFormat.percent(cache.share)) of what your agents read came from it.",
+                    line: "\(WrappedFormat.percent(cache.share)) of what your agents read came from it."
+                        + (cache.partial ? " Requests with a price set by the provider aren't in the bars." : ""),
                     counting: { "The cache saved you \(WrappedFormat.money(cache.saved, at: $0))." }) {
             VStack(alignment: .leading, spacing: theme.gap) {
                 bar("Without the cache", cache.without, delay: 0.25, strong: false)
-                bar("What it cost", cache.with, delay: 0.4, strong: true)
+                bar("With the cache", cache.with, delay: 0.4, strong: true)
             }
             .frame(maxHeight: 420, alignment: .bottom)
         }
