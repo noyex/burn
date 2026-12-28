@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchMode: LaunchMode
     private var statusItem: StatusItemController?
     private var previewWindow: NSWindow?
+    private let wrappedWindow = WrappedWindowController()
     private var sandbox: PreviewRuntime.Sandbox?
     private var appModel: AppModel?
     /// `.burn` files double-clicked in Finder before `applicationDidFinishLaunching` finished wiring the model.
@@ -88,12 +89,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self.sandbox = nil
                         exit(0)
                     }
+                    if let prefix = config.renderWrappedPrefix, let report = sandbox.model.wrappedFixture {
+                        try WrappedSnapshot.render(report, prefix: prefix, scheme: config.appearance == .dark ? .dark : .light)
+                        sandbox.discard()
+                        self.sandbox = nil
+                        exit(0)
+                    }
                     self.appModel = sandbox.model
                     if let burnFile = config.openBurnFile {
                         sandbox.model.burnFiles.openFile(at: burnFile)
                     }
                     deliverPendingOpenedFiles(to: sandbox.model)
                     previewWindow = Self.makePreviewWindow(model: sandbox.model, config: config)
+                    let appearance = previewWindow?.appearance
+                    sandbox.model.onOpenWrapped = { [weak self, weak model = sandbox.model] in
+                        if let model { self?.wrappedWindow.show(model, appearance: appearance) }
+                    }
+                    if config.wrapped { sandbox.model.onOpenWrapped?() }
                 } catch {
                     fputs("Burn: \(error.localizedDescription)\n", stderr)
                     self.sandbox?.discard()

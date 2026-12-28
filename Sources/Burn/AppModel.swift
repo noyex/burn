@@ -63,6 +63,12 @@ final class AppModel {
     @ObservationIgnored private var layoutUsageTask: Task<Void, Never>?
     private(set) var layoutUsage: [Period: UsageSummary] = [:]
     let fixtureMode: Bool
+    /// The year Wrapped can tell right now: in season, with enough history. Nil hides its button.
+    private(set) var wrappedYear: Int?
+    /// Set by whoever owns the windows.
+    @ObservationIgnored var onOpenWrapped: (() -> Void)?
+    /// Made-up year for previews, which have no database.
+    @ObservationIgnored var wrappedFixture: WrappedReport? { didSet { wrappedYear = wrappedFixture?.year } }
 
     convenience init(additionalAccountSources: [AccountSource] = [], proxyEnvironment: CLIProxyEnvironment = .live()) {
         let fetchers: [any LimitsFetcher] = [
@@ -222,6 +228,26 @@ final class AppModel {
         else { Task { await loadUsage() } }
     }
 
+    // MARK: Wrapped
+
+    func openWrapped() {
+        guard let wrappedYear else { return }
+        onOpenWrapped?()
+        settings.wrappedOpened = wrappedYear
+    }
+
+    func loadWrapped(_ year: Int) async throws -> WrappedReport {
+        if let wrappedFixture { return wrappedFixture }
+        guard let db else { return WrappedReport(year: year, records: []) }
+        let rates = await ModelRates.load()
+        return try await Task.detached { try db.wrapped(year, rates: rates) }.value
+    }
+
+    private func refreshWrappedYear() async {
+        guard let db, !fixtureMode else { return }
+        wrappedYear = await Task.detached { WrappedSeason.year(at: .now).flatMap { db.hasWrapped($0) ? $0 : nil } }.value
+    }
+
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
         guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
@@ -233,6 +259,7 @@ final class AppModel {
         Task { await proxy.refresh() }
         Task {
             if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
+            await refreshWrappedYear()
             if importingUsage { await sync() }
         }
         schedule(every: 120) { [weak self] in await self?.refreshLimits() }
@@ -405,6 +432,7 @@ final class AppModel {
         importPercent = nil
         if layout == nil { await loadUsage() }
         else { await loadLayoutUsage() }
+        await refreshWrappedYear()
     }
 
     private func loadLayoutUsage() async {

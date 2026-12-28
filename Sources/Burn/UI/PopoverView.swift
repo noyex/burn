@@ -657,6 +657,7 @@ struct PopoverView: View {
             ZStack(alignment: .leading) {
                 HStack(spacing: Bento.gap) {
                     syncStatus
+                    if let year = model.wrappedYear { wrappedButton(year) }
                     if let usage = model.usage, usage.cost > 0 { shareButton(usage) }
                 }
                 .footerRow(shown: onLimits && !editing)
@@ -735,6 +736,18 @@ struct PopoverView: View {
             .padding(.leading, 8)
             Spacer()
         }
+    }
+
+    /// Opens the year's story. A dot marks it until it was opened once.
+    private func wrappedButton(_ year: Int) -> some View {
+        RoundIconButton(systemName: "gift", label: "Your \(String(year)) Wrapped") { model.openWrapped() }
+            .overlay(alignment: .topTrailing) {
+                if model.settings.wrappedOpened < year {
+                    theme.pill.fill(theme.text).frame(width: 7, height: 7).offset(x: -2, y: 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 
     /// Copies an image of the period's spend; morphs into "Copied" for a moment.
