@@ -25,6 +25,7 @@ Live rate limits for Claude Code, Codex and Cursor, plus what your usage would h
 - **Limits**: every window the provider reports (Claude 5h / weekly, Codex, Cursor monthly / API) with reset times.
 - **Usage**: cost, tokens and a per-provider chart for today, this week, this month and all time, computed locally from Claude Code and Codex session logs.
 - **Share**: copies an image of your spend to the clipboard, ready to paste anywhere.
+- **Wrapped** (Mac): in December and January, the gift in the footer plays your year: main model, longest streak, busiest day, what the cache saved you, and a card to share. It is computed on your Mac and sends nothing.
 - **Settings**: choose which providers appear in the menu bar and which limit each one shows; launch at login.
 - **Themes**: pick a built-in theme, or change colors, backgrounds, corners, spacing and fonts with a JSON file. Your coding agent can write one for you. Updates never overwrite it. See [docs/themes.md](docs/themes.md).
 
