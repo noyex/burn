@@ -14,7 +14,7 @@ So the look is a public contract, and every new feature has to keep it:
 1. **No color literals in views.** No `Color(red:…)`, `.white`, `.red`, `NSColor.systemRed`, hex
    strings. Read colors through `Theme(scheme)` (`theme.text`, `theme.accent`, `theme.fill(card)`).
    A tint derived from a token is fine: `theme.text.opacity(0.06)`.
-   `scripts/check-theme-literals.sh` fails CI otherwise. In `windows/ui` the same goes for
+   `scripts/check-theme-literals.sh` fails otherwise. There is no CI, so run it yourself. In `windows/ui` the same goes for
    color literals outside `src/lib/theme.css`: use the CSS variables. `windows/scripts/check-theme-literals.sh`
    enforces it.
 2. **Need a color no token covers? Add a token**, don't inline it:
