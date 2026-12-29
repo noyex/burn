@@ -149,6 +149,10 @@ enum PanelLayoutDemo {
             .init(id: "3", name: "Terminal", bundlePath: nil, memory: 900_000_000, cpu: 2),
         ])
 
+    nonisolated static let remoteReading = RemoteReading(
+        cpu: 38, memory: .init(used: 9_300_000_000, total: 33_200_000_000, pressure: .normal),
+        volumes: [.init(path: "/home", disk: .init(total: 512_000_000_000, free: 250_000_000_000))])
+
     static func usage(now: Date) -> [Period: UsageSummary] {
         let shape: [Double] = [0.3, 0.55, 0.42, 0.8, 0.62, 0.95, 0.5, 0.7, 0.36, 0.88, 0.6, 0.74]
         func summary(_ period: Period, cost: Double, unit: BucketUnit, step: TimeInterval) -> UsageSummary {

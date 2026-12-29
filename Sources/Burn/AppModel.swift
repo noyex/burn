@@ -49,6 +49,7 @@ final class AppModel {
     let shelf: ShelfStore
     let updater: Updater
     let system: SystemMonitor
+    let remote: RemoteMonitor
     /// True in previews/demos: blocks background timers, live network/system polling, clipboard and external actions.
     let isIsolated: Bool
 
@@ -78,13 +79,15 @@ final class AppModel {
     /// pass one whose `accountSource()` is in `accounts` to show proxy accounts.
     init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
          persistence: LayoutPersistence? = nil,
-         system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
+         system: SystemMonitor = SystemMonitor(), remote: RemoteMonitor? = nil,
+         fixtureUsage: [Period: UsageSummary]? = nil,
          shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false) {
         self.accounts = accounts
         self.settings = settings
         let proxy = proxy ?? CLIProxyController(environment: .offline)
         self.proxy = proxy
         self.system = system
+        self.remote = remote ?? RemoteMonitor(host: settings.remoteHost, isolated: isolated)
         self.isIsolated = isolated
         db = isolated ? nil : UsageDatabase()
         self.updater = Updater(disabled: isolated)
@@ -226,7 +229,8 @@ final class AppModel {
         guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
-        system.watchAlerts(settings.resourceAlerts)
+        remote.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
+        setResourceAlerts(settings.resourceAlerts)
         self.importingUsage = importingUsage
         Task { await refreshLimits() }
         // Looks for a local CLIProxyAPI without a key; once connected it refreshes its accounts.
@@ -259,6 +263,21 @@ final class AppModel {
               (updater.attemptedAt.map { Date.now.timeIntervalSince($0) > retryAfter }) ?? true
         else { return }
         await updater.check()
+    }
+
+    /// Warnings about low disk or memory, on this Mac and on the other machine.
+    func setResourceAlerts(_ on: Bool) {
+        if settings.resourceAlerts != on { settings.resourceAlerts = on }
+        system.watchAlerts(on)
+        remote.watchAlerts(on)
+    }
+
+    var resourceAlert: SystemAlert? { .first(system.alert, remote.alert) }
+
+    func setRemoteHost(_ host: String?) {
+        guard settings.remoteHost != host else { return }
+        settings.remoteHost = host
+        remote.setHost(host)
     }
 
     func popoverOpened() {

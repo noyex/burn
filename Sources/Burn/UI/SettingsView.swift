@@ -154,7 +154,7 @@ struct SettingsView: View {
                     Spacer()
                     Toggle("Warn about low disk or memory", isOn: Binding(
                         get: { model.settings.resourceAlerts },
-                        set: { model.settings.resourceAlerts = $0; model.system.watchAlerts($0) }))
+                        set: { model.setResourceAlerts($0) }))
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
@@ -162,6 +162,8 @@ struct SettingsView: View {
                 .frame(height: 32)
                 .hoverTip("Shows in the menu bar when under 10 GB is free or memory runs out")
             }
+
+            RemoteMachineSettings(model: model)
 
             SettingsGroup {
                 Button {

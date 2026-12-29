@@ -6,7 +6,7 @@ import SwiftUI
 final class PanelCanvas {
     /// Room for the widest and tallest the content can get; the window never resizes while open.
     static let maxSize = CGSize(width: PopoverView.maxContentWidth + Bento.shadowInset.leading + Bento.shadowInset.trailing,
-                                height: 800)
+                                height: 880)
     var width = maxSize.width
     var height = maxSize.height
     var anchorX = maxSize.width / 2
@@ -132,6 +132,7 @@ struct PopoverView: View {
                         VStack(alignment: .leading, spacing: Bento.gap) {
                             if let layout = model.layout {
                                 layoutWorkspace(layout, previewScreen: studioPreviewScreen)
+                                if remoteShown { remoteCard }
                             } else {
                                 let previewTab = classicPreviewTab
                                 IconSwitcher(selection: .constant(previewTab)).padding(.bottom, 2)
@@ -143,7 +144,7 @@ struct PopoverView: View {
                                     VStack(alignment: .leading, spacing: usageGap) { usage }
                                         .themeScope(.init(screen: .usage))
                                 case .system:
-                                    SystemView(monitor: model.system, visible: model.popoverVisible)
+                                    systemTab
                                         .themeScope(.init(screen: .system))
                                 case .shelf:
                                     ShelfView(shelf: model.shelf, width: shelfWidth,
@@ -212,6 +213,9 @@ struct PopoverView: View {
         // the Theme Studio preview; demo sandboxes pin the monitor so live polling stays off).
         .onChange(of: visible && readingsShown, initial: true) { _, live in
             model.system.setLive(live)
+        }
+        .onChange(of: visible && remoteShown, initial: true) { _, live in
+            model.remote.setLive(live)
         }
         .onChange(of: visible) { _, visible in
             // The panel opens on the usage page again, never in settings or the theme picker,
@@ -283,6 +287,40 @@ struct PopoverView: View {
         }
     }
 
+    /// The other machine's card belongs to the System screen, below its widgets. It isn't a widget
+    /// itself, so a layout shared as a file never says which machine the user connects to.
+    private var remoteShown: Bool {
+        guard model.remote.host != nil, !showingSettings || previewShown else { return false }
+        if let layout = model.layout {
+            let screen = previewShown ? (studioPreviewScreen ?? layout.displayedScreen) : layout.displayedScreen
+            return screen.builtInRole == .system && !layout.isEditing
+        }
+        return (previewShown ? classicPreviewTab : model.settings.tab) == .system
+    }
+
+    /// The other machine's card takes its room from the widgets only when the screen is too short for both.
+    private var layoutCanvasMaxHeight: CGFloat {
+        guard remoteShown else { return 600 }
+        let chrome = Bento.shadowInset.top + Bento.shadowInset.bottom + 210
+        return min(600, max(240, canvas.height - chrome))
+    }
+
+    /// The classic System tab; scrolls on a screen too short for it once the other machine's card is there.
+    @ViewBuilder
+    private var systemTab: some View {
+        let tab = SystemView(monitor: model.system, remote: model.remote, visible: model.popoverVisible)
+        if remoteShown {
+            let chrome = Bento.shadowInset.top + Bento.shadowInset.bottom + 100
+            AccountPanelScroll(maxHeight: max(320, canvas.height - chrome), shadowPadding: 14) { tab }
+        } else {
+            tab
+        }
+    }
+
+    private var remoteCard: some View {
+        RemoteMachineCard(monitor: model.remote).themeScope(.init(screen: .system))
+    }
+
     private var main: some View {
         @Bindable var settings = model.settings
         return VStack(alignment: .leading, spacing: Bento.gap) {
@@ -313,7 +351,7 @@ struct PopoverView: View {
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
                 case .system:
-                    SystemView(monitor: model.system, visible: model.popoverVisible)
+                    systemTab
                         .themeScope(.init(screen: .system))
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
@@ -486,6 +524,7 @@ struct PopoverView: View {
         VStack(alignment: .leading, spacing: theme.gap) {
             layoutWorkspace(layout)
             if !layout.isEditing {
+                if remoteShown { remoteCard.transition(.opacity) }
                 footer.padding(.top, 2).transition(.opacity)
             }
         }
@@ -498,7 +537,7 @@ struct PopoverView: View {
     private func layoutWorkspace(_ layout: LayoutEditorModel, previewScreen: LayoutScreen? = nil) -> some View {
         let shown = previewScreen ?? layout.screen
         let burnActions = previewScreen == nil ? burnEditorActions(for: layout) : nil
-        return LayoutWorkspaceView(model: layout, maxCanvasHeight: 600, previewScreen: previewScreen, burnActions: burnActions) { context in
+        return LayoutWorkspaceView(model: layout, maxCanvasHeight: layoutCanvasMaxHeight, previewScreen: previewScreen, burnActions: burnActions) { context in
             PanelLayoutWidget(app: model, context: context) { tool in runTool(tool) }
         } shelf: { semantics in
             ShelfView(shelf: model.shelf, width: layoutWidth(layout, screen: shown),
