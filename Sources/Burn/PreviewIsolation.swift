@@ -46,6 +46,8 @@ struct PreviewConfiguration: Equatable, Sendable {
     var layoutClassic = false
     var layoutEdit = false
     var openBurnFile: URL?
+    /// Shows a made-up second machine on the System screen (`--demo-remote`).
+    var demoRemote = false
 }
 
 enum PreviewLaunchError: Error, Equatable, LocalizedError {
@@ -97,6 +99,7 @@ enum PreviewLaunch {
         "--demo",
         "--demo-accounts",
         "--demo-bar",
+        "--demo-remote",
         "--layout-demo",
         "--layout-screen",
         "--layout-width",
@@ -169,6 +172,8 @@ enum PreviewLaunch {
                 hasDemoAccounts = true
             } else if arg == "--demo-bar" {
                 hasDemoBar = true
+            } else if arg == "--demo-remote" {
+                config.demoRemote = true
             } else if arg == "--menu-bar" {
                 hasMenuBar = true
             } else if arg == "--burn-files" {
@@ -378,6 +383,11 @@ enum PreviewRuntime {
 
             let store = AccountStore(sources: sources)
             let system = PanelLayoutDemo.makePinnedSystemMonitor()
+            let remote = RemoteMonitor(isolated: true)
+            if config.demoRemote {
+                remote.pin(host: "build-box", PanelLayoutDemo.remoteReading)
+                settings.remoteHost = remote.host
+            }
 
             // Finish discovery before AppModel installs the proxy's background refresh callback.
             if config.proxyDemoState != nil {
@@ -391,6 +401,7 @@ enum PreviewRuntime {
                 proxy: proxyController,
                 persistence: LayoutPersistence(directory: directory),
                 system: system,
+                remote: remote,
                 fixtureUsage: usage,
                 shelfDirectory: shelfDirectory,
                 isolated: true)

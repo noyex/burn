@@ -82,6 +82,11 @@ final class Settings {
         didSet { defaults.set(resourceAlerts, forKey: "menuBar.resourceAlerts") }
     }
 
+    /// SSH name of the other machine shown on the System screen; nil for none.
+    var remoteHost: String? {
+        didSet { defaults.set(remoteHost, forKey: "system.remoteHost") }
+    }
+
     /// Shelf shown in the wide popover with more screenshots per row.
     var shelfExpanded: Bool {
         didSet { defaults.set(shelfExpanded, forKey: "shelf.expanded") }
@@ -125,6 +130,7 @@ final class Settings {
         shelfExpanded = defaults.bool(forKey: "shelf.expanded")
         classicPanel = defaults.bool(forKey: "panel.classic")
         resourceAlerts = defaults.object(forKey: "menuBar.resourceAlerts") as? Bool ?? true
+        remoteHost = defaults.string(forKey: "system.remoteHost").flatMap(RemoteStats.host(from:))
         shelfRetentionDays = defaults.object(forKey: "shelf.retentionDays") as? Int ?? 7
         shelfCaptureEnabled = defaults.object(forKey: "shelf.captureEnabled") as? Bool ?? true
         providerOrder = PanelArrangement.order(from: defaults.stringArray(forKey: "panel.providerOrder") ?? [])

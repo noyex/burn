@@ -5,6 +5,7 @@ import SwiftUI
 /// most memory, as blocks in the theme's colors.
 struct SystemView: View {
     let monitor: SystemMonitor
+    let remote: RemoteMonitor
     let visible: Bool
 
     @PanelTheme private var theme
@@ -28,6 +29,7 @@ struct SystemView: View {
             .fixedSize(horizontal: false, vertical: true)
             .reveal(visible, index: 2)
             apps.reveal(visible, index: 3)
+            if remote.host != nil { RemoteMachineCard(monitor: remote).reveal(visible, index: 4) }
         }
     }
 

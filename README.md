@@ -94,6 +94,7 @@ Burn lives in the menu bar only, with no Dock icon. If macOS asks for access to 
 | Codex limits | `chatgpt.com/backend-api/wham/usage`, using the token in `~/.codex/auth.json` |
 | Cursor limits | `api2.cursor.sh` `DashboardService/GetCurrentPeriodUsage`, using Cursor's token |
 | Usage & cost | Claude Code logs (`~/.claude/projects`) and Codex logs (`~/.codex/sessions`), including [local CLIProxy profiles](docs/cliproxy-backend.md#spend), imported incrementally into `~/Library/Application Support/Burn/usage.sqlite` |
+| Other machine (optional) | CPU, memory and disk of a Linux machine you name in Settings, read with your own `ssh`. Nothing is installed there |
 | Prices | [LiteLLM's model price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), cached for 24 h (or T3 Code's copy, if installed) |
 
 **Privacy**: tokens are only read, never refreshed or written, and only sent to the provider they

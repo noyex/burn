@@ -150,7 +150,7 @@ final class StatusItemController: NSObject {
 
     private func render() {
         let entries = model.menuBarEntries
-        let alert = model.system.alert
+        let alert = model.resourceAlert
         let image = MenuBarImage.make(entries: entries, alert: alert)
         item.button?.image = image
         // The button takes its new width on the next layout pass.

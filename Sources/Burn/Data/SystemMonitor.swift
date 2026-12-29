@@ -122,6 +122,8 @@ struct SystemAlert: Equatable {
     enum Kind: Equatable { case disk(free: Int64), memory }
     let kind: Kind
     let level: MenuBarImage.Level
+    /// The other machine it's about; nil for this Mac.
+    var machine: String?
 
     /// The more urgent of the two, or nil when both are fine.
     /// `margin` is subtracted from free space, to keep a warning that is already showing.
@@ -137,9 +139,28 @@ struct SystemAlert: Equatable {
         }
     }
 
-    init(kind: Kind, level: MenuBarImage.Level) {
+    init(kind: Kind, level: MenuBarImage.Level, machine: String? = nil) {
         self.kind = kind
         self.level = level
+        self.machine = machine
+    }
+
+    /// The same for another machine, about its tightest volume.
+    init?(remote: RemoteReading, machine: String, margin: Int64 = 0) {
+        let memoryLevel = MenuBarImage.Level(remote.memory?.pressure ?? .normal)
+        if let volume = remote.tightest(margin: margin), volume.level(margin: margin) == .full || memoryLevel != .full {
+            self.init(kind: .disk(free: volume.disk.free), level: volume.level(margin: margin), machine: machine)
+        } else if memoryLevel != .normal {
+            self.init(kind: .memory, level: memoryLevel, machine: machine)
+        } else {
+            return nil
+        }
+    }
+
+    /// The Mac's own warning, unless only the other machine has one or its is the urgent one.
+    static func first(_ mac: SystemAlert?, _ remote: SystemAlert?) -> SystemAlert? {
+        guard let mac else { return remote }
+        return remote?.level == .full && mac.level != .full ? remote : mac
     }
 
     var symbol: String {
@@ -151,16 +172,18 @@ struct SystemAlert: Equatable {
 
     /// Next to the symbol in the menu bar.
     var text: String {
-        switch kind {
+        let reading = switch kind {
         case .disk(let free): Format.bytes(free)
         case .memory: "RAM"
         }
+        return machine.map { "\($0.prefix(12)) \(reading)" } ?? reading
     }
 
     var description: String {
-        switch kind {
+        let text = switch kind {
         case .disk(let free): "Disk almost full, \(Format.bytes(free)) free"
         case .memory: level == .full ? "Out of memory" : "Memory is running low"
         }
+        return machine.map { "\($0): \(text)" } ?? text
     }
 }
