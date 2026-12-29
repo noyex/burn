@@ -7,8 +7,9 @@ struct RemoteReading: Equatable, Sendable {
         let disk: SystemSnapshot.Disk
 
         /// Like on the Mac, but a small partition only counts as low when it's low for its size.
-        func level(margin: Int64 = 0) -> MenuBarImage.Level {
-            let free = disk.free - margin
+        /// `warned`: it already shows a warning, which stays until there is a bit more room.
+        func level(warned: Bool = false) -> MenuBarImage.Level {
+            let free = disk.free - (warned ? min(1_000_000_000, disk.total / 100) : 0)
             if free < min(SystemMonitor.diskFull, disk.total * 3 / 100) { return .full }
             return free < min(SystemMonitor.diskLow, disk.total / 10) ? .warn : .normal
         }
@@ -22,10 +23,10 @@ struct RemoteReading: Equatable, Sendable {
     /// The volume worth showing: the one running out of space, else the biggest.
     var volume: Volume? { tightest() ?? volumes.max { $0.disk.total < $1.disk.total } }
 
-    /// The volume that is low on space, a full one first. `margin` is subtracted from free space.
-    func tightest(margin: Int64 = 0) -> Volume? {
-        let low = volumes.filter { $0.level(margin: margin) != .normal }
-        return (low.filter { $0.level(margin: margin) == .full }.min { $0.disk.free < $1.disk.free })
+    /// The volume that is low on space, a full one first. `warned` is the path already warned about.
+    func tightest(warned: String? = nil) -> Volume? {
+        let low = volumes.filter { $0.level(warned: $0.path == warned) != .normal }
+        return (low.filter { $0.level(warned: $0.path == warned) == .full }.min { $0.disk.free < $1.disk.free })
             ?? low.min { $0.disk.free < $1.disk.free }
     }
 }
@@ -37,9 +38,11 @@ struct RemoteStatsParser {
     private var memTotal: UInt64?
     private var memAvailable: UInt64?
     private var volumes: [String: RemoteReading.Volume] = [:]
+    private var readOnly: Set<String> = []
+    private var writable: Set<String> = []
 
     /// Devices without room of their own, or full by design like a mounted disc.
-    private static let skipped = ["tmpfs", "devtmpfs", "udev", "efivarfs", "overlay", "shm", "none", "/dev/loop", "/dev/sr"]
+    private static let skipped = ["tmpfs", "devtmpfs", "udev", "efivarfs", "overlay", "composefs", "shm", "none", "/dev/loop", "/dev/sr"]
 
     mutating func feed(_ line: String) -> RemoteReading? {
         if line == "end" { return finish() }
@@ -50,6 +53,8 @@ struct RemoteStatsParser {
             if values.count >= 4 { ticks = values }
         case "MemTotal:": memTotal = Self.kilobytes(f)
         case "MemAvailable:": memAvailable = Self.kilobytes(f)
+        case "ro": if f.count == 2 { readOnly.insert(String(f[1])) }
+        case "rw": if f.count == 2 { writable.insert(String(f[1])) }
         case let device?:
             // Filesystem, 1024-blocks, Used, Available, Capacity, Mounted on.
             guard f.count >= 6, f[4].hasSuffix("%"), !Self.skipped.contains(where: { device.hasPrefix($0) }),
@@ -80,11 +85,15 @@ struct RemoteStatsParser {
             reading.memory = .init(used: total - min(available, total), total: total,
                                    pressure: share < 0.04 ? .critical : share < 0.1 ? .warning : .normal)
         }
-        reading.volumes = volumes.values.sorted { $0.path < $1.path }
+        // A system image that can't be written to is always full. A device also mounted writable is a real disk.
+        let images = readOnly.subtracting(writable)
+        reading.volumes = volumes.filter { !images.contains($0.key) }.values.sorted { $0.path < $1.path }
         ticks = nil
         memTotal = nil
         memAvailable = nil
         volumes = [:]
+        readOnly = []
+        writable = []
         return reading
     }
 
@@ -118,9 +127,11 @@ enum RemoteStats {
         charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-@:")
 
     /// Never asks for a password or an unknown host's key: Burn has nowhere to show the question.
+    /// Never becomes the shared connection either, or closing the panel would drop the user's own sessions.
     static func arguments(host: String, once: Bool) -> [String] {
         ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5",
-         "-o", "ServerAliveCountMax=2", "-o", "ClearAllForwardings=yes", "--", host, command(once: once)]
+         "-o", "ServerAliveCountMax=2", "-o", "ClearAllForwardings=yes",
+         "-o", "ControlMaster=no", "-o", "RemoteCommand=none", "--", host, command(once: once)]
     }
 
     /// Reads counters every Linux has, so nothing needs installing there. The second reading comes
@@ -129,7 +140,9 @@ enum RemoteStats {
         let next = once ? "exit 0" : "sleep $d; d=2"
         return "sh -c '[ -r /proc/stat ] || { echo unsupported; exit 0; }; d=1; while :; do "
             + "head -n 1 /proc/stat; grep -E \"^Mem(Total|Available):\" /proc/meminfo; "
-            + "df -Pkl 2>/dev/null || df -Pk 2>/dev/null; echo end; \(next); done'"
+            + "sed -n -e \"s/^\\([^ ]*\\) [^ ]* [^ ]* \\(r[ow]\\)[, ].*/\\2 \\1/p\" /proc/mounts; "
+            // Local disks only. BusyBox may not know -l and then prints nothing.
+            + "o=$(df -Pkl 2>/dev/null); [ -n \"$o\" ] || o=$(df -Pk 2>/dev/null); echo \"$o\"; echo end; \(next); done'"
     }
 
     /// Readings over one connection until it drops or the caller stops listening, which ends `ssh`.
@@ -159,6 +172,46 @@ enum RemoteStats {
                 continuation.finish()
             }
         }
+    }
+}
+
+extension AsyncStream where Element: Sendable {
+    /// Ends when nothing arrives for a while: a connection can stay open and silent, for example
+    /// when a dead network drive blocks the machine's answer.
+    func endingOnSilence(first: Duration, next: Duration) -> AsyncStream {
+        AsyncStream { continuation in
+            let deadline = Deadline(first)
+            let reader = Task {
+                for await element in self {
+                    deadline.move(next)
+                    continuation.yield(element)
+                }
+                continuation.finish()
+            }
+            let watchdog = Task {
+                while !Task.isCancelled {
+                    guard let left = deadline.left else { return continuation.finish() }
+                    // An element may bring the deadline closer than the first one was.
+                    try? await Task.sleep(for: Swift.min(left, next))
+                }
+            }
+            continuation.onTermination = { _ in
+                reader.cancel()
+                watchdog.cancel()
+            }
+        }
+    }
+}
+
+private final class Deadline: @unchecked Sendable {
+    private let lock = NSLock()
+    private var end: ContinuousClock.Instant
+    init(_ after: Duration) { end = .now + after }
+    func move(_ after: Duration) { lock.withLock { end = .now + after } }
+    /// Nil once it has passed.
+    var left: Duration? {
+        let left = lock.withLock { ContinuousClock.now.duration(to: end) }
+        return left > .zero ? left : nil
     }
 }
 

@@ -153,4 +153,93 @@ struct RemoteStatsTests {
         try? await Task.sleep(for: .milliseconds(50))
         #expect(monitor.status == .connecting)
     }
+
+    @MainActor @Test func aWarningNeverSpreadsToASmallHealthyPartition() async {
+        func reading(rootFree: Int64) -> RemoteStats.Event {
+            .reading(RemoteReading(volumes: [Self.volume("/", total: 1000, free: rootFree),
+                                             Self.volume("/boot/efi", total: 5, free: 4)]))
+        }
+        let (events, feed) = AsyncStream<RemoteStats.Event>.makeStream()
+        let monitor = RemoteMonitor(host: "box") { _, once in once ? AsyncStream { $0.finish() } : events }
+        monitor.setLive(true)
+        monitor.watchAlerts(true)
+        feed.yield(reading(rootFree: 95))
+        await until { monitor.alert != nil }
+        feed.yield(reading(rootFree: 94))
+        await until { monitor.alert?.kind == .disk(free: 9_400_000_000) }
+        #expect(monitor.alert?.level == .warn)
+        // Just over the line it stays, well over it goes.
+        feed.yield(reading(rootFree: 105))
+        await until { monitor.alert?.kind == .disk(free: 10_500_000_000) }
+        #expect(monitor.alert?.level == .warn)
+        feed.yield(reading(rootFree: 200))
+        await until { monitor.alert == nil }
+        #expect(monitor.alert == nil)
+        monitor.setLive(false)
+        monitor.watchAlerts(false)
+    }
+
+    @Test func skipsSystemImagesButKeepsTheirDisk() throws {
+        var parser = RemoteStatsParser()
+        let lines = ["rw /dev/sda3", "ro /dev/sda3", "ro /dev/fuse-image", "composefs 14336 14336 0 100% /",
+                     "/dev/fuse-image 90000 90000 0 100% /tmp/.mount_App", "/dev/sda3 100000000 40000000 60000000 40% /sysroot", "end"]
+        let reading = try #require(lines.compactMap { parser.feed($0) }.first)
+        #expect(reading.volumes.map(\.path) == ["/sysroot"])
+    }
+
+    @MainActor @Test func silenceCountsAsGone() async {
+        let (events, feed) = AsyncStream<RemoteStats.Event>.makeStream()
+        let monitor = RemoteMonitor(host: "box", retryDelay: .seconds(60), silence: (.seconds(5), .milliseconds(100))) { _, _ in events }
+        monitor.setLive(true)
+        feed.yield(.reading(RemoteReading(cpu: 12)))
+        await until { monitor.status == .online }
+        #expect(monitor.status == .online)
+        await until { monitor.status == .offline }
+        #expect(monitor.status == .offline)
+        #expect(monitor.reading == nil)
+        monitor.setLive(false)
+    }
+
+    @Test func endingTheStreamEndsSSH() async throws {
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("burn-pid-\(UUID().uuidString)")
+        let ssh = try Self.fakeSSH("echo $$ > '\(pidFile.path)'\necho end\nexec sleep 30")
+        defer {
+            try? FileManager.default.removeItem(atPath: ssh)
+            try? FileManager.default.removeItem(at: pidFile)
+        }
+        for await _ in RemoteStats.stream(host: "box", executable: ssh).endingOnSilence(first: .seconds(5), next: .seconds(5)) { break }
+        let pid = try #require(pid_t(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        for _ in 0..<200 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(kill(pid, 0) != 0)
+    }
+
+    @MainActor @Test func changingTheMachineReconnects() async {
+        let monitor = RemoteMonitor(host: "one") { host, _ in
+            AsyncStream { $0.yield(.reading(RemoteReading(cpu: host == "one" ? 1 : 2))) }
+        }
+        monitor.setLive(true)
+        await until { monitor.reading?.cpu == 1 }
+        monitor.setHost("two")
+        #expect(monitor.reading == nil)
+        await until { monitor.reading?.cpu == 2 }
+        #expect(monitor.reading?.cpu == 2)
+        monitor.setLive(false)
+    }
+
+    /// Runs the real script with stand-ins for the tools a Mac lacks.
+    @Test func readsNetworkDrivesOnlyWithoutALocalOption() async throws {
+        let script = RemoteStats.command(once: true)
+            .replacingOccurrences(of: "[ -r /proc/stat ]", with: "true")
+            .replacingOccurrences(of: "/proc/stat", with: "/dev/null").replacingOccurrences(of: "/proc/mounts", with: "/dev/null")
+            .replacingOccurrences(of: "/proc/meminfo", with: "/dev/null")
+        func paths(_ df: String) async throws -> [String] {
+            let ssh = try Self.fakeSSH("df() { \(df); }\n" + script.dropFirst("sh -c '".count).dropLast())
+            defer { try? FileManager.default.removeItem(atPath: ssh) }
+            for await case .reading(let r) in RemoteStats.stream(host: "box", executable: ssh) { return r.volumes.map(\.path) }
+            return []
+        }
+        let local = "echo '/dev/sda1 100 40 60 40% /'", nas = "echo 'nas:/x 100 99 1 99% /nas'"
+        #expect(try await paths("\(local); [ $1 = -Pkl ] || \(nas); return 1") == ["/"])
+        #expect(try await paths("[ $1 = -Pkl ] && return 1; \(local)") == ["/"])
+    }
 }

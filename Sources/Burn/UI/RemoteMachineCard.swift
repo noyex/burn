@@ -25,7 +25,7 @@ struct RemoteMachineCard: View {
                 }
                 .padding(.top, 12)
             case .offline:
-                message("Can't reach it over SSH. Trying again every few seconds.")
+                message("Can't reach it over SSH. Burn keeps trying.")
             case .unsupported:
                 message("Only Linux machines can be read for now.")
             }

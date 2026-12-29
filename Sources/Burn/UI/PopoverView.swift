@@ -144,7 +144,7 @@ struct PopoverView: View {
                                     VStack(alignment: .leading, spacing: usageGap) { usage }
                                         .themeScope(.init(screen: .usage))
                                 case .system:
-                                    SystemView(monitor: model.system, remote: model.remote, visible: model.popoverVisible)
+                                    systemTab
                                         .themeScope(.init(screen: .system))
                                 case .shelf:
                                     ShelfView(shelf: model.shelf, width: shelfWidth,
@@ -305,6 +305,18 @@ struct PopoverView: View {
         return min(600, max(240, canvas.height - chrome))
     }
 
+    /// The classic System tab; scrolls on a screen too short for it once the other machine's card is there.
+    @ViewBuilder
+    private var systemTab: some View {
+        let tab = SystemView(monitor: model.system, remote: model.remote, visible: model.popoverVisible)
+        if remoteShown {
+            let chrome = Bento.shadowInset.top + Bento.shadowInset.bottom + 100
+            AccountPanelScroll(maxHeight: max(320, canvas.height - chrome), shadowPadding: 14) { tab }
+        } else {
+            tab
+        }
+    }
+
     private var remoteCard: some View {
         RemoteMachineCard(monitor: model.remote).themeScope(.init(screen: .system))
     }
@@ -339,7 +351,7 @@ struct PopoverView: View {
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)
                 case .system:
-                    SystemView(monitor: model.system, remote: model.remote, visible: model.popoverVisible)
+                    systemTab
                         .themeScope(.init(screen: .system))
                         .frame(width: Self.usageWidth)
                         .transition(tabTransition)

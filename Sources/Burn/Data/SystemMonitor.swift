@@ -146,10 +146,12 @@ struct SystemAlert: Equatable {
     }
 
     /// The same for another machine, about its tightest volume.
-    init?(remote: RemoteReading, machine: String, margin: Int64 = 0) {
+    init?(remote: RemoteReading, machine: String, warned: String? = nil) {
         let memoryLevel = MenuBarImage.Level(remote.memory?.pressure ?? .normal)
-        if let volume = remote.tightest(margin: margin), volume.level(margin: margin) == .full || memoryLevel != .full {
-            self.init(kind: .disk(free: volume.disk.free), level: volume.level(margin: margin), machine: machine)
+        let volume = remote.tightest(warned: warned)
+        let diskLevel = volume.map { $0.level(warned: $0.path == warned) } ?? .normal
+        if let volume, diskLevel == .full || memoryLevel != .full {
+            self.init(kind: .disk(free: volume.disk.free), level: diskLevel, machine: machine)
         } else if memoryLevel != .normal {
             self.init(kind: .memory, level: memoryLevel, machine: machine)
         } else {
