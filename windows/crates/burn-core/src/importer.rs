@@ -94,6 +94,9 @@ pub fn run_with_rates(
 struct LazyRates<'a> {
     provided: Option<&'a ModelRates>,
     loaded: Option<ModelRates>,
+    /// Stat-only rate stamp captured immediately BEFORE `ModelRates::load`, so mid-run file changes
+    /// are never accidentally recorded under an older rate table.
+    pre_load_stamp: Option<String>,
     paths: &'a Paths,
 }
 
@@ -102,7 +105,11 @@ impl<'a> LazyRates<'a> {
         if let Some(r) = self.provided {
             return r;
         }
-        self.loaded.get_or_insert_with(|| ModelRates::load(self.paths))
+        if self.loaded.is_none() {
+            self.pre_load_stamp = ModelRates::source_stamp(self.paths);
+            self.loaded = Some(ModelRates::load(self.paths));
+        }
+        self.loaded.as_ref().expect("rates loaded")
     }
 }
 
@@ -126,7 +133,7 @@ fn run_internal(
     }
     let before: i64 = if count_rows { conn.query_row("SELECT count(*) FROM usage", [], |r| r.get(0))? } else { 0 };
     let mut usage_changes: u64 = 0;
-    let mut lazy_rates = LazyRates { provided: provided_rates, loaded: None, paths };
+    let mut lazy_rates = LazyRates { provided: provided_rates, loaded: None, pre_load_stamp: None, paths };
 
     let known = known_files(&conn)?;
     // CLIProxy profiles keep separate transcripts. Use the same row IDs as the default profiles.
@@ -565,20 +572,24 @@ fn resolve_tiers(conn: &mut Connection, paths: &Paths, lazy_rates: &mut LazyRate
 
 /// Recomputes every stored cost when the rate table (or T3's price overrides) changed since the last import.
 fn reprice(conn: &mut Connection, paths: &Paths, lazy_rates: &mut LazyRates<'_>) -> Result<u64> {
-    let stamp = if lazy_rates.provided.is_none() { ModelRates::source_stamp(paths) } else { None };
-    if let Some(ref stamp) = stamp {
+    let stored_hash: Option<String> =
+        conn.query_row("SELECT value FROM meta WHERE key='rates_hash'", [], |r| r.get(0)).optional()?;
+    if lazy_rates.provided.is_none()
+        && lazy_rates.loaded.is_none()
+        && let (Some(stamp), Some(hash)) = (ModelRates::source_stamp(paths), stored_hash.as_deref())
+    {
+        let expected = format!("{stamp}|{hash}");
         let stored_stamp: Option<String> =
             conn.query_row("SELECT value FROM meta WHERE key='rates_stamp'", [], |r| r.get(0)).optional()?;
-        if stored_stamp.as_deref() == Some(stamp.as_str()) {
+        if stored_stamp.as_deref() == Some(expected.as_str()) {
             return Ok(0);
         }
     }
-    let rates = lazy_rates.get();
-    let stored: Option<String> =
-        conn.query_row("SELECT value FROM meta WHERE key='rates_hash'", [], |r| r.get(0)).optional()?;
-    if stored.as_deref() == Some(rates.hash.as_str()) {
-        if let Some(ref stamp) = stamp {
-            conn.execute("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)", [stamp])?;
+    let rates = lazy_rates.get().clone();
+    let pre_load_stamp = lazy_rates.pre_load_stamp.clone();
+    if stored_hash.as_deref() == Some(rates.hash.as_str()) {
+        if let Some(ref stamp) = pre_load_stamp {
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)", [format!("{stamp}|{}", rates.hash)])?;
         }
         return Ok(0);
     }
@@ -629,8 +640,10 @@ fn reprice(conn: &mut Connection, paths: &Paths, lazy_rates: &mut LazyRates<'_>)
         tx.total_changes().saturating_sub(changes_before)
     };
     tx.execute("INSERT OR REPLACE INTO meta VALUES ('rates_hash', ?)", [&rates.hash])?;
-    if let Some(ref stamp) = stamp {
-        tx.execute("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)", [stamp])?;
+    if let Some(ref stamp) = pre_load_stamp {
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)", [format!("{stamp}|{}", rates.hash)])?;
+    } else {
+        tx.execute("DELETE FROM meta WHERE key='rates_stamp'", [])?;
     }
     tx.commit()?;
     Ok(delta)

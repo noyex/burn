@@ -82,10 +82,15 @@ impl Panel {
         }
     }
 
-    /// Marks the panel snapshot stale while hidden so it flushes once when opened.
-    pub fn mark_dirty(&self) {
-        if let Ok(mut s) = self.state.lock() {
+    /// Atomically checks whether the panel is visible; if hidden, marks it dirty so the next open
+    /// flushes a fresh snapshot before `panel-shown`. Returns `true` if the panel is currently visible.
+    pub fn mark_dirty_if_hidden(&self) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.visible {
+            true
+        } else {
             s.dirty = true;
+            false
         }
     }
 
@@ -209,11 +214,20 @@ impl Panel {
                         drop(next);
                         continue;
                     }
+                    let login_active = app
+                        .try_state::<Arc<crate::proxy::Proxy>>()
+                        .is_some_and(|p| p.has_active_login());
+                    if !guard.visible && !guard.dialog_open && login_active {
+                        // OAuth sign-in polls from the page while the browser has focus; postpone suspension.
+                        guard.suspend_at = Some(Instant::now() + SUSPEND_AFTER);
+                        drop(guard);
+                        continue;
+                    }
                     guard.suspend_at = None;
                     let should_suspend = !guard.visible && !guard.dialog_open;
                     drop(guard);
                     if should_suspend && let Some(window) = app.get_webview_window(LABEL) {
-                        set_webview_active(&window, false);
+                        suspend_if_still_hidden(&app, &window);
                     }
                 }
             });
@@ -260,17 +274,36 @@ fn set_webview_visible(window: &WebviewWindow, visible: bool) {
     });
 }
 
-/// Wakes the webview before the panel shows (making it visible resumes a suspended one), or
-/// hides and suspends it. WebView2 only suspends an invisible webview.
+/// Wakes the webview before the panel shows (making it visible resumes a suspended one).
 #[cfg(windows)]
 fn set_webview_active(window: &WebviewWindow, active: bool) {
+    let _ = window.with_webview(move |webview| unsafe {
+        let _ = webview.controller().SetIsVisible(active);
+    });
+}
+
+/// Suspends the webview on its UI thread after re-verifying that the panel did not reopen,
+/// open a dialog, or start a proxy sign-in while this closure was queued.
+#[cfg(windows)]
+fn suspend_if_still_hidden(app: &AppHandle, window: &WebviewWindow) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, ICoreWebView2TrySuspendCompletedHandler};
     use windows::core::Interface;
+    let app = app.clone();
     let _ = window.with_webview(move |webview| unsafe {
+        let panel = app.state::<Panel>();
+        let login_active =
+            app.try_state::<Arc<crate::proxy::Proxy>>().is_some_and(|p| p.has_active_login());
+        let still_ok = panel
+            .state
+            .lock()
+            .map(|s| !s.visible && !s.dialog_open && !login_active)
+            .unwrap_or(false);
+        if !still_ok {
+            return;
+        }
         let controller = webview.controller();
-        let _ = controller.SetIsVisible(active);
-        if !active
-            && let Ok(core) = controller.CoreWebView2()
+        let _ = controller.SetIsVisible(false);
+        if let Ok(core) = controller.CoreWebView2()
             && let Ok(core) = core.cast::<ICoreWebView2_3>()
         {
             match core.TrySuspend(None::<&ICoreWebView2TrySuspendCompletedHandler>) {

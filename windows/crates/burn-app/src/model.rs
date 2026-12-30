@@ -475,10 +475,14 @@ impl Model {
         let source = source.clone();
         let model = self.clone();
         std::thread::spawn(move || {
+            let is_proxy = source.id == crate::proxy::SOURCE;
+            let before_proxy = if is_proxy { lock(&model.proxy_reader).as_ref().map(|r| r()) } else { None };
             let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
                 .unwrap_or(Err(LimitsError::BadResponse));
             let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
-            if changed {
+            let proxy_changed =
+                is_proxy && before_proxy != lock(&model.proxy_reader).as_ref().map(|r| r());
+            if changed || proxy_changed {
                 model.changed();
             }
             for read in reads {
@@ -556,7 +560,10 @@ impl Model {
             let mut s = lock(&self.state);
             s.snap.syncing = false;
             s.snap.import_percent = None;
-            db_changed || s.snap.usage.is_none() || s.usage_bucket_key != Some(current_bucket_key())
+            db_changed
+                || s.snap.usage.is_none()
+                || s.snap.usage_error.is_some()
+                || s.usage_bucket_key != Some(current_bucket_key())
         };
         if needs_reload {
             self.load_usage();

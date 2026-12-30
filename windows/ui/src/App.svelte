@@ -616,16 +616,26 @@
       // Labels are measured (segmented control, panel size): wait for the brand font first.
       await document.fonts.ready;
       let lastCatalogSig = "";
+      const limitMeta = (state: Snapshot["limits"][ProviderId]) => {
+        if (!state) return null;
+        if (state.state === "loaded" || state.state === "failed") {
+          const lim = state.state === "loaded" ? state.limits : state.last;
+          return [state.state, lim?.plan ?? null, lim?.windows.map((w) => [w.id, w.label]) ?? null];
+        }
+        return [state.state];
+      };
       const catalogSignature = (s: Snapshot) =>
         JSON.stringify({
           retention: s.settings.shelfRetentionDays,
           accountSettings: s.settings.accountSettings,
           connected: s.connected,
+          limits: Object.entries(s.limits).map(([p, st]) => [p, limitMeta(st)]),
           accounts: Object.entries(s.accounts).map(([id, entry]) => [
             id,
             entry?.account.provider ?? null,
             entry?.account.label ?? null,
             entry?.account.sourceID ?? null,
+            entry ? limitMeta(entry.state) : null,
           ]),
           proxy: s.proxy?.status ?? null,
         });

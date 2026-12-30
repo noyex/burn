@@ -200,6 +200,7 @@ final class AppModel {
             settings.shelfCaptureEnabled = localShelfPolicy.captureEnabled
         }
         layout?.showProfile(profileId)
+        shelf.updateCapturePolling()
     }
 
     /// Lets later features (proxy, imports) add sources and library entries to the editor.
@@ -234,6 +235,7 @@ final class AppModel {
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
         guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
+        observeShelfCapture()
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
         system.watchAlerts(settings.resourceAlerts)
         self.importingUsage = importingUsage
@@ -443,11 +445,26 @@ final class AppModel {
         syncing = false
         importPercent = nil
         let currentKey = Self.calendarBucketKey()
-        let needsReload = changed || usage == nil || usageBucketKey != currentKey
+        let needsReload = changed || usage == nil || usageError != nil || usageBucketKey != currentKey
             || (layout != nil && layoutUsage.count < Period.allCases.count)
         guard needsReload else { return }
         if layout == nil { await loadUsage() }
         else { await loadLayoutUsage() }
+    }
+
+    /// Re-arms observation whenever layout or profile shelf capture settings change so clipboard polling
+    /// restarts immediately without waiting for sleep/wake or panel mode switches.
+    private func observeShelfCapture() {
+        withObservationTracking {
+            _ = activeShelfSemantics?.captureEnabled
+            _ = settings.shelfCaptureEnabled
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.shelf.updateCapturePolling()
+                self.observeShelfCapture()
+            }
+        }
     }
 
     private static func calendarBucketKey(now: Date = .now) -> String {

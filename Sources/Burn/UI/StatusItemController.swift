@@ -132,8 +132,6 @@ final class StatusItemController: NSObject {
         guard isOpen else { return }
         isOpen = false
         removeMonitors()
-        // Stop fast system polling immediately, without waiting for SwiftUI to process visibility.
-        model.system.setLive(false)
         let current = generation
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.15
@@ -158,6 +156,7 @@ final class StatusItemController: NSObject {
             try? await Task.sleep(for: .seconds(20))
             guard !Task.isCancelled, let self, !self.isOpen, self.generation == current else { return }
             guard ThemeStore.shared.studio == nil, !self.model.burnFiles.hasActivePresentation else { return }
+            self.model.system.setLive(false)
             self.panel.contentView = nil
             self.host = nil
             Thumbnails.clearCache()

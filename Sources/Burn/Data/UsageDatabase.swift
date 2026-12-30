@@ -42,15 +42,24 @@ final class UsageDatabase: Sendable {
         return db
     }
 
-    private static let providerFilter = ProviderID.allCases.map { "'\($0.rawValue)'" }.joined(separator: ", ")
-
     /// Synchronous; call off the main actor.
     func summary(for period: Period, now: Date = .now) throws -> UsageSummary {
         try summaries(for: [period], now: now).summaries[period]!
     }
 
-    /// Computes one or more period summaries on a single read-only SQLite connection using SQL aggregation
-    /// over 15-minute slots (preserves DST and non-hour timezone boundaries while cutting row traffic ~100x).
+    /// Zero-allocation provider lookup from a SQLite UTF-8 column pointer.
+    private static func matchProvider(_ ptr: UnsafePointer<UInt8>, _ len: Int) -> ProviderID? {
+        switch len {
+        case 5 where memcmp(ptr, "codex", 5) == 0: .codex
+        case 6 where memcmp(ptr, "claude", 6) == 0: .claude
+        case 6 where memcmp(ptr, "cursor", 6) == 0: .cursor
+        case 11 where memcmp(ptr, "antigravity", 11) == 0: .antigravity
+        default: nil
+        }
+    }
+
+    /// Computes one or more period summaries in a single pass on one read-only SQLite connection,
+    /// avoiding temporary B-tree sorts and per-row String allocations.
     func summaries(for periods: [Period], now: Date = .now) throws -> (summaries: [Period: UsageSummary], hasUsage: Bool) {
         var cal = Calendar.current
         cal.firstWeekday = 2 // weeks start Monday
@@ -81,13 +90,40 @@ final class UsageDatabase: Sendable {
             let starts: [Date]
             let startsMs: [Int64]
             let endMs: Int64
+            var cursor = 0
             var costs: [[ProviderID: Double]]
             var byProvider: [ProviderID: Double] = [:]
             var tokensByProvider: [ProviderID: Int64] = [:]
-            var costByModel: [String: Double] = [:]
-            var tokensByModel: [String: Int64] = [:]
+            var costByModelIdx: [Double] = []
+            var tokensByModelIdx: [Int64] = []
             var tokens: Int64 = 0
             var total = 0.0
+
+            mutating func bucketIndex(for ts: Int64) -> Int {
+                // Fast monotonic path when rows arrive ordered by `usage_ts`, with binary-search fallback.
+                if startsMs[cursor] <= ts {
+                    if cursor + 1 < startsMs.count && startsMs[cursor + 1] <= ts {
+                        if cursor + 2 < startsMs.count && startsMs[cursor + 2] <= ts {
+                            var lo = cursor + 1, hi = startsMs.count - 1
+                            while lo < hi {
+                                let mid = (lo + hi + 1) / 2
+                                if startsMs[mid] <= ts { lo = mid } else { hi = mid - 1 }
+                            }
+                            cursor = lo
+                        } else {
+                            cursor += 1
+                        }
+                    }
+                    return cursor
+                }
+                var lo = 0, hi = cursor - 1
+                while lo < hi {
+                    let mid = (lo + hi + 1) / 2
+                    if startsMs[mid] <= ts { lo = mid } else { hi = mid - 1 }
+                }
+                cursor = lo
+                return lo
+            }
         }
 
         var plans: [Plan] = periods.map { period in
@@ -120,51 +156,63 @@ final class UsageDatabase: Sendable {
                         costs: [[ProviderID: Double]](repeating: [:], count: starts.count))
         }
 
+        // Intern unique model names once per scan so 165k rows allocate ~30 Strings instead of 165k.
+        var modelNames: [String] = ["Unknown model"]
+        var modelBytes: [[UInt8]] = [[]]
+        var modelIndexByKey: [Data: Int] = [Data(): 0]
+        var lastModelIdx = 0
+
+        func internModel(_ stmt: OpaquePointer?) -> Int {
+            guard let ptr = sqlite3_column_text(stmt, 4) else { return 0 }
+            let len = Int(sqlite3_column_bytes(stmt, 4))
+            guard len > 0 else { return 0 }
+            let last = modelBytes[lastModelIdx]
+            if last.count == len && last.withUnsafeBytes({ memcmp($0.baseAddress!, ptr, len) == 0 }) {
+                return lastModelIdx
+            }
+            let key = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: len, deallocator: .none)
+            if let existing = modelIndexByKey[key] {
+                lastModelIdx = existing
+                return existing
+            }
+            let ownedBytes = Array(UnsafeBufferPointer(start: ptr, count: len))
+            let ownedData = Data(ownedBytes)
+            let name = String(decoding: ownedBytes, as: UTF8.self)
+            let idx = modelNames.count
+            modelNames.append(name)
+            modelBytes.append(ownedBytes)
+            modelIndexByKey[ownedData] = idx
+            lastModelIdx = idx
+            return idx
+        }
+
         if hasUsage, let db, !plans.isEmpty {
             let minStart = plans.map { $0.startsMs[0] }.min()!
             let maxEnd = plans.map(\.endMs).max()!
-            // 15-minute slots align with every IANA timezone offset and DST transition.
-            let slotSql = """
-            SELECT CASE WHEN ts_ms >= 0 THEN (ts_ms / 900000) * 900000
-                        ELSE ((ts_ms - 899999) / 900000) * 900000 END AS slot,
-                   provider, SUM(cost_usd), SUM(input + cache_read + cache_write + output)
-            FROM usage
-            WHERE ts_ms >= ? AND ts_ms < ?
-            GROUP BY slot, provider
-            """
-            try query(db, slotSql, binds: [minStart, maxEnd]) { stmt in
-                guard let c = sqlite3_column_text(stmt, 1), let p = ProviderID(rawValue: String(cString: c)) else { return }
-                let slot = sqlite3_column_int64(stmt, 0)
+            let sql = "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output, model FROM usage WHERE ts_ms >= ? AND ts_ms < ?"
+            try query(db, sql, binds: [minStart, maxEnd]) { stmt in
+                guard let provPtr = sqlite3_column_text(stmt, 1) else { return }
+                let provLen = Int(sqlite3_column_bytes(stmt, 1))
+                guard let p = Self.matchProvider(provPtr, provLen) else { return }
+                let ts = sqlite3_column_int64(stmt, 0)
                 let cost = sqlite3_column_double(stmt, 2)
                 let count = sqlite3_column_int64(stmt, 3)
-                for idx in plans.indices {
-                    let startsMs = plans[idx].startsMs
-                    guard slot >= startsMs[0], slot < plans[idx].endMs else { continue }
-                    var lo = 0, hi = startsMs.count - 1
-                    while lo < hi {
-                        let mid = (lo + hi + 1) / 2
-                        if startsMs[mid] <= slot { lo = mid } else { hi = mid - 1 }
+                let mIdx = internModel(stmt)
+                for i in plans.indices {
+                    guard ts >= plans[i].startsMs[0], ts < plans[i].endMs else { continue }
+                    let b = plans[i].bucketIndex(for: ts)
+                    plans[i].costs[b][p, default: 0] += cost
+                    plans[i].byProvider[p, default: 0] += cost
+                    plans[i].total += cost
+                    plans[i].tokens += count
+                    plans[i].tokensByProvider[p, default: 0] += count
+                    if mIdx >= plans[i].costByModelIdx.count {
+                        let grow = mIdx + 1 - plans[i].costByModelIdx.count
+                        plans[i].costByModelIdx.append(contentsOf: repeatElement(0, count: grow))
+                        plans[i].tokensByModelIdx.append(contentsOf: repeatElement(0, count: grow))
                     }
-                    plans[idx].costs[lo][p, default: 0] += cost
-                    plans[idx].byProvider[p, default: 0] += cost
-                    plans[idx].total += cost
-                    plans[idx].tokens += count
-                    plans[idx].tokensByProvider[p, default: 0] += count
-                }
-            }
-
-            let modelSql = """
-            SELECT COALESCE(NULLIF(model, ''), 'Unknown model'),
-                   SUM(cost_usd), SUM(input + cache_read + cache_write + output)
-            FROM usage
-            WHERE ts_ms >= ? AND ts_ms < ? AND provider IN (\(Self.providerFilter))
-            GROUP BY 1
-            """
-            for idx in plans.indices {
-                try query(db, modelSql, binds: [plans[idx].startsMs[0], plans[idx].endMs]) { stmt in
-                    let model = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? "Unknown model"
-                    plans[idx].costByModel[model, default: 0] += sqlite3_column_double(stmt, 1)
-                    plans[idx].tokensByModel[model, default: 0] += sqlite3_column_int64(stmt, 2)
+                    plans[i].costByModelIdx[mIdx] += cost
+                    plans[i].tokensByModelIdx[mIdx] += count
                 }
             }
         }
@@ -172,11 +220,18 @@ final class UsageDatabase: Sendable {
         var result: [Period: UsageSummary] = [:]
         result.reserveCapacity(plans.count)
         for plan in plans {
+            var costByModel: [String: Double] = [:]
+            var tokensByModel: [String: Int64] = [:]
+            for idx in plan.costByModelIdx.indices where plan.costByModelIdx[idx] != 0 || plan.tokensByModelIdx[idx] != 0 {
+                let name = modelNames[idx]
+                costByModel[name] = plan.costByModelIdx[idx]
+                tokensByModel[name] = plan.tokensByModelIdx[idx]
+            }
             let buckets = zip(plan.starts, plan.costs).map { UsageBucket(start: $0, cost: $1) }
             result[plan.period] = UsageSummary(
                 period: plan.period, cost: plan.total, tokens: plan.tokens, byProvider: plan.byProvider,
                 buckets: buckets, unit: plan.unit, tokensByProvider: plan.tokensByProvider,
-                costByModel: plan.costByModel, tokensByModel: plan.tokensByModel)
+                costByModel: costByModel, tokensByModel: tokensByModel)
         }
         return (result, hasUsage)
     }

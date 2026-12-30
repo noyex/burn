@@ -53,10 +53,16 @@ final class SystemMonitor {
             return
         }
         if liveTask != nil {
+            let added = !requested.subtracting(activeMetrics).isEmpty
             activeMetrics = requested
-            return
+            // If the user switched to a screen showing more metrics (e.g. Dashboard -> System),
+            // restart immediately with the 600 ms warm-up so newly requested readings populate right away.
+            guard added else { return }
+            liveTask?.cancel()
+            liveTask = nil
+        } else {
+            activeMetrics = requested
         }
-        activeMetrics = requested
         // A gap in the line would read as a drop; start it over after a pause.
         if (lastSample.map { Date.now.timeIntervalSince($0) > 10 }) ?? true { cpuHistory = [] }
         liveTask = Task { [weak self, sampler] in
@@ -94,7 +100,11 @@ final class SystemMonitor {
             cpuHistory.append(cpu)
             if cpuHistory.count > Self.historyLength { cpuHistory.removeFirst(cpuHistory.count - Self.historyLength) }
         }
-        setAlert(SystemAlert(disk: next.disk, pressure: next.memory?.pressure ?? .normal, margin: diskMargin))
+        // Only recompute the menu bar alert when both disk and memory were freshly sampled on this tick;
+        // otherwise leave it to the 60 s alert check so partial sampling never clears or replays stale warnings.
+        if let disk = snap.disk, let memory = snap.memory {
+            setAlert(SystemAlert(disk: disk, pressure: memory.pressure, margin: diskMargin))
+        }
     }
 
     // MARK: Menu bar warning

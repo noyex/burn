@@ -44,17 +44,23 @@ actor UsageImporter {
         + " OR excluded.ts_ms < usage.ts_ms OR (excluded.ts_ms = usage.ts_ms AND excluded.source < usage.source))))"
     private static var concurrency: Int { min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)) }
     private var activeRates: ModelRates?
+    /// Stat-only rate stamp captured immediately BEFORE `activeRates` was loaded, so mid-run file changes
+    /// are never accidentally recorded under the old rate table.
+    private var activeRatesStamp: String?
 
     private func getRates() async -> ModelRates {
         if let activeRates { return activeRates }
+        let preStamp = ModelRates.sourceStamp()
         let loaded = await ModelRates.load()
         activeRates = loaded
+        activeRatesStamp = preStamp
         return loaded
     }
 
     func run(countRows: Bool = false, progress: @escaping @Sendable (ImportProgress) -> Void) async throws -> ImportOutcome {
         defer {
             activeRates = nil
+            activeRatesStamp = nil
             ModelRates.clearCache()
         }
         try FileManager.default.createDirectory(atPath: (UsageStore.dbPath as NSString).deletingLastPathComponent,
@@ -422,16 +428,20 @@ actor UsageImporter {
 
     /// Recomputes every stored cost when the rate table (or T3's price overrides) changed since the last import.
     private func reprice(_ conn: SQLiteConnection) async throws -> Int {
-        let stamp = ModelRates.sourceStamp()
-        if let stamp, try conn.scalarText("SELECT value FROM meta WHERE key='rates_stamp'") == stamp {
+        // Check stamp only when rates weren't already loaded earlier in this run.
+        let currentStamp = activeRates == nil ? ModelRates.sourceStamp() : activeRatesStamp
+        let storedHash = try conn.scalarText("SELECT value FROM meta WHERE key='rates_hash'")
+        if activeRates == nil, let currentStamp, let storedHash,
+           try conn.scalarText("SELECT value FROM meta WHERE key='rates_stamp'") == "\(currentStamp)|\(storedHash)" {
             return 0
         }
         let rates = await getRates()
-        if try conn.scalarText("SELECT value FROM meta WHERE key='rates_hash'") == rates.hash {
-            if let stamp {
+        let preLoadStamp = activeRatesStamp
+        if storedHash == rates.hash {
+            if let preLoadStamp {
                 let s = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)")
                 defer { sqlite3_finalize(s) }
-                bindText(s, 1, stamp)
+                bindText(s, 1, "\(preLoadStamp)|\(rates.hash)")
                 try conn.run(s)
             }
             return 0
@@ -466,11 +476,13 @@ actor UsageImporter {
             }
             let delta = conn.totalChanges - changesBefore
             try conn.exec("INSERT OR REPLACE INTO meta VALUES ('rates_hash', '\(rates.hash)')")
-            if let stamp {
+            if let preLoadStamp {
                 let s = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)")
                 defer { sqlite3_finalize(s) }
-                bindText(s, 1, stamp)
+                bindText(s, 1, "\(preLoadStamp)|\(rates.hash)")
                 try conn.run(s)
+            } else {
+                try conn.exec("DELETE FROM meta WHERE key='rates_stamp'")
             }
             try conn.exec("COMMIT")
             return delta

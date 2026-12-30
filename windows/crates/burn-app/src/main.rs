@@ -115,12 +115,9 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             model.set_listener(Box::new(move |snap| {
-                let panel = handle.state::<Panel>();
-                if panel.is_visible() {
+                // Defer snapshot IPC until the panel opens so hidden updates don't wake WebView2.
+                if handle.state::<Panel>().mark_dirty_if_hidden() {
                     let _ = handle.emit_to(panel::LABEL, "state", snap);
-                } else {
-                    // Defer snapshot IPC until the panel opens so hidden updates don't wake WebView2.
-                    panel.mark_dirty();
                 }
                 push_widget(&handle);
             }));

@@ -313,16 +313,21 @@ final class ThemeStore {
                 .map { url -> Entry in
                     seenURLs.insert(url)
                     let id = url.deletingPathExtension().lastPathComponent
-                    if let stamp = Self.fileStamp(url),
+                    let preStamp = Self.fileStamp(url)
+                    if let preStamp,
                        let hit = parsedEntries[url],
-                       hit.stamp == stamp,
+                       hit.stamp == preStamp,
                        hit.entry.builtIn == builtIn {
                         return hit.entry
                     }
-                    let look = Self.loadFile(url, families: families())?.theme
+                    let loaded = Self.loadFile(url, families: families())
+                    let look = loaded?.theme
                     let entry = Entry(id: id, title: look?.name ?? id, builtIn: builtIn, look: look ?? .standard)
-                    if let stamp = Self.fileStamp(url) {
-                        parsedEntries[url] = (stamp, entry)
+                    // Skip caching themes that parsed with issues (e.g. a referenced image not yet written on disk).
+                    if let preStamp, let loaded, loaded.issues.isEmpty {
+                        parsedEntries[url] = (preStamp, entry)
+                    } else {
+                        parsedEntries.removeValue(forKey: url)
                     }
                     return entry
                 }
