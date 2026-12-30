@@ -79,7 +79,16 @@
 >
   {#if src}
     {#key src}
-      <img class:loaded {src} alt="" draggable="false" onload={() => (loaded = true)} onerror={failed} />
+      <img
+        class:loaded
+        {src}
+        alt=""
+        draggable="false"
+        loading="lazy"
+        decoding="async"
+        onload={() => (loaded = true)}
+        onerror={failed}
+      />
     {/key}
   {/if}
   <span class="check" class:shown={selected || selecting} class:on={selected}><Icons name="check" size={9} /></span>

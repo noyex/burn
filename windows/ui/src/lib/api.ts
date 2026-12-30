@@ -17,27 +17,19 @@ import type {
   ThemeStudioMeta,
 } from "./types";
 import type { SystemRequest, SystemSnapshot } from "./systemMetrics";
-import {
-  demoDeleteTheme,
-  demoDuplicateTheme,
-  demoPreviewThemeJson,
-  demoReadThemeJson,
-  demoSaveThemeImage,
-  demoSaveThemeNew,
-  demoSnapshot,
-  demoStudioMeta,
-} from "./demo";
 import { resolveScopedLook } from "./themeScope.svelte";
 import { theme } from "./theme.svelte";
 import type { ThemeDocument } from "./themeStudio";
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const loadDemo = () => import("./demo");
 
 type Listener = (s: Snapshot) => void;
 
 export async function getState(): Promise<Snapshot> {
   if (!inTauri) {
     const params = new URLSearchParams(location.search);
+    const { demoSnapshot } = await loadDemo();
     return demoSnapshot(params.get("demo"), undefined, params.get("theme"), params.get("proxy"));
   }
   return invoke<Snapshot>("get_state");
@@ -85,26 +77,26 @@ export const openThemesFolder = () => call("open_themes_folder");
 
 /** Reads raw JSON of an existing user or built-in theme, or `{}` for Default. */
 export async function readThemeJson(id: string | null): Promise<ThemeDocument> {
-  if (!inTauri) return demoReadThemeJson(id);
+  if (!inTauri) return (await loadDemo()).demoReadThemeJson(id);
   return invoke<ThemeDocument>("read_theme_json", { id });
 }
 
 /** Parses an unsaved draft JSON document for live preview and diagnostics without writing to disk. */
 export async function previewThemeJson(document: ThemeDocument, baseId: string | null = null): Promise<ThemePreviewState> {
-  if (!inTauri) return demoPreviewThemeJson(document);
+  if (!inTauri) return (await loadDemo()).demoPreviewThemeJson(document);
   return invoke<ThemePreviewState>("preview_theme_json", { document, baseId });
 }
 
 /** Saves a theme JSON as a brand-new user file without ever overwriting existing files. */
 export async function saveThemeNew(desiredId: string, document: ThemeDocument, select = true): Promise<SavedTheme> {
-  if (!inTauri) return demoSaveThemeNew(desiredId, document, select);
+  if (!inTauri) return (await loadDemo()).demoSaveThemeNew(desiredId, document, select);
   return invoke<SavedTheme>("save_theme_new", { desiredId, document, select });
 }
 
 /** Rolls back a theme newly created during this session if a multi-step import fails. */
 export async function deleteCreatedTheme(id: string): Promise<void> {
   if (!inTauri) {
-    demoDeleteTheme(id);
+    (await loadDemo()).demoDeleteTheme(id);
     return;
   }
   await invoke<void>("delete_created_theme", { id });
@@ -116,19 +108,19 @@ export async function duplicateTheme(
   desiredName?: string,
   select = true,
 ): Promise<SavedTheme> {
-  if (!inTauri) return demoDuplicateTheme(sourceId, desiredName);
+  if (!inTauri) return (await loadDemo()).demoDuplicateTheme(sourceId, desiredName);
   return invoke<SavedTheme>("duplicate_theme", { sourceId, desiredName: desiredName ?? null, select });
 }
 
 /** Saves a local PNG/JPEG image into the user themes folder without overwriting existing files. */
 export async function saveThemeImage(fileName: string, dataBase64: string, previewDataUrl?: string): Promise<SavedImage> {
-  if (!inTauri) return demoSaveThemeImage(fileName, previewDataUrl ?? `data:image/png;base64,${dataBase64}`);
+  if (!inTauri) return (await loadDemo()).demoSaveThemeImage(fileName, previewDataUrl ?? `data:image/png;base64,${dataBase64}`);
   return invoke<SavedImage>("save_theme_image", { fileName, dataBase64 });
 }
 
 /** Lists installed system fonts and user background images for Theme Studio pickers. */
 export async function getThemeStudioMeta(): Promise<ThemeStudioMeta> {
-  if (!inTauri) return demoStudioMeta();
+  if (!inTauri) return (await loadDemo()).demoStudioMeta();
   return invoke<ThemeStudioMeta>("get_theme_studio_meta");
 }
 

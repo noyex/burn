@@ -47,7 +47,7 @@
   import type { LayoutProfile, LayoutWidget } from "./lib/layoutEngine";
   import type { ThemeDocument } from "./lib/themeStudio";
   import { appearance, setAppearanceMode } from "./lib/appearance.svelte";
-  import { clock } from "./lib/clock.svelte";
+  import { clock, setClockActive } from "./lib/clock.svelte";
   import { demoCurrentThemeState, demoLookOf, demoTheme, demoUsage, refreshDemoBar } from "./lib/demo";
   import { synced } from "./lib/format";
   import {
@@ -615,9 +615,25 @@
     (async () => {
       // Labels are measured (segmented control, panel size): wait for the brand font first.
       await document.fonts.ready;
+      let lastCatalogSig = "";
+      const catalogSignature = (s: Snapshot) =>
+        JSON.stringify({
+          retention: s.settings.shelfRetentionDays,
+          accountSettings: s.settings.accountSettings,
+          connected: s.connected,
+          accounts: Object.entries(s.accounts).map(([id, entry]) => [
+            id,
+            entry?.account.provider ?? null,
+            entry?.account.label ?? null,
+            entry?.account.sourceID ?? null,
+          ]),
+          proxy: s.proxy?.status ?? null,
+        });
+
       const first = await getState();
       if (cancelled) return;
       snap = first;
+      lastCatalogSig = catalogSignature(first);
       const ctrl = createHostController(first);
       controller = ctrl;
 
@@ -625,8 +641,12 @@
         if (s.theme.selected === pickedTheme) pickedTheme = undefined;
         snap = s;
         if (controller) {
-          controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
-          controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
+          const nextSig = catalogSignature(s);
+          if (nextSig !== lastCatalogSig) {
+            lastCatalogSig = nextSig;
+            controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
+            controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
+          }
         }
       });
 
@@ -638,6 +658,7 @@
       await onPanel(
         () => {
           clock.now = Date.now();
+          setClockActive(true);
           panelOpen = true;
           setPatternsActive(true);
           visible = false;
@@ -645,6 +666,7 @@
         },
         () => {
           panelOpen = false;
+          setClockActive(false);
           systemMetrics.stop();
           setPatternsActive(false);
           visible = false;
@@ -710,6 +732,7 @@
       cancelled = true;
       unlistenBurnOpen?.();
       panelOpen = false;
+      setClockActive(false);
       systemMetrics.stop();
       clearTimeout(clearTimer);
       clearTimeout(copiedTimer);
