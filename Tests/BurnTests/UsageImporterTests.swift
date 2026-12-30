@@ -67,4 +67,80 @@ struct UsageImporterTests {
         #expect(try conn.scalarInt("SELECT count(*) FROM usage WHERE id = 'keep-me'") == 1)
         #expect(try conn.scalarText("SELECT value FROM meta WHERE key = 'schema_version'") == "99")
     }
+
+    @Test func parseT3CacheSkipsExcludedPaths() throws {
+        let json = """
+        {
+          "version": 19,
+          "models": ["claude-opus-5-5"],
+          "sessions": ["sess-1"],
+          "files": {
+            "/covered/a.jsonl": {
+              "p": "claude", "s": 100, "m": 1000,
+              "r": [[1792429897055, 0, 0, 2, 10, 20, 30, 0, "m1:r1", null, 0, null, null, 0]],
+              "t": []
+            },
+            "/missing/b.jsonl": {
+              "p": "claude", "s": 200, "m": 2000,
+              "r": [[1792429897055, 0, 0, 5, 10, 20, 30, 0, "m2:r2", null, 0, null, null, 0]],
+              "t": []
+            }
+          }
+        }
+        """
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("burn-t3-excl-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try json.write(to: url, atomically: true, encoding: .utf8)
+
+        let files = try parseT3Cache(path: url.path, excluding: ["/covered/a.jsonl"])
+        #expect(files.map(\.path) == ["/missing/b.jsonl"])
+    }
+
+    @Test func summariesAggregateAccuratelyAcrossPeriodsInSinglePass() throws {
+        let dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("burn-summary-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: dbURL) }
+
+        let conn = try SQLiteConnection(path: dbURL.path)
+        try conn.exec(UsageStore.schema)
+
+        var cal = Calendar.current
+        cal.firstWeekday = 2
+        cal.minimumDaysInFirstWeek = 4
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let todayStart = cal.startOfDay(for: now)
+        let tToday1 = Int64(todayStart.addingTimeInterval(3700).timeIntervalSince1970 * 1000)
+        let tToday2 = Int64(todayStart.addingTimeInterval(3900).timeIntervalSince1970 * 1000)
+        let tWeek = Int64(cal.date(byAdding: .day, value: -3, to: todayStart)!.addingTimeInterval(1800).timeIntervalSince1970 * 1000)
+        let tOld = Int64(cal.date(byAdding: .day, value: -45, to: todayStart)!.addingTimeInterval(1800).timeIntervalSince1970 * 1000)
+
+        try conn.exec("""
+            INSERT INTO usage (id, provider, model, ts_ms, ts, day, input, cache_read, cache_write, output, cost_usd, origin) VALUES
+              ('r1', 'claude', 'claude-opus-5-6', \(tToday1), '2026-05-28T01:01:40', '2026-05-28', 100, 200, 50, 50, 1.5, 'log'),
+              ('r2', 'codex',  'gpt-6.3-astra',   \(tToday2), '2026-05-28T01:05:00', '2026-05-28', 300, 0,   0,  100, 2.25, 'log'),
+              ('r3', 'claude', '',                \(tWeek),   '2026-05-25T00:30:00', '2026-05-25', 50,  0,   0,  50,  0.5, 'log'),
+              ('r4', 'cursor', 'claude-opus-5-6', \(tOld),    '2026-04-13T00:30:00', '2026-04-13', 10,  0,   0,  10,  3.0, 'api'),
+              ('r5', 'bogus',  'ignored-model',   \(tToday1), '2026-05-28T01:01:40', '2026-05-28', 999, 0,   0,  999, 99.0, 'log');
+            """)
+
+        let db = UsageDatabase(path: dbURL.path)
+        let (allSummaries, hasUsage) = try db.summaries(for: Period.allCases, now: now)
+        #expect(hasUsage == true)
+
+        let today = try #require(allSummaries[.today])
+        #expect(abs(today.cost - 3.75) < 1e-9)
+        #expect(today.tokens == 800)
+        #expect(abs((today.byProvider[.claude] ?? 0) - 1.5) < 1e-9)
+        #expect(abs((today.byProvider[.codex] ?? 0) - 2.25) < 1e-9)
+        #expect(today.costByModel["ignored-model"] == nil)
+
+        let week = try #require(allSummaries[.week])
+        #expect(abs(week.cost - 4.25) < 1e-9)
+        #expect(week.tokens == 900)
+        #expect(abs((week.costByModel["Unknown model"] ?? 0) - 0.5) < 1e-9)
+
+        let all = try #require(allSummaries[.all])
+        #expect(abs(all.cost - 7.25) < 1e-9)
+        #expect(all.tokens == 920)
+        #expect(abs((all.costByModel["claude-opus-5-6"] ?? 0) - 4.5) < 1e-9)
+    }
 }

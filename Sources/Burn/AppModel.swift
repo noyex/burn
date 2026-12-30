@@ -61,6 +61,9 @@ final class AppModel {
     @ObservationIgnored private var importingUsage = true
     @ObservationIgnored private let layoutPersistence: LayoutPersistence?
     @ObservationIgnored private var layoutUsageTask: Task<Void, Never>?
+    /// Calendar hour + timezone identifier of the last loaded usage summary, so unchanged syncs
+    /// skip rebuilding summaries unless a day/hour or timezone boundary passed.
+    @ObservationIgnored private var usageBucketKey: String?
     private(set) var layoutUsage: [Period: UsageSummary] = [:]
     let fixtureMode: Bool
 
@@ -237,7 +240,9 @@ final class AppModel {
         }
         schedule(every: 120) { [weak self] in await self?.refreshLimits() }
         if importingUsage {
-            schedule(every: 300) { [weak self] in await self?.sync() }
+            // The menu bar only shows limits; opening the panel already syncs if usage is >60s old.
+            // Syncing every 30 min in the background keeps logs archived before CLIs prune them at 6x lower cost.
+            schedule(every: 1800) { [weak self] in await self?.sync() }
         }
         self.checkingUpdates = checkingUpdates
         if checkingUpdates {
@@ -388,23 +393,37 @@ final class AppModel {
     private func sync() async {
         guard !syncing, !fixtureMode, !isIsolated else { return }
         syncing = true
+        var changed = true
+        let throttle = ProgressThrottle()
         do {
-            _ = try await UsageImporter.shared.run { [weak self] p in
+            let outcome = try await UsageImporter.shared.run { [weak self] p in
                 guard p.total > 0 else { return }
                 let pct = p.done * 100 / p.total
+                guard throttle.shouldPublish(pct) else { return }
                 Task { @MainActor in
                     // Hops can land after sync() finished; ignore them then.
                     if let self, self.syncing, self.importPercent != pct { self.importPercent = pct }
                 }
             }
+            changed = outcome.changed
             lastSync = .now
         } catch {
             NSLog("Burn: import failed: \(error)")
         }
         syncing = false
         importPercent = nil
+        let currentKey = Self.calendarBucketKey()
+        let needsReload = changed || usage == nil || usageBucketKey != currentKey
+            || (layout != nil && layoutUsage.count < Period.allCases.count)
+        guard needsReload else { return }
         if layout == nil { await loadUsage() }
         else { await loadLayoutUsage() }
+    }
+
+    private static func calendarBucketKey(now: Date = .now) -> String {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month, .day, .hour], from: now)
+        return "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)-\(comps.hour ?? 0)|\(cal.timeZone.identifier)"
     }
 
     private func loadLayoutUsage() async {
@@ -413,13 +432,10 @@ final class AppModel {
             await layoutUsageTask.value
             return
         }
+        let bucketKey = Self.calendarBucketKey()
         let task = Task {
             let result = await Task.detached {
-                Result {
-                    let now = Date.now
-                    let summaries = try Period.allCases.map { ($0, try db.summary(for: $0, now: now)) }
-                    return (Dictionary(uniqueKeysWithValues: summaries), try db.hasAnyUsage())
-                }
+                Result { try db.summaries(for: Period.allCases, now: .now) }
             }.value
             switch result {
             case .success(let (summaries, hasUsage)):
@@ -427,6 +443,7 @@ final class AppModel {
                 layoutUsage = summaries
                 usage = summaries[period]
                 usageError = nil
+                usageBucketKey = bucketKey
             case .failure(let error):
                 usageError = error.localizedDescription
             }
@@ -439,14 +456,19 @@ final class AppModel {
     private func loadUsage() async {
         guard !fixtureMode, let db else { return }
         let period = period
-        let (result, any) = await Task.detached {
-            (Result { try db.summary(for: period) }, (try? db.hasAnyUsage()) ?? false)
+        let bucketKey = Self.calendarBucketKey()
+        let result = await Task.detached {
+            Result { try db.summaries(for: [period], now: .now) }
         }.value
-        hasUsage = any
         guard period == self.period else { return }
         switch result {
-        case .success(let s): usage = s; usageError = nil
-        case .failure(let e): usageError = e.localizedDescription
+        case .success(let (summaries, any)):
+            hasUsage = any
+            usage = summaries[period]
+            usageError = nil
+            usageBucketKey = bucketKey
+        case .failure(let e):
+            usageError = e.localizedDescription
         }
     }
 
@@ -455,5 +477,24 @@ final class AppModel {
         t.tolerance = seconds * 0.1
         RunLoop.main.add(t, forMode: .common)
         timers.append(t)
+    }
+}
+
+/// Coalesces import progress callbacks before hopping to the main actor.
+private final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastPercent = -1
+    private var lastSent: ContinuousClock.Instant?
+
+    func shouldPublish(_ percent: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard percent != lastPercent else { return false }
+        let now = ContinuousClock.now
+        if percent < 100, let last = lastSent, last.duration(to: now) < .milliseconds(200) {
+            return false
+        }
+        lastPercent = percent
+        lastSent = now
+        return true
     }
 }

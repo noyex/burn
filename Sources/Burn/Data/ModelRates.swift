@@ -322,43 +322,113 @@ struct ModelRates: Sendable {
         return (overrides, aliases, canon)
     }
 
-    /// A parsed rates file: the table plus a digest of the raw bytes (cheap, unlike re-serializing the document).
+    /// A single parsed rates file: the table plus a content digest of the parsed prices (ignores wrapper timestamps).
     private struct FileEntry: Sendable {
         let table: [String: ModelRate]
         let digest: Data
         let fetchedAtMs: Double
     }
 
-    /// Parsed files, keyed by path and invalidated by (size, mtime), so repeated syncs don't re-parse a 2 MB JSON.
+    /// Holds at most one parsed rate file so Burn does not pin multiple multi-megabyte tables in memory.
     private final class FileCache: @unchecked Sendable {
         private let lock = NSLock()
-        private var entries: [String: (stamp: String, entry: FileEntry)] = [:]
+        private var current: (path: String, stamp: String, entry: FileEntry)?
         func get(_ path: String, _ stamp: String) -> FileEntry? {
             lock.lock(); defer { lock.unlock() }
-            return entries[path].flatMap { $0.stamp == stamp ? $0.entry : nil }
+            guard let c = current, c.path == path, c.stamp == stamp else { return nil }
+            return c.entry
         }
         func set(_ path: String, _ stamp: String, _ entry: FileEntry) {
             lock.lock(); defer { lock.unlock() }
-            entries[path] = (stamp, entry)
+            current = (path, stamp, entry)
+        }
+        func clear() {
+            lock.lock(); defer { lock.unlock() }
+            current = nil
         }
     }
     private static let fileCache = FileCache()
 
+    /// Releases the parsed in-memory rate table once an import finishes so idle memory stays low.
+    static func clearCache() { fileCache.clear() }
+
+    private static func hashTable(_ table: [String: ModelRate]) -> Data {
+        var hasher = SHA256()
+        let zero: UInt8 = 0
+        let one: UInt8 = 1
+        func feedByte(_ b: UInt8) {
+            var v = b
+            withUnsafeBytes(of: &v) { hasher.update(bufferPointer: $0) }
+        }
+        func feedDouble(_ d: Double) {
+            var bits = d.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { hasher.update(bufferPointer: $0) }
+        }
+        func feedTokenRates(_ r: TokenRates?) {
+            guard let r else { feedByte(zero); return }
+            feedByte(one)
+            feedDouble(r.input); feedDouble(r.output); feedDouble(r.cacheRead)
+            feedDouble(r.cacheCreation); feedDouble(r.cacheCreation1h)
+        }
+        for key in table.keys.sorted() {
+            let rate = table[key]!
+            var s = key
+            s.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+            feedByte(zero)
+            feedTokenRates(rate.standard)
+            feedTokenRates(rate.fast)
+            feedTokenRates(rate.ultrafast)
+            var count = Int64(rate.contextTiers.count).littleEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            for tier in rate.contextTiers {
+                var threshold = tier.thresholdTokens.littleEndian
+                withUnsafeBytes(of: &threshold) { hasher.update(bufferPointer: $0) }
+                feedTokenRates(tier.rate.standard)
+                feedTokenRates(tier.rate.fast)
+                feedTokenRates(tier.rate.ultrafast)
+            }
+        }
+        return Data(hasher.finalize())
+    }
+
     /// `wrapped`: T3's file keeps the LiteLLM document under `document`; Burn's own cache is the bare document.
     private static func parseEntry(_ data: Data, wrapped: Bool) -> FileEntry? {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let doc = wrapped ? root["document"] as? [String: Any] : root else { return nil }
-        return FileEntry(table: parseTable(doc), digest: Data(SHA256.hash(data: data)),
-                         fetchedAtMs: (root["fetchedAtMs"] as? NSNumber)?.doubleValue ?? 0)
+        autoreleasepool {
+            guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let doc = wrapped ? root["document"] as? [String: Any] : root else { return nil }
+            let table = parseTable(doc)
+            return FileEntry(table: table, digest: hashTable(table),
+                             fetchedAtMs: (root["fetchedAtMs"] as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+
+    private static func fileStamp(_ path: String) -> (stamp: String, mtime: Double)? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        let mtime = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+        return ("\(st.st_size)|\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)", mtime)
+    }
+
+    /// Cheap stat-only fingerprint of the active rate source and T3 settings. Nil when a network refresh may be due.
+    static func sourceStamp(now: Date = .now) -> String? {
+        let nowSec = now.timeIntervalSince1970
+        let settingsStamp = fileStamp(NSHomeDirectory() + "/.t3/userdata/settings.json")?.stamp ?? "none"
+        if let t3 = fileStamp(t3Path), nowSec - t3.mtime < t3MaxAge {
+            return "t3|\(t3.stamp)|\(settingsStamp)|v\(builtinVersion)"
+        }
+        let cache = UsageStore.supportDir + "/model-rates.json"
+        if let c = fileStamp(cache), nowSec - c.mtime < 24 * 3600 {
+            return "cache|\(c.stamp)|\(settingsStamp)|v\(builtinVersion)"
+        }
+        return nil
     }
 
     private static func readEntry(_ path: String, wrapped: Bool) -> FileEntry? {
-        var st = stat()
-        guard stat(path, &st) == 0 else { return nil }
-        let stamp = "\(st.st_size)|\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
-        if let hit = fileCache.get(path, stamp) { return hit }
-        guard let data = FileManager.default.contents(atPath: path), let e = parseEntry(data, wrapped: wrapped) else { return nil }
-        fileCache.set(path, stamp, e)
+        guard let info = fileStamp(path) else { return nil }
+        if let hit = fileCache.get(path, info.stamp) { return hit }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: [.mappedIfSafe]),
+              let e = parseEntry(data, wrapped: wrapped) else { return nil }
+        fileCache.set(path, info.stamp, e)
         return e
     }
 
