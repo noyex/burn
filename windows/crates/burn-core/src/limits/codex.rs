@@ -170,7 +170,8 @@ fn read_latest_snapshot_reverse(path: &Path, now: i64) -> Option<ProviderLimits>
         while end > 0 {
             if let Some(nl) = memchr::memrchr(b'\n', &combined[..end]) {
                 let line = &combined[nl + 1..end];
-                if !line.is_empty() && finder.find(line).is_some()
+                if !line.is_empty()
+                    && finder.find(line).is_some()
                     && let Some(l) = parse_codex_snapshot(line, now)
                 {
                     return Some(l);

@@ -214,9 +214,8 @@ impl Panel {
                         drop(next);
                         continue;
                     }
-                    let login_active = app
-                        .try_state::<Arc<crate::proxy::Proxy>>()
-                        .is_some_and(|p| p.has_active_login());
+                    let login_active =
+                        app.try_state::<Arc<crate::proxy::Proxy>>().is_some_and(|p| p.has_active_login());
                     if !guard.visible && !guard.dialog_open && login_active {
                         // OAuth sign-in polls from the page while the browser has focus; postpone suspension.
                         guard.suspend_at = Some(Instant::now() + SUSPEND_AFTER);
@@ -291,13 +290,8 @@ fn suspend_if_still_hidden(app: &AppHandle, window: &WebviewWindow) {
     let app = app.clone();
     let _ = window.with_webview(move |webview| unsafe {
         let panel = app.state::<Panel>();
-        let login_active =
-            app.try_state::<Arc<crate::proxy::Proxy>>().is_some_and(|p| p.has_active_login());
-        let still_ok = panel
-            .state
-            .lock()
-            .map(|s| !s.visible && !s.dialog_open && !login_active)
-            .unwrap_or(false);
+        let login_active = app.try_state::<Arc<crate::proxy::Proxy>>().is_some_and(|p| p.has_active_login());
+        let still_ok = panel.state.lock().map(|s| !s.visible && !s.dialog_open && !login_active).unwrap_or(false);
         if !still_ok {
             return;
         }

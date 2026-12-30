@@ -143,8 +143,7 @@ impl<P: SystemProbe> SystemSampler<P> {
         }
 
         if request.disk {
-            let needs_refresh =
-                self.disk_cache.is_none_or(|(_, at)| now.saturating_duration_since(at) >= DISK_TTL);
+            let needs_refresh = self.disk_cache.is_none_or(|(_, at)| now.saturating_duration_since(at) >= DISK_TTL);
             if needs_refresh {
                 snap.disk = self.probe.disk();
                 self.disk_cache = snap.disk.map(|d| (d, now));

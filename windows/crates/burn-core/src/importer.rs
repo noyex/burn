@@ -378,9 +378,8 @@ fn import_cursor_api(conn: &mut Connection, paths: &Paths, lazy_rates: &mut Lazy
     let delta = {
         let changes_before = tx.total_changes();
         let existing_ids: HashSet<String> = {
-            let mut s = tx.prepare(
-                "SELECT id FROM usage WHERE source = ? AND origin = 'api' AND ts_ms >= ? AND ts_ms <= ?",
-            )?;
+            let mut s =
+                tx.prepare("SELECT id FROM usage WHERE source = ? AND origin = 'api' AND ts_ms >= ? AND ts_ms <= ?")?;
             s.query_map(params![source, since_ms, now_ms], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<_>>()?
         };

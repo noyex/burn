@@ -480,8 +480,7 @@ impl Model {
             let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
                 .unwrap_or(Err(LimitsError::BadResponse));
             let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
-            let proxy_changed =
-                is_proxy && before_proxy != lock(&model.proxy_reader).as_ref().map(|r| r());
+            let proxy_changed = is_proxy && before_proxy != lock(&model.proxy_reader).as_ref().map(|r| r());
             if changed || proxy_changed {
                 model.changed();
             }
