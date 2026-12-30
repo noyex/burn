@@ -333,6 +333,12 @@ struct ModelRates: Sendable {
     private final class FileCache: @unchecked Sendable {
         private let lock = NSLock()
         private var current: (path: String, stamp: String, entry: FileEntry)?
+        // Keep only the validated timestamp when releasing the large parsed table.
+        private var t3Fetch: (stamp: String, seconds: Double)?
+        func fetchedAt(_ stamp: String) -> Double? {
+            lock.lock(); defer { lock.unlock() }
+            return t3Fetch?.stamp == stamp ? t3Fetch?.seconds : nil
+        }
         func get(_ path: String, _ stamp: String) -> FileEntry? {
             lock.lock(); defer { lock.unlock() }
             guard let c = current, c.path == path, c.stamp == stamp else { return nil }
@@ -341,6 +347,9 @@ struct ModelRates: Sendable {
         func set(_ path: String, _ stamp: String, _ entry: FileEntry) {
             lock.lock(); defer { lock.unlock() }
             current = (path, stamp, entry)
+            if path == ModelRates.t3Path {
+                t3Fetch = (stamp, entry.table.isEmpty ? 0 : entry.fetchedAtMs / 1000)
+            }
         }
         func clear() {
             lock.lock(); defer { lock.unlock() }
@@ -409,12 +418,16 @@ struct ModelRates: Sendable {
         return ("\(st.st_size)|\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)", mtime)
     }
 
-    /// Cheap stat-only fingerprint of the active rate source and T3 settings. Nil when a network refresh may be due.
+    /// Validate a new T3 file once. Its modification date can differ from the fetch time after a restore.
     static func sourceStamp(now: Date = .now) -> String? {
         let nowSec = now.timeIntervalSince1970
         let settingsStamp = fileStamp(NSHomeDirectory() + "/.t3/userdata/settings.json")?.stamp ?? "none"
-        if let t3 = fileStamp(t3Path), nowSec - t3.mtime < t3MaxAge {
-            return "t3|\(t3.stamp)|\(settingsStamp)|v\(builtinVersion)"
+        if let t3 = fileStamp(t3Path) {
+            if fileCache.fetchedAt(t3.stamp) == nil { _ = readEntry(t3Path, wrapped: true) }
+            guard let fetched = fileCache.fetchedAt(t3.stamp) else { return nil }
+            if nowSec - fetched < t3MaxAge {
+                return "t3|\(t3.stamp)|\(settingsStamp)|v\(builtinVersion)"
+            }
         }
         let cache = UsageStore.supportDir + "/model-rates.json"
         if let c = fileStamp(cache), nowSec - c.mtime < 24 * 3600 {

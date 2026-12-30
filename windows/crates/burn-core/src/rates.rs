@@ -509,6 +509,8 @@ type SingleEntryCache = Option<(String, String, Arc<FileEntry>)>;
 
 /// Holds at most one parsed rate file so Burn does not retain multiple multi-megabyte tables in memory.
 static FILE_CACHE: LazyLock<Mutex<SingleEntryCache>> = LazyLock::new(|| Mutex::new(None));
+// Retain the validated fetch time without keeping a multi-megabyte table alive.
+static T3_FETCH: Mutex<Option<(std::path::PathBuf, String, f64)>> = Mutex::new(None);
 
 fn hash_token_rates(h: &mut Sha256, r: Option<TokenRates>) {
     match r {
@@ -598,19 +600,30 @@ impl ModelRates {
         }
     }
 
-    /// Cheap stat-only fingerprint of the active rate source and T3 settings. None when a network refresh may be due.
+    /// Validate a new T3 file once. A restored file's modification time can differ from its fetch time.
     pub fn source_stamp(paths: &Paths) -> Option<String> {
         let now = now_secs();
         let settings_stamp =
             file_stamp(&paths.t3_userdata().join("settings.json")).map(|(s, _)| s).unwrap_or_else(|| "none".into());
-        if let Some((stamp, mtime)) = file_stamp(&t3_path(paths))
-            && now - mtime < T3_MAX_AGE_SECS
-        {
-            return Some(format!("t3|{stamp}|{settings_stamp}|v{BUILTIN_VERSION}"));
+        let path = t3_path(paths);
+        if let Some((stamp, _)) = file_stamp(&path) {
+            let mut last = T3_FETCH.lock().ok()?;
+            let fetched = match last.as_ref() {
+                Some((p, s, time)) if p == &path && s == &stamp => *time,
+                _ => {
+                    let entry = read_entry(&path, true)?;
+                    let time = if entry.table.is_empty() { 0.0 } else { entry.fetched_at_ms / 1000.0 };
+                    *last = Some((path, stamp.clone(), time));
+                    time
+                }
+            };
+            if now - fetched < T3_MAX_AGE_SECS {
+                return Some(format!("t3|{stamp}|{settings_stamp}|v{BUILTIN_VERSION}"));
+            }
         }
         let cache = paths.data_dir.join("model-rates.json");
         if let Some((stamp, mtime)) = file_stamp(&cache)
-            && now - mtime < 24.0 * 3600.0
+            && now - mtime < CACHE_MAX_AGE_SECS
         {
             return Some(format!("cache|{stamp}|{settings_stamp}|v{BUILTIN_VERSION}"));
         }
@@ -814,6 +827,17 @@ mod tests {
         assert_eq!(h1, ModelRates::from_document(&doc(), &p).hash);
         write_settings(&p, json!({"usageModelAliases": {"a": "b"}}));
         assert_ne!(h1, ModelRates::from_document(&doc(), &p).hash);
+    }
+
+    #[test]
+    fn restored_t3_file_does_not_extend_rate_freshness() {
+        let p = tmp_paths("restored");
+        let wrapped = json!({"fetchedAtMs": 1, "document": doc()});
+        std::fs::write(t3_path(&p), wrapped.to_string()).unwrap();
+        assert_eq!(ModelRates::source_stamp(&p), None);
+        std::fs::create_dir_all(&p.data_dir).unwrap();
+        std::fs::write(p.rates_cache(), doc().to_string()).unwrap();
+        assert!(ModelRates::source_stamp(&p).unwrap().starts_with("cache|"));
     }
 
     #[test]
