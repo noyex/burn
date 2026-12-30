@@ -115,7 +115,13 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             model.set_listener(Box::new(move |snap| {
-                let _ = handle.emit_to(panel::LABEL, "state", snap);
+                let panel = handle.state::<Panel>();
+                if panel.is_visible() {
+                    let _ = handle.emit_to(panel::LABEL, "state", snap);
+                } else {
+                    // Defer snapshot IPC until the panel opens so hidden updates don't wake WebView2.
+                    panel.mark_dirty();
+                }
                 push_widget(&handle);
             }));
             // Creates the themes folder, so it can be allowed below.
@@ -137,6 +143,8 @@ fn main() {
                 shell::start(app.handle())?;
                 if launched_with_burn {
                     open_panel(app.handle());
+                } else {
+                    app.state::<Panel>().arm_initial_suspend(app.handle());
                 }
             }
             #[cfg(not(windows))]

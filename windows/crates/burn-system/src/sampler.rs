@@ -6,12 +6,16 @@ use crate::calc::{
     BatteryBasic, BatteryDetails, CpuTimes, NetCounters, ProcessKey, ProcessSample, aggregate_apps, combine_battery,
     cpu_busy_percent,
 };
-use crate::model::{Disk, Memory, SystemRequest, SystemSnapshot};
+use crate::model::{App, Disk, Memory, SystemRequest, SystemSnapshot};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Battery health and cycle count change slowly; cache them for 5 minutes like macOS `SystemStats`.
 const BATTERY_DETAILS_TTL: Duration = Duration::from_secs(300);
+/// Disk space changes slowly; avoid querying the volume every 2 seconds while the panel is open.
+const DISK_TTL: Duration = Duration::from_secs(10);
+/// Enumerating all running processes is the heaviest live call; throttle to 4 s after the initial pair.
+const APPS_TTL: Duration = Duration::from_secs(4);
 
 /// Platform probe abstraction so unit tests can inject deterministic synthetic counters.
 pub trait SystemProbe: Send {
@@ -66,6 +70,9 @@ pub struct SystemSampler<P: SystemProbe = PlatformProbe> {
     last_net: Option<(NetCounters, Instant)>,
     last_app_times: HashMap<ProcessKey, u64>,
     last_apps_at: Option<Instant>,
+    last_apps: Vec<App>,
+    apps_samples: u32,
+    disk_cache: Option<(Disk, Instant)>,
     battery_details_cache: Option<(BatteryDetails, Instant)>,
 }
 
@@ -89,6 +96,9 @@ impl<P: SystemProbe> SystemSampler<P> {
             last_net: None,
             last_app_times: HashMap::new(),
             last_apps_at: None,
+            last_apps: Vec::new(),
+            apps_samples: 0,
+            disk_cache: None,
             battery_details_cache: None,
         }
     }
@@ -99,6 +109,9 @@ impl<P: SystemProbe> SystemSampler<P> {
         self.last_net = None;
         self.last_app_times.clear();
         self.last_apps_at = None;
+        self.last_apps.clear();
+        self.apps_samples = 0;
+        self.disk_cache = None;
     }
 
     /// Samples only the metrics requested in `request`.
@@ -130,7 +143,14 @@ impl<P: SystemProbe> SystemSampler<P> {
         }
 
         if request.disk {
-            snap.disk = self.probe.disk();
+            let needs_refresh =
+                self.disk_cache.is_none_or(|(_, at)| now.saturating_duration_since(at) >= DISK_TTL);
+            if needs_refresh {
+                snap.disk = self.probe.disk();
+                self.disk_cache = snap.disk.map(|d| (d, now));
+            } else {
+                snap.disk = self.disk_cache.map(|(d, _)| d);
+            }
         }
 
         if request.network {
@@ -166,20 +186,32 @@ impl<P: SystemProbe> SystemSampler<P> {
 
         let top_apps = request.clamped_apps();
         if top_apps > 0 {
-            if let Some(processes) = self.probe.processes() {
-                let elapsed = self.last_apps_at.and_then(|at| now.checked_duration_since(at));
-                let cores = self.probe.logical_cores();
-                let (apps, next_times) = aggregate_apps(&processes, &self.last_app_times, elapsed, cores, top_apps);
-                snap.apps = apps;
-                self.last_app_times = next_times;
-                self.last_apps_at = Some(now);
+            let should_probe = self.apps_samples < 2
+                || self.last_apps_at.is_none_or(|at| now.saturating_duration_since(at) >= APPS_TTL);
+            if should_probe {
+                if let Some(processes) = self.probe.processes() {
+                    let elapsed = self.last_apps_at.and_then(|at| now.checked_duration_since(at));
+                    let cores = self.probe.logical_cores();
+                    let (apps, next_times) = aggregate_apps(&processes, &self.last_app_times, elapsed, cores, top_apps);
+                    snap.apps = apps.clone();
+                    self.last_apps = apps;
+                    self.last_app_times = next_times;
+                    self.last_apps_at = Some(now);
+                    self.apps_samples = self.apps_samples.saturating_add(1);
+                } else {
+                    self.last_app_times.clear();
+                    self.last_apps_at = None;
+                    self.last_apps.clear();
+                    self.apps_samples = 0;
+                }
             } else {
-                self.last_app_times.clear();
-                self.last_apps_at = None;
+                snap.apps = self.last_apps.clone();
             }
         } else {
             self.last_app_times.clear();
             self.last_apps_at = None;
+            self.last_apps.clear();
+            self.apps_samples = 0;
         }
 
         snap

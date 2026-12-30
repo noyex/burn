@@ -498,17 +498,53 @@ fn read_settings(paths: &Paths) -> Settings {
     Settings { overrides, aliases, raw: raw_bytes }
 }
 
-/// A parsed rates file: the table plus a digest of the raw bytes (cheap, unlike re-serializing the document).
+/// A parsed rates file: the table plus a content digest of the parsed prices (ignores wrapper timestamps).
 struct FileEntry {
     table: Arc<HashMap<String, ModelRate>>,
     digest: Vec<u8>,
     fetched_at_ms: f64,
 }
 
-type EntryCache = HashMap<String, (String, Arc<FileEntry>)>;
+type SingleEntryCache = Option<(String, String, Arc<FileEntry>)>;
 
-/// Parsed files, keyed by path and invalidated by (size, mtime), so repeated syncs don't re-parse a 2 MB JSON.
-static FILE_CACHE: LazyLock<Mutex<EntryCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Holds at most one parsed rate file so Burn does not retain multiple multi-megabyte tables in memory.
+static FILE_CACHE: LazyLock<Mutex<SingleEntryCache>> = LazyLock::new(|| Mutex::new(None));
+
+fn hash_token_rates(h: &mut Sha256, r: Option<TokenRates>) {
+    match r {
+        None => h.update([0u8]),
+        Some(r) => {
+            h.update([1u8]);
+            h.update(r.input.to_bits().to_le_bytes());
+            h.update(r.output.to_bits().to_le_bytes());
+            h.update(r.cache_read.to_bits().to_le_bytes());
+            h.update(r.cache_creation.to_bits().to_le_bytes());
+            h.update(r.cache_creation_1h.to_bits().to_le_bytes());
+        }
+    }
+}
+
+fn hash_table(table: &HashMap<String, ModelRate>) -> Vec<u8> {
+    let mut keys: Vec<&String> = table.keys().collect();
+    keys.sort();
+    let mut h = Sha256::new();
+    for key in keys {
+        let rate = &table[key];
+        h.update(key.as_bytes());
+        h.update([0u8]);
+        hash_token_rates(&mut h, Some(rate.standard));
+        hash_token_rates(&mut h, rate.fast);
+        hash_token_rates(&mut h, rate.ultrafast);
+        h.update((rate.context_tiers.len() as i64).to_le_bytes());
+        for tier in &rate.context_tiers {
+            h.update(tier.threshold_tokens.to_le_bytes());
+            hash_token_rates(&mut h, Some(tier.rate.standard));
+            hash_token_rates(&mut h, tier.rate.fast);
+            hash_token_rates(&mut h, tier.rate.ultrafast);
+        }
+    }
+    h.finalize().to_vec()
+}
 
 /// `wrapped`: T3's file keeps the LiteLLM document under `document`; Burn's own cache is the bare document.
 fn parse_entry(data: &[u8], wrapped: bool) -> Option<FileEntry> {
@@ -525,23 +561,61 @@ fn parse_entry(data: &[u8], wrapped: bool) -> Option<FileEntry> {
     } else {
         parse_table(&root)
     };
-    Some(FileEntry { table: Arc::new(table), digest: Sha256::digest(data).to_vec(), fetched_at_ms })
+    let digest = hash_table(&table);
+    Some(FileEntry { table: Arc::new(table), digest, fetched_at_ms })
+}
+
+fn file_stamp(path: &Path) -> Option<(String, f64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok())?;
+    let stamp = format!("{}|{}.{}", meta.len(), mtime.as_secs(), mtime.subsec_nanos());
+    let secs = mtime.as_secs() as f64 + f64::from(mtime.subsec_nanos()) / 1e9;
+    Some((stamp, secs))
 }
 
 fn read_entry(path: &Path, wrapped: bool) -> Option<Arc<FileEntry>> {
-    let meta = std::fs::metadata(path).ok()?;
-    let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
-    let stamp = format!("{}|{}.{}", meta.len(), mtime.as_secs(), mtime.subsec_nanos());
+    let (stamp, _) = file_stamp(path)?;
     let key = path.to_string_lossy().into_owned();
-    if let Some((s, e)) = FILE_CACHE.lock().ok()?.get(&key)
+    if let Some((k, s, e)) = FILE_CACHE.lock().ok()?.as_ref()
+        && *k == key
         && *s == stamp
     {
         return Some(e.clone());
     }
     let data = std::fs::read(path).ok()?;
     let e = Arc::new(parse_entry(&data, wrapped)?);
-    FILE_CACHE.lock().ok()?.insert(key, (stamp, e.clone()));
+    if let Ok(mut guard) = FILE_CACHE.lock() {
+        *guard = Some((key, stamp, e.clone()));
+    }
     Some(e)
+}
+
+impl ModelRates {
+    /// Releases the cached parsed rate table once an import finishes so idle memory stays low.
+    pub fn clear_cache() {
+        if let Ok(mut guard) = FILE_CACHE.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Cheap stat-only fingerprint of the active rate source and T3 settings. None when a network refresh may be due.
+    pub fn source_stamp(paths: &Paths) -> Option<String> {
+        let now = now_secs();
+        let settings_stamp =
+            file_stamp(&paths.t3_userdata().join("settings.json")).map(|(s, _)| s).unwrap_or_else(|| "none".into());
+        if let Some((stamp, mtime)) = file_stamp(&t3_path(paths))
+            && now - mtime < T3_MAX_AGE_SECS
+        {
+            return Some(format!("t3|{stamp}|{settings_stamp}|v{BUILTIN_VERSION}"));
+        }
+        let cache = paths.data_dir.join("model-rates.json");
+        if let Some((stamp, mtime)) = file_stamp(&cache)
+            && now - mtime < 24.0 * 3600.0
+        {
+            return Some(format!("cache|{stamp}|{settings_stamp}|v{BUILTIN_VERSION}"));
+        }
+        None
+    }
 }
 
 /// The hash covers the raw rates bytes plus T3's overrides / aliases.

@@ -236,23 +236,32 @@ fn timestamp(v: Option<&Value>) -> Option<i64> {
     str_of(v).and_then(iso_to_ms)
 }
 
-/// Calls `body` with the JSON object of every line that contains at least one needle.
-fn scan_lines(data: &[u8], needles: &[&str], mut body: impl FnMut(&Map<String, Value>)) {
+/// Streams a JSONL file line by line using a fixed read buffer so large transcripts stay out of RAM.
+fn scan_file(path: &Path, needles: &[&str], mut body: impl FnMut(&Map<String, Value>)) -> io::Result<()> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(path)?;
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
     let finders: Vec<memchr::memmem::Finder> =
         needles.iter().map(|n| memchr::memmem::Finder::new(n.as_bytes())).collect();
-    let mut pos = 0;
-    while pos < data.len() {
-        let rest = &data[pos..];
-        let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-        let line = &rest[..len];
-        if len > 2
+    let mut buf = Vec::with_capacity(4096);
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
+        if line.len() > 2
             && finders.iter().any(|f| f.find(line).is_some())
             && let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(line)
         {
             body(&m);
         }
-        pos += len + 1;
+        if buf.capacity() > 512 * 1024 {
+            buf = Vec::with_capacity(4096);
+        }
     }
+    Ok(())
 }
 
 // MARK: Claude
@@ -348,11 +357,10 @@ fn claude_records(d: &Map<String, Value>) -> Vec<UsageRecord> {
 
 /// Records of one Claude transcript, in file order, repeats of a `dedupe_key` merged by max token counts (like T3's `mergeUsageCopies`).
 pub fn parse_claude_records(path: &Path) -> io::Result<Vec<UsageRecord>> {
-    let data = std::fs::read(path)?;
     let mut out = Vec::new();
-    scan_lines(&data, &["\"usage\""], |d| {
+    scan_file(path, &["\"usage\""], |d| {
         out.extend(claude_records(d));
-    });
+    })?;
     Ok(dedupe_within_file(out))
 }
 
@@ -638,18 +646,17 @@ fn codex_record(rec: &Map<String, Value>, s: &mut CodexScanState) -> Option<Usag
 }
 
 pub fn parse_codex_records(path: &Path) -> io::Result<Vec<UsageRecord>> {
-    let data = std::fs::read(path)?;
     let mut state = CodexScanState::default();
     let mut out = Vec::new();
-    scan_lines(
-        &data,
+    scan_file(
+        path,
         &["\"token_count\"", "\"turn_context\"", "\"thread_settings_applied\"", "\"session_meta\""],
         |d| {
             if let Some(r) = codex_record(d, &mut state) {
                 out.push(r);
             }
         },
-    );
+    )?;
     Ok(out)
 }
 
@@ -804,6 +811,14 @@ pub const MAX_T3_CACHE_VERSION: u32 = 19;
 
 /// Decodes T3's usage-scan-cache*.json (`decodeScanCache`). Entries that fail validation are skipped, like T3 does.
 pub fn parse_t3_cache(path: &Path) -> io::Result<Vec<T3CacheFile>> {
+    parse_t3_cache_excluding(path, &std::collections::HashSet::new())
+}
+
+/// Like `parse_t3_cache`, skipping paths in `excluding` before decoding their record arrays.
+pub fn parse_t3_cache_excluding(
+    path: &Path,
+    excluding: &std::collections::HashSet<String>,
+) -> io::Result<Vec<T3CacheFile>> {
     let data = std::fs::read(path)?;
     let root: Value = serde_json::from_slice(&data).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let Value::Object(d) = &root else {
@@ -821,6 +836,9 @@ pub fn parse_t3_cache(path: &Path) -> io::Result<Vec<T3CacheFile>> {
     let mut out = Vec::new();
     let sorted: BTreeMap<&String, &Value> = files.iter().collect();
     for (src, e) in sorted {
+        if excluding.contains(src.as_str()) {
+            continue;
+        }
         let Value::Object(entry) = e else { continue };
         let Some(provider) = str_of(entry.get("p")).filter(|p| *p == "claude" || *p == "codex" || *p == "antigravity")
         else {

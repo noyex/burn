@@ -85,17 +85,23 @@ impl UsageDatabase {
         let mut tokens: i64 = 0;
         let mut total = 0.0;
         if let Some(db) = &db {
+            // Group in SQL over 15-minute slots (aligned with every IANA timezone and DST boundary)
+            // instead of streaming every individual usage row out of SQLite.
             let mut stmt = db.prepare(
-                "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output FROM usage WHERE ts_ms >= ? AND ts_ms < ?",
+                "SELECT CASE WHEN ts_ms >= 0 THEN (ts_ms / 900000) * 900000 \
+                             ELSE ((ts_ms - 899999) / 900000) * 900000 END AS slot, \
+                        provider, SUM(cost_usd), SUM(input + cache_read + cache_write + output) \
+                 FROM usage WHERE ts_ms >= ? AND ts_ms < ? \
+                 GROUP BY slot, provider",
             )?;
             let mut rows = stmt.query([starts[0], end])?;
             while let Some(r) = rows.next()? {
                 let provider: Option<String> = r.get(1)?;
                 let Some(p) = provider.as_deref().and_then(ProviderId::parse) else { continue };
-                let ts: i64 = r.get(0)?;
+                let slot: i64 = r.get(0)?;
                 let cost: f64 = r.get(2)?;
-                // Last bucket whose start <= ts.
-                let i = starts.partition_point(|&s| s <= ts).saturating_sub(1);
+                // Last bucket whose start <= slot.
+                let i = starts.partition_point(|&s| s <= slot).saturating_sub(1);
                 *costs[i].entry(p).or_default() += cost;
                 *by_provider.entry(p).or_default() += cost;
                 total += cost;

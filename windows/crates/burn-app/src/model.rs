@@ -14,12 +14,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const LIMITS_EVERY: Duration = Duration::from_secs(120);
-const SYNC_EVERY: Duration = Duration::from_secs(300);
+/// The taskbar only shows limits; opening the panel already syncs if usage is >60s old.
+/// Syncing every 30 min in the background keeps logs archived before CLIs prune them at 6x lower cost.
+const SYNC_EVERY: Duration = Duration::from_secs(1800);
 /// Opening the panel refreshes what's older than this.
 const LIMITS_STALE_ON_OPEN: Duration = Duration::from_secs(30);
 const SYNC_STALE_ON_OPEN: Duration = Duration::from_secs(60);
 /// Screenshots past their retention go within the hour.
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// Cap scheduler sleep so sleep/resume cycles catch up promptly without 1 Hz polling.
+const SCHEDULER_MAX_SLEEP: Duration = Duration::from_secs(30);
 
 /// Everything the panel shows.
 #[derive(Clone, Debug, Serialize)]
@@ -136,6 +140,8 @@ struct State {
     snap: Snapshot,
     accounts: AccountCache,
     synced_at: Option<Instant>,
+    /// Calendar hour + local offset of the last loaded usage summary, to skip unchanged reloads.
+    usage_bucket_key: Option<(i32, u32, u32, u32, i32)>,
 }
 
 /// Called after every change, from whichever thread made it.
@@ -190,6 +196,7 @@ impl Model {
                 },
                 accounts: AccountCache::default(),
                 synced_at: None,
+                usage_bucket_key: None,
             }),
             shelf_dir: Shelf::new(&paths.data_dir).dir().to_path_buf(),
             shelf: Mutex::new(Shelf::new(&paths.data_dir)),
@@ -262,7 +269,6 @@ impl Model {
                 let mut next_sync = Instant::now() + SYNC_EVERY;
                 let mut next_prune = Instant::now() + PRUNE_EVERY;
                 loop {
-                    std::thread::sleep(Duration::from_secs(1));
                     let now = Instant::now();
                     if now >= next_limits {
                         next_limits = now + LIMITS_EVERY;
@@ -276,6 +282,9 @@ impl Model {
                         next_prune = now + PRUNE_EVERY;
                         m.load_shelf();
                     }
+                    let next_wake = next_limits.min(next_sync).min(next_prune);
+                    let sleep_for = next_wake.saturating_duration_since(Instant::now()).min(SCHEDULER_MAX_SLEEP);
+                    std::thread::sleep(sleep_for.max(Duration::from_secs(1)));
                 }
             })
             .expect("scheduler thread");
@@ -469,7 +478,7 @@ impl Model {
             let discovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (source.discover)()))
                 .unwrap_or(Err(LimitsError::BadResponse));
             let (changed, reads) = lock(&model.state).accounts.finish_discovery(&source.id, discovered);
-            if changed || source.id == crate::proxy::SOURCE {
+            if changed {
                 model.changed();
             }
             for read in reads {
@@ -496,11 +505,24 @@ impl Model {
             s.snap.syncing = true;
         }
         self.changed();
+        let last_progress_emit = Mutex::new(None::<Instant>);
         let progress = |p: importer::ImportProgress| {
             if p.total == 0 {
                 return;
             }
             let pct = (p.done * 100 / p.total) as u32;
+            let should_emit = {
+                let mut last = lock(&last_progress_emit);
+                if pct < 100 && last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+                    false
+                } else {
+                    *last = Some(Instant::now());
+                    true
+                }
+            };
+            if !should_emit {
+                return;
+            }
             let changed = {
                 let mut s = lock(&self.state);
                 let changed = s.snap.import_percent != Some(pct);
@@ -512,15 +534,16 @@ impl Model {
             }
         };
         let started = Instant::now();
-        match importer::run(&self.paths, &progress) {
+        let mut db_changed = true;
+        match importer::run_fast(&self.paths, &progress) {
             Ok(r) => {
+                db_changed = r.changed;
                 if r.parsed_files > 0 {
                     crate::log!(
-                        "import: {} files, {} new rows, {} total in {:.2} s",
+                        "import: {} files in {:.2} s (changed={})",
                         r.parsed_files,
-                        r.new_rows,
-                        r.total_rows,
-                        started.elapsed().as_secs_f64()
+                        started.elapsed().as_secs_f64(),
+                        r.changed
                     );
                 }
                 let mut s = lock(&self.state);
@@ -529,16 +552,22 @@ impl Model {
             }
             Err(e) => crate::log!("import failed: {e:#}"),
         }
-        {
+        let needs_reload = {
             let mut s = lock(&self.state);
             s.snap.syncing = false;
             s.snap.import_percent = None;
+            db_changed || s.snap.usage.is_none() || s.usage_bucket_key != Some(current_bucket_key())
+        };
+        if needs_reload {
+            self.load_usage();
+        } else {
+            self.changed();
         }
-        self.load_usage();
     }
 
     fn load_usage(&self) {
         let period = lock(&self.state).snap.period;
+        let bucket_key = current_bucket_key();
         let db = UsageDatabase::new(self.paths.db_path());
         let result = db.summary(period);
         let any = db.has_any_usage().unwrap_or(false);
@@ -553,12 +582,19 @@ impl Model {
                 Ok(u) => {
                     s.snap.usage = Some(u);
                     s.snap.usage_error = None;
+                    s.usage_bucket_key = Some(bucket_key);
                 }
                 Err(e) => s.snap.usage_error = Some(format!("{e:#}")),
             }
         }
         self.changed();
     }
+}
+
+fn current_bucket_key() -> (i32, u32, u32, u32, i32) {
+    use chrono::{Datelike, Local, Timelike};
+    let now = Local::now();
+    (now.year(), now.month(), now.day(), now.hour(), now.offset().local_minus_utc())
 }
 
 /// The user's own entries once customized, else each connected provider's chosen window.

@@ -109,6 +109,23 @@ impl Entry {
             (true, true) => format!("/ {}", label(self)),
         }
     }
+
+    /// True when two entries render identically on the taskbar (ignores `resets_in` ticking
+    /// when it is not drawn, and sub-percent noise that rounds to the same value).
+    pub fn display_eq(&self, other: &Entry) -> bool {
+        self.provider == other.provider
+            && self.logo == other.logo
+            && self.sub == other.sub
+            && self.name == other.name
+            && self.percent == other.percent
+            && self.gauge == other.gauge
+            && self.tone == other.tone
+            && self.stale == other.stale
+            && self.divider == other.divider
+            && self.fraction_left() == other.fraction_left()
+            && Level::from_used(self.used) == Level::from_used(other.used)
+            && self.text() == other.text()
+    }
 }
 
 /// Colors (`0xRRGGBB`) a theme puts on the percentage in place of the built-in orange and red.
@@ -216,5 +233,12 @@ mod tests {
         assert_eq!(short_reset(59), "1m");
         assert_eq!(reset(7_800), "2h 10m");
         assert_eq!(reset(7_200), "2h");
+
+        let a = Entry::new(Provider::Claude, 42.1, Some(3_600));
+        let b = Entry::new(Provider::Claude, 42.2, Some(3_540));
+        assert!(a.display_eq(&b));
+        let full_a = Entry::new(Provider::Claude, 100.0, Some(7_200));
+        let full_b = Entry::new(Provider::Claude, 100.0, Some(3_600));
+        assert!(!full_a.display_eq(&full_b));
     }
 }

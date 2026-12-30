@@ -135,15 +135,55 @@ fn from_sessions(root: &Path) -> Option<ProviderLimits> {
     files.sort_by_key(|f| std::cmp::Reverse(f.1));
     let now = now_ms();
     for (path, _) in files.into_iter().take(5) {
-        let Ok(data) = std::fs::read(&path) else { continue };
-        for line in data.rsplit(|b| *b == b'\n') {
-            if memchr::memmem::find(line, b"\"rate_limits\"").is_none() {
-                continue;
-            }
-            if let Some(l) = parse_codex_snapshot(line, now) {
-                return Some(l);
+        if let Some(l) = read_latest_snapshot_reverse(&path, now) {
+            return Some(l);
+        }
+    }
+    None
+}
+
+/// Scans a Codex session file backwards in 256 KB chunks so offline fallback never loads huge logs into RAM.
+fn read_latest_snapshot_reverse(path: &Path, now: i64) -> Option<ProviderLimits> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut offset = file.metadata().ok()?.len();
+    if offset == 0 {
+        return None;
+    }
+    let finder = memchr::memmem::Finder::new(b"\"rate_limits\"");
+    const CHUNK: usize = 256 * 1024;
+    let mut tail: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; CHUNK];
+
+    while offset > 0 {
+        let to_read = (CHUNK as u64).min(offset) as usize;
+        offset -= to_read as u64;
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        file.read_exact(&mut buf[..to_read]).ok()?;
+
+        let mut combined = Vec::with_capacity(to_read + tail.len());
+        combined.extend_from_slice(&buf[..to_read]);
+        combined.extend_from_slice(&tail);
+        tail.clear();
+
+        let mut end = combined.len();
+        while end > 0 {
+            if let Some(nl) = memchr::memrchr(b'\n', &combined[..end]) {
+                let line = &combined[nl + 1..end];
+                if !line.is_empty() && finder.find(line).is_some()
+                    && let Some(l) = parse_codex_snapshot(line, now)
+                {
+                    return Some(l);
+                }
+                end = nl;
+            } else {
+                tail.extend_from_slice(&combined[..end]);
+                break;
             }
         }
+    }
+    if !tail.is_empty() && finder.find(&tail).is_some() {
+        return parse_codex_snapshot(&tail, now);
     }
     None
 }
