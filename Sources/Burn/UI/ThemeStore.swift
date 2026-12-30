@@ -298,15 +298,14 @@ final class ThemeStore {
         return "\(st.st_size)|\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
     }
 
+    /// Resolve fonts at most once per reload, and only when a theme needs parsing.
+    @MainActor private final class FontFamilies {
+        lazy var names = Set(NSFontManager.shared.availableFontFamilies)
+    }
+
     func reload() {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        var cachedFamilies: Set<String>?
-        func families() -> Set<String> {
-            if let cachedFamilies { return cachedFamilies }
-            let f = Set(NSFontManager.shared.availableFontFamilies)
-            cachedFamilies = f
-            return f
-        }
+        let families = FontFamilies()
         var seenURLs = Set<URL>()
         func list(_ urls: [URL], builtIn: Bool) -> [Entry] {
             urls.filter { $0.pathExtension == "json" }
@@ -320,7 +319,7 @@ final class ThemeStore {
                        hit.entry.builtIn == builtIn {
                         return hit.entry
                     }
-                    let loaded = Self.loadFile(url, families: families())
+                    let loaded = Self.loadFile(url, families: families.names)
                     let look = loaded?.theme
                     let entry = Entry(id: id, title: look?.name ?? id, builtIn: builtIn, look: look ?? .standard)
                     // Skip caching themes that parsed with issues (e.g. a referenced image not yet written on disk).
@@ -350,7 +349,7 @@ final class ThemeStore {
         var problems: [String] = []
         var source: URL?
         if let themeFile = previewThemeFile,
-           let loaded = Self.loadFile(themeFile, families: families()) {
+           let loaded = Self.loadFile(themeFile, families: families.names) {
             // Explicit read-only theme file for isolated preview runs.
             (next, problems) = loaded
             source = themeFile
@@ -358,7 +357,7 @@ final class ThemeStore {
             // A name, never a path out of the themes folder.
             if name.contains("/") || name.hasPrefix(".") {
                 problems = ["active.txt must hold a theme's file name, not a path."]
-            } else if let loaded = Self.loadFile(file(for: name), families: families()) {
+            } else if let loaded = Self.loadFile(file(for: name), families: families.names) {
                 (next, problems) = loaded
                 source = file(for: name)
             } else {
