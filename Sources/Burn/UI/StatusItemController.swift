@@ -222,7 +222,7 @@ final class StatusItemController: NSObject {
                     ? Format.shortReset(e.resetsAt) : ""
                 return .init(provider: e.provider, leftPercent: BarResolver.left(e.percent), level: level,
                              remainingText: remaining, resetText: reset,
-                             name: look.name ? e.name : nil, icon: look.icon, showName: look.name,
+                             name: e.name, icon: look.icon, showName: look.name,
                              showPercent: look.percent, gauge: look.gauge, tone: look.tone,
                              stale: e.stale, startsGroup: e.startsGroup)
             },

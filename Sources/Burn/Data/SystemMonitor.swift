@@ -26,7 +26,7 @@ final class SystemMonitor {
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var activeMetrics: SystemMetricMask = []
     @ObservationIgnored private var alertTimer: Timer?
-    @ObservationIgnored private var lastSample: Date?
+    @ObservationIgnored private var lastCPUSample: Date?
 
     @ObservationIgnored private var pinned = false
 
@@ -64,7 +64,7 @@ final class SystemMonitor {
             activeMetrics = requested
         }
         // A gap in the line would read as a drop; start it over after a pause.
-        if (lastSample.map { Date.now.timeIntervalSince($0) > 10 }) ?? true { cpuHistory = [] }
+        if (lastCPUSample.map { Date.now.timeIntervalSince($0) > 10 }) ?? true { cpuHistory = [] }
         liveTask = Task { [weak self, sampler] in
             await sampler.reset()
             // A quick first pair, so the rates show up right away.
@@ -95,8 +95,8 @@ final class SystemMonitor {
         if next.disk == nil { next.disk = snapshot.disk }
         if next.memory == nil { next.memory = snapshot.memory }
         snapshot = next
-        lastSample = .now
         if let cpu = snap.cpu {
+            lastCPUSample = .now
             cpuHistory.append(cpu)
             if cpuHistory.count > Self.historyLength { cpuHistory.removeFirst(cpuHistory.count - Self.historyLength) }
         }

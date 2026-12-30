@@ -128,12 +128,12 @@ impl Panel {
         self.place(&window);
         #[cfg(windows)]
         set_webview_active(&window, true);
+        if was_dirty && let Some(model) = app.try_state::<Arc<Model>>() {
+            let _ = app.emit_to(LABEL, "state", model.snapshot());
+        }
         let _ = window.show();
         if let Err(e) = window.set_focus() {
             crate::log!("focusing the panel failed: {e}");
-        }
-        if was_dirty && let Some(model) = app.try_state::<Arc<Model>>() {
-            let _ = app.emit_to(LABEL, "state", model.snapshot());
         }
         let _ = app.emit_to(LABEL, "panel-shown", ());
         if let Some(model) = app.try_state::<Arc<Model>>() {
@@ -153,11 +153,9 @@ impl Panel {
         }
         if let Some(window) = app.get_webview_window(LABEL) {
             let _ = window.hide();
+            // Let the page handle panel-hidden and finish layout before suspending the renderer.
             #[cfg(windows)]
-            {
-                set_webview_visible(&window, false);
-                self.schedule_suspend(app);
-            }
+            self.schedule_suspend(app);
         }
         if let Some(metrics) = app.try_state::<Arc<SystemMetrics>>() {
             metrics.mark_reset();
@@ -264,13 +262,6 @@ pub fn shutdown(app: &AppHandle) {
             let _ = webview.controller().Close();
         });
     }
-}
-
-#[cfg(windows)]
-fn set_webview_visible(window: &WebviewWindow, visible: bool) {
-    let _ = window.with_webview(move |webview| unsafe {
-        let _ = webview.controller().SetIsVisible(visible);
-    });
 }
 
 /// Wakes the webview before the panel shows (making it visible resumes a suspended one).
