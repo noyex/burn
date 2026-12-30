@@ -36,7 +36,10 @@ final class ShelfStore {
     @ObservationIgnored private var newest: (url: URL, hash: String)?
     /// Captures run one after another so file names and the duplicate check never race.
     @ObservationIgnored private var captureQueue: Task<Void, Never>?
-    @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored private var pollTimer: Timer?
+    @ObservationIgnored private var pruneTimer: Timer?
+    @ObservationIgnored private var capturingEnabled = false
+    @ObservationIgnored private var pausedForSleep = false
     @ObservationIgnored var layoutPolicy: (() -> ShelfSemantics?)?
 
     init(settings: Settings, directory: URL = ShelfStore.directory, isolated: Bool = false) {
@@ -59,15 +62,44 @@ final class ShelfStore {
         items = Self.loadItems(in: directory)
         prune()
         guard !isIsolated else { return }
-        if capturing { schedule(every: 0.5) { [weak self] in self?.poll() } }
-        schedule(every: 3600) { [weak self] in self?.prune() }
+        capturingEnabled = capturing
+        updateCapturePolling()
+        pruneTimer?.invalidate()
+        let t = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.prune() }
+        }
+        t.tolerance = 600
+        RunLoop.main.add(t, forMode: .common)
+        pruneTimer = t
     }
 
-    private func schedule(every seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) {
-        let t = Timer(timeInterval: seconds, repeats: true) { _ in MainActor.assumeIsolated { work() } }
-        t.tolerance = seconds * 0.4
-        RunLoop.main.add(t, forMode: .common)
-        timers.append(t)
+    private var effectiveCaptureEnabled: Bool {
+        capturingEnabled && !pausedForSleep && (layoutPolicy?()?.captureEnabled ?? settings.shelfCaptureEnabled)
+    }
+
+    /// Starts or stops the clipboard timer to match settings, layout policy and display sleep state.
+    func updateCapturePolling() {
+        guard !isIsolated else { return }
+        if effectiveCaptureEnabled {
+            guard pollTimer == nil else { return }
+            // Reset baseline when enabling or waking so an earlier clipboard image isn't captured unexpectedly.
+            changeCount = pasteboard?.changeCount ?? changeCount
+            let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.poll() }
+            }
+            t.tolerance = 0.5
+            RunLoop.main.add(t, forMode: .common)
+            pollTimer = t
+        } else {
+            pollTimer?.invalidate()
+            pollTimer = nil
+        }
+    }
+
+    func setDisplayAsleep(_ asleep: Bool) {
+        guard pausedForSleep != asleep else { return }
+        pausedForSleep = asleep
+        updateCapturePolling()
     }
 
     // MARK: Actions
@@ -91,7 +123,9 @@ final class ShelfStore {
 
     func delete(_ doomed: [ShelfItem]) {
         let ids = Set(doomed.map(\.id))
-        for item in doomed { try? FileManager.default.removeItem(at: item.url) }
+        let urls = doomed.map(\.url)
+        Thumbnails.evict(urls)
+        for url in urls { try? FileManager.default.removeItem(at: url) }
         items.removeAll { ids.contains($0.id) }
     }
 
@@ -109,10 +143,13 @@ final class ShelfStore {
 
     private func poll() {
         guard !isIsolated, let pasteboard else { return }
+        guard effectiveCaptureEnabled else {
+            updateCapturePolling()
+            return
+        }
         let count = pasteboard.changeCount
         guard count != changeCount else { return }
         changeCount = count
-        guard layoutPolicy?()?.captureEnabled ?? settings.shelfCaptureEnabled else { return }
         let types = Set(pasteboard.types ?? [])
         // Text, files and rich documents often carry an image rendition too; only take plain images.
         guard types.isDisjoint(with: Self.skippedTypes),

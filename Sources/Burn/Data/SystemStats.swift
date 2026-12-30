@@ -59,6 +59,19 @@ enum MemoryPressure: Int, Sendable {
     case normal, warning, critical
 }
 
+/// Which system metrics a live sampling tick should collect.
+struct SystemMetricMask: OptionSet, Hashable, Sendable {
+    let rawValue: UInt8
+
+    static let cpu     = SystemMetricMask(rawValue: 1 << 0)
+    static let memory  = SystemMetricMask(rawValue: 1 << 1)
+    static let disk    = SystemMetricMask(rawValue: 1 << 2)
+    static let battery = SystemMetricMask(rawValue: 1 << 3)
+    static let network = SystemMetricMask(rawValue: 1 << 4)
+    static let apps    = SystemMetricMask(rawValue: 1 << 5)
+    static let all: SystemMetricMask = [.cpu, .memory, .disk, .battery, .network, .apps]
+}
+
 /// Reads the counters. CPU, network and per-app CPU are rates, so each comes from the
 /// difference to the previous reading.
 actor SystemSampler {
@@ -66,6 +79,7 @@ actor SystemSampler {
     private var lastNet: (down: UInt64, up: UInt64, at: UInt64)?
     private var lastAppTime: [pid_t: UInt64] = [:]
     private var lastAppAt: UInt64?
+    private var lastDisk: (disk: SystemSnapshot.Disk, at: ContinuousClock.Instant)?
     private var batteryInfo: (health: Int?, cycles: Int?, at: Date)?
 
     private static let nanosPerTick: Double = {
@@ -80,16 +94,30 @@ actor SystemSampler {
         lastNet = nil
         lastAppTime = [:]
         lastAppAt = nil
+        lastDisk = nil
     }
 
-    func sample(apps appCount: Int) -> SystemSnapshot {
+    func sample(apps appCount: Int, metrics: SystemMetricMask = .all, includeApps: Bool = true) -> SystemSnapshot {
         var s = SystemSnapshot()
-        s.disk = Self.disk()
-        s.memory = Self.memory()
-        s.cpu = cpu()
-        s.battery = battery()
-        s.network = network()
-        if appCount > 0 { s.apps = apps(top: appCount) }
+        if metrics.contains(.disk) {
+            let now = ContinuousClock.now
+            if let cached = lastDisk, cached.at.duration(to: now) < .seconds(10) {
+                s.disk = cached.disk
+            } else if let fresh = Self.disk() {
+                lastDisk = (fresh, now)
+                s.disk = fresh
+            }
+        }
+        if metrics.contains(.memory) { s.memory = Self.memory() }
+        if metrics.contains(.cpu) { s.cpu = cpu() } else { lastTicks = nil }
+        if metrics.contains(.battery) { s.battery = battery() }
+        if metrics.contains(.network) { s.network = network() } else { lastNet = nil }
+        if metrics.contains(.apps), appCount > 0 {
+            if includeApps { s.apps = apps(top: appCount) }
+        } else {
+            lastAppTime = [:]
+            lastAppAt = nil
+        }
         return s
     }
 
@@ -270,7 +298,7 @@ actor SystemSampler {
             times[pid] = time
 
             guard proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count)) > 0 else { continue }
-            let path = String(cString: pathBuf)
+            let path = Self.cString(pathBuf)
             let key: String, name: String, bundle: String?
             if let app = Self.appBundle(forExecutable: path) {
                 key = app
@@ -278,7 +306,7 @@ actor SystemSampler {
                 name = ((app as NSString).lastPathComponent as NSString).deletingPathExtension
             } else {
                 let short = proc_name(pid, &nameBuf, UInt32(nameBuf.count)) > 0
-                    ? String(cString: nameBuf) : (path as NSString).lastPathComponent
+                    ? Self.cString(nameBuf) : (path as NSString).lastPathComponent
                 key = short
                 bundle = nil
                 name = short
@@ -301,6 +329,11 @@ actor SystemSampler {
             .sorted { $0.memory > $1.memory }
             .prefix(top)
             .map { $0 }
+    }
+
+    private static func cString(_ buf: [CChar]) -> String {
+        let len = buf.firstIndex(of: 0) ?? buf.count
+        return String(decoding: buf[..<len].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     /// The app a process belongs to: the innermost `.app` in its path, unless that one sits in

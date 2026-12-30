@@ -5,26 +5,44 @@ import SwiftUI
 final class StatusItemController: NSObject {
     private let model: AppModel
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let host: NSHostingController<PopoverView>
+    /// Created lazily on first open and torn down after the panel stays closed, so idle memory
+    /// stays minimal when Burn is only sitting in the menu bar.
+    private var host: NSHostingController<PopoverView>?
     private let panel = FloatingPanel()
     private let canvas = PanelCanvas()
     private var outsideClicks: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var isOpen = false
-    /// Bumped on every open so a fade-out that finishes late doesn't hide a reopened panel.
+    /// Bumped on every open so a fade-out or idle teardown that finishes late doesn't affect a reopened panel.
     private var generation = 0
+    private var teardownTask: Task<Void, Never>?
+    private var renderScheduled = false
+    private var lastRenderKey: MenuBarRenderKey?
+
+    private struct MenuBarRenderKey: Equatable {
+        struct EntryKey: Equatable {
+            let provider: ProviderID
+            let leftPercent: Int
+            let level: MenuBarImage.Level
+            let remainingText: String
+            let resetText: String
+            let name: String?
+            let icon: Bool
+            let showName: Bool
+            let showPercent: Bool
+            let gauge: BarGauge
+            let tone: BarTone
+            let stale: Bool
+            let startsGroup: Bool
+        }
+        let entries: [EntryKey]
+        let alert: SystemAlert?
+        let themeRevision: UInt64
+    }
 
     init(model: AppModel) {
         self.model = model
-        host = NSHostingController(rootView: PopoverView(model: model, canvas: canvas))
         super.init()
-        // The window is a see-through canvas big enough for anything the content can become,
-        // placed once per open and never resized while shown. SwiftUI alone moves and resizes
-        // the blocks on it, so no AppKit frame change can cut across one of its animations.
-        host.sizingOptions = []
-        host.view.wantsLayer = true
-        host.view.layer?.backgroundColor = .clear
-        panel.contentView = host.view
         panel.onCancel = { [weak self] in
             guard let self else { return }
             // Escape leaves import preview or editing first, a second one closes the panel.
@@ -44,9 +62,22 @@ final class StatusItemController: NSObject {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.imagePosition = .imageOnly
-        model.onMenuBarChange = { [weak self] in self?.render() }
+        model.onMenuBarChange = { [weak self] in self?.scheduleRender() }
         model.popoverVisible = false
         render()
+    }
+
+    private func ensureHost() {
+        guard host == nil else { return }
+        // The window is a see-through canvas big enough for anything the content can become,
+        // placed once per open and never resized while shown. SwiftUI alone moves and resizes
+        // the blocks on it, so no AppKit frame change can cut across one of its animations.
+        let controller = NSHostingController(rootView: PopoverView(model: model, canvas: canvas))
+        controller.sizingOptions = []
+        controller.view.wantsLayer = true
+        controller.view.layer?.backgroundColor = .clear
+        panel.contentView = controller.view
+        host = controller
     }
 
     @objc private func toggle() {
@@ -66,6 +97,9 @@ final class StatusItemController: NSObject {
     private func open() {
         isOpen = true
         generation += 1
+        teardownTask?.cancel()
+        teardownTask = nil
+        ensureHost()
         model.popoverOpened()
         place()
         // Through the animator, so it replaces a fade-out that is still running.
@@ -98,6 +132,8 @@ final class StatusItemController: NSObject {
         guard isOpen else { return }
         isOpen = false
         removeMonitors()
+        // Stop fast system polling immediately, without waiting for SwiftUI to process visibility.
+        model.system.setLive(false)
         let current = generation
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.15
@@ -109,7 +145,24 @@ final class StatusItemController: NSObject {
                 self.panel.orderOut(nil)
                 self.model.popoverVisible = false
                 self.model.editingPanel = false
+                self.scheduleIdleTeardown(generation: current)
             }
+        }
+    }
+
+    /// Releases the SwiftUI hosting hierarchy and decoded image caches after the panel stays closed
+    /// for 20 seconds, keeping rapid re-opens instant while reclaiming memory while idle.
+    private func scheduleIdleTeardown(generation current: Int) {
+        teardownTask?.cancel()
+        teardownTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self, !self.isOpen, self.generation == current else { return }
+            guard ThemeStore.shared.studio == nil, !self.model.burnFiles.hasActivePresentation else { return }
+            self.panel.contentView = nil
+            self.host = nil
+            Thumbnails.clearCache()
+            ThemeStore.shared.trimImageCache()
+            self.teardownTask = nil
         }
     }
 
@@ -148,13 +201,44 @@ final class StatusItemController: NSObject {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { canvas.anchorX = anchorX }
     }
 
+    private func scheduleRender() {
+        guard !renderScheduled else { return }
+        renderScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renderScheduled = false
+            self.render()
+        }
+    }
+
     private func render() {
         let entries = model.menuBarEntries
         let alert = model.system.alert
+        let key = MenuBarRenderKey(
+            entries: entries.map { e in
+                let look = e.look.normalized
+                let level = MenuBarImage.Level(e.percent)
+                let remaining = look.percent ? Format.remaining(e.percent) : ""
+                let reset = (look.percent && level == .full && e.resetsAt != nil)
+                    ? Format.shortReset(e.resetsAt) : ""
+                return .init(provider: e.provider, leftPercent: BarResolver.left(e.percent), level: level,
+                             remainingText: remaining, resetText: reset,
+                             name: look.name ? e.name : nil, icon: look.icon, showName: look.name,
+                             showPercent: look.percent, gauge: look.gauge, tone: look.tone,
+                             stale: e.stale, startsGroup: e.startsGroup)
+            },
+            alert: alert,
+            themeRevision: ThemeStore.shared.themeRevision
+        )
+        guard key != lastRenderKey else { return }
+        lastRenderKey = key
+
         let image = MenuBarImage.make(entries: entries, alert: alert)
         item.button?.image = image
         // The button takes its new width on the next layout pass.
-        DispatchQueue.main.async { [weak self] in self?.realign() }
+        if isOpen {
+            DispatchQueue.main.async { [weak self] in self?.realign() }
+        }
         let labels = entries.map { entry in
             [entry.provider.name, entry.name, "\(Format.remaining(entry.percent)) left", entry.stale ? "(not updated)" : nil]
                 .compactMap { $0 }.joined(separator: " ")

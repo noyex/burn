@@ -208,10 +208,10 @@ struct PopoverView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Animated theme patterns stand still while the panel is closed.
         .environment(\.patternsMoving, visible)
-        // Reads every couple of seconds only while a screen with readings is visible (including
-        // the Theme Studio preview; demo sandboxes pin the monitor so live polling stays off).
-        .onChange(of: visible && readingsShown, initial: true) { _, live in
-            model.system.setLive(live)
+        // Reads only the system metrics visible on the active screen (including the Theme Studio preview;
+        // demo sandboxes pin the monitor so live polling stays off).
+        .onChange(of: visible ? activeSystemMetrics : [], initial: true) { _, metrics in
+            model.system.setLive(!metrics.isEmpty, metrics: metrics)
         }
         .onChange(of: visible) { _, visible in
             // The panel opens on the usage page again, never in settings or the theme picker,
@@ -269,17 +269,40 @@ struct PopoverView: View {
     /// Theme Studio can look at the other appearance without changing the panel's.
     private var previewScheme: ColorScheme { ThemeStore.shared.previewAppearance?.scheme ?? activePanelScheme }
 
-    private var readingsShown: Bool {
-        if showingSettings && !previewShown { return false }
+    private var activeSystemMetrics: SystemMetricMask {
+        if showingSettings && !previewShown { return [] }
         if let layout = model.layout {
             let screen = previewShown ? (studioPreviewScreen ?? layout.displayedScreen) : layout.displayedScreen
-            return screen.kind == .grid && screen.widgets.contains { !$0.hidden && $0.source.domain == .system }
+            guard screen.kind == .grid else { return [] }
+            var mask: SystemMetricMask = []
+            for widget in screen.widgets where !widget.hidden && widget.source.domain == .system {
+                if widget.kind == .resourceOverview { return .all }
+                switch widget.source.targetId {
+                case "cpu": mask.insert(.cpu)
+                case "memory": mask.insert(.memory)
+                case "disk": mask.insert(.disk)
+                case "battery": mask.insert(.battery)
+                case "network": mask.insert(.network)
+                case "apps": mask.insert(.apps)
+                default: return .all
+                }
+            }
+            return mask
         }
         let tab = previewShown ? classicPreviewTab : model.settings.tab
-        return switch tab {
-        case .system: true
-        case .dashboard: !model.settings.dashboardStats.isEmpty
-        case .usage, .shelf: false
+        switch tab {
+        case .system: return .all
+        case .dashboard:
+            var mask: SystemMetricMask = []
+            for stat in model.settings.dashboardStats {
+                switch stat {
+                case .cpu: mask.insert(.cpu)
+                case .memory: mask.insert(.memory)
+                case .disk: mask.insert(.disk)
+                }
+            }
+            return mask
+        case .usage, .shelf: return []
         }
     }
 
@@ -727,9 +750,16 @@ struct PopoverView: View {
 
     private var syncStatus: some View {
         HStack {
-            TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                Text(model.syncing ? "Syncing…" : Format.synced(model.lastSync, now: ctx.date))
-                    .opacity(model.hasUsage ? 1 : 0)
+            Group {
+                if model.popoverVisible {
+                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                        Text(model.syncing ? "Syncing…" : Format.synced(model.lastSync, now: ctx.date))
+                            .opacity(model.hasUsage ? 1 : 0)
+                    }
+                } else {
+                    Text(model.syncing ? "Syncing…" : Format.synced(model.lastSync))
+                        .opacity(model.hasUsage ? 1 : 0)
+                }
             }
             .foregroundStyle(theme.secondary)
             .padding(.leading, 8)

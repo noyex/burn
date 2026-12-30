@@ -345,7 +345,11 @@ private struct AppIcon: View {
     let bundlePath: String?
     let ink: Color
 
-    @MainActor private static var cache: [String: NSImage] = [:]
+    @MainActor private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 64
+        return c
+    }()
 
     var body: some View {
         Group {
@@ -360,9 +364,10 @@ private struct AppIcon: View {
     }
 
     private static func icon(_ path: String) -> NSImage {
-        if let cached = cache[path] { return cached }
+        let key = path as NSString
+        if let cached = cache.object(forKey: key) { return cached }
         let icon = NSWorkspace.shared.icon(forFile: path)
-        cache[path] = icon
+        cache.setObject(icon, forKey: key)
         return icon
     }
 }

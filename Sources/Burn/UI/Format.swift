@@ -3,13 +3,45 @@ import Foundation
 enum Format {
     private static let en = Locale(identifier: "en_US")
 
+    private final class Formatters: @unchecked Sendable {
+        let lock = NSLock()
+        let moneyWhole: NumberFormatter = {
+            let f = NumberFormatter()
+            f.numberStyle = .currency
+            f.currencyCode = "USD"
+            f.locale = en
+            f.maximumFractionDigits = 0
+            f.minimumFractionDigits = 0
+            return f
+        }()
+        let moneyCents: NumberFormatter = {
+            let f = NumberFormatter()
+            f.numberStyle = .currency
+            f.currencyCode = "USD"
+            f.locale = en
+            f.maximumFractionDigits = 2
+            f.minimumFractionDigits = 2
+            return f
+        }()
+        let weekday: DateFormatter = {
+            let f = DateFormatter()
+            f.locale = en
+            f.dateFormat = "EEE"
+            return f
+        }()
+        let dayMonth: DateFormatter = {
+            let f = DateFormatter()
+            f.locale = en
+            f.dateFormat = "d MMM"
+            return f
+        }()
+    }
+
+    private static let cached = Formatters()
+
     static func money(_ v: Double) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .currency
-        f.currencyCode = "USD"
-        f.locale = en
-        f.maximumFractionDigits = v >= 100 ? 0 : 2
-        f.minimumFractionDigits = v >= 100 ? 0 : 2
+        cached.lock.lock(); defer { cached.lock.unlock() }
+        let f = v >= 100 ? cached.moneyWhole : cached.moneyCents
         return f.string(from: v as NSNumber) ?? "$\(Int(v))"
     }
 
@@ -38,9 +70,8 @@ enum Format {
             let h = Int(s / 3600), m = Int(s.truncatingRemainder(dividingBy: 3600) / 60)
             return m == 0 ? "\(h)h" : "\(h)h \(m)m"
         }
-        let f = DateFormatter()
-        f.locale = en
-        f.dateFormat = s < 6 * 86400 ? "EEE" : "d MMM"
+        cached.lock.lock(); defer { cached.lock.unlock() }
+        let f = s < 6 * 86400 ? cached.weekday : cached.dayMonth
         return f.string(from: date)
     }
 

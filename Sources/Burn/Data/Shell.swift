@@ -64,20 +64,56 @@ func runProcessSync(_ path: String, _ args: [String]) -> (status: Int32, stdout:
     return (p.terminationStatus, data)
 }
 
+/// Remembers recently-confirmed Keychain items so `isConnected()` does not spawn `/usr/bin/security`
+/// right before `fetch()` spawns it again to read the secret. Cleared immediately when a read returns nil.
+private final class KeychainPresenceCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var presentUntil: [String: ContinuousClock.Instant] = [:]
+    private let ttl: Duration = .seconds(300)
+
+    private static func key(_ service: String, _ account: String?) -> String {
+        "\(service)\0\(account ?? "")"
+    }
+
+    func isRecentlyPresent(service: String, account: String?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let until = presentUntil[Self.key(service, account)] else { return false }
+        if ContinuousClock.now < until { return true }
+        presentUntil.removeValue(forKey: Self.key(service, account))
+        return false
+    }
+
+    func record(service: String, account: String?, present: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        let k = Self.key(service, account)
+        if present { presentUntil[k] = ContinuousClock.now + ttl }
+        else { presentUntil.removeValue(forKey: k) }
+    }
+}
+
+private let keychainPresence = KeychainPresenceCache()
+
 /// Reads a generic-password keychain item via the `security` CLI. Nil if absent.
 func keychainPassword(service: String, account: String? = nil) async -> String? {
     var args = ["find-generic-password", "-s", service]
     if let account { args += ["-a", account] }
     args.append("-w")
-    guard let r = try? await runProcess("/usr/bin/security", args, timeout: 10), r.status == 0 else { return nil }
+    guard let r = try? await runProcess("/usr/bin/security", args, timeout: 10), r.status == 0 else {
+        keychainPresence.record(service: service, account: account, present: false)
+        return nil
+    }
     let s = String(decoding: r.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    keychainPresence.record(service: service, account: account, present: !s.isEmpty)
     return s.isEmpty ? nil : s
 }
 
 func keychainItemExists(service: String, account: String? = nil) -> Bool {
+    if keychainPresence.isRecentlyPresent(service: service, account: account) { return true }
     var args = ["find-generic-password", "-s", service]
     if let account { args += ["-a", account] }
-    return runProcessSync("/usr/bin/security", args)?.status == 0
+    let exists = runProcessSync("/usr/bin/security", args)?.status == 0
+    keychainPresence.record(service: service, account: account, present: exists)
+    return exists
 }
 
 /// Performs a request with a 15 s timeout and returns status + body.
@@ -89,12 +125,29 @@ func httpData(_ request: URLRequest) async throws -> (status: Int, data: Data) {
     return (http.statusCode, data)
 }
 
+private final class ISODateParserCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private let whole: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    func parse(_ s: String) -> Date? {
+        lock.lock(); defer { lock.unlock() }
+        return fractional.date(from: s) ?? whole.date(from: s)
+    }
+}
+
+private let isoDateParser = ISODateParserCache()
+
 func parseISODate(_ s: String) -> Date? {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)
+    isoDateParser.parse(s)
 }
 
 /// JSON number that may arrive as a number or a numeric string.

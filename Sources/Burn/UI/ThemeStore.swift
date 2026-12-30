@@ -110,7 +110,7 @@ final class ThemeStore {
         previewThemeFile = themeFile
         clearHover()
         closeStudio()
-        images = [:]
+        clearImageCache()
         imageVersion += 1
         appearance = ThemeAppearance(rawValue: defaults.string(forKey: "themeAppearance") ?? "") ?? .system
         favorites = Set(defaults.stringArray(forKey: "themeFavorites") ?? [])
@@ -174,11 +174,34 @@ final class ThemeStore {
 
     /// The menu bar is drawn outside SwiftUI and has to be told.
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Incremented whenever the active `theme` changes, for O(1) cache validation.
+    @ObservationIgnored private(set) var themeRevision: UInt64 = 0
     @ObservationIgnored private var stream: FSEventStreamRef?
-    /// Pictures by file name; nil for one that couldn't be read, so it isn't retried on every draw.
-    @ObservationIgnored private var images: [URL: NSImage?] = [:]
+    /// Bounded cache for decoded theme background pictures, plus a negative-cache set for unreadable files.
+    @ObservationIgnored private let imageCache: NSCache<NSURL, NSImage> = {
+        let c = NSCache<NSURL, NSImage>()
+        c.countLimit = 16
+        c.totalCostLimit = 24 * 1024 * 1024
+        return c
+    }()
+    @ObservationIgnored private var missingImages: Set<URL> = []
+    @ObservationIgnored private var hasCachedImages = false
+    /// Cached parsed theme files keyed by URL and (size, mtime) so FSEvents skips unchanged files.
+    @ObservationIgnored private var parsedEntries: [URL: (stamp: String, entry: Entry)] = [:]
     /// Bumped when the pictures may have changed on disk, so blocks showing one redraw.
     private var imageVersion = 0
+
+    private func clearImageCache() {
+        imageCache.removeAllObjects()
+        missingImages.removeAll()
+        hasCachedImages = false
+    }
+
+    /// Drops decoded theme background images while the panel sits idle in the menu bar.
+    func trimImageCache() {
+        imageCache.removeAllObjects()
+        hasCachedImages = false
+    }
 
     func start() {
         if isIsolated {
@@ -205,10 +228,16 @@ final class ThemeStore {
         _ = imageVersion
         let dir = presentation == nil ? currentDirectory : presentation?.directory
         let url = presentation?.images[file] ?? (dir ?? directory).appendingPathComponent(file)
-        if let cached = images[url] { return cached }
-        let loaded = Self.picture(at: url)
-        images.updateValue(loaded, forKey: url)
-        return loaded
+        if let cached = imageCache.object(forKey: url as NSURL) { return cached }
+        if missingImages.contains(url) { return nil }
+        if let loaded = Self.picture(at: url) {
+            let cost = Int(loaded.size.width * loaded.size.height) * 4
+            imageCache.setObject(loaded, forKey: url as NSURL, cost: max(cost, 1))
+            hasCachedImages = true
+            return loaded
+        }
+        missingImages.insert(url)
+        return nil
     }
 
     /// Name of the theme in use, for Settings.
@@ -263,15 +292,39 @@ final class ThemeStore {
                                    imageExists: { FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent($0).path) })
     }
 
+    private static func fileStamp(_ url: URL) -> String? {
+        var st = stat()
+        guard stat(url.path, &st) == 0 else { return nil }
+        return "\(st.st_size)|\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
+    }
+
     func reload() {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        let families = Set(NSFontManager.shared.availableFontFamilies)
+        var cachedFamilies: Set<String>?
+        func families() -> Set<String> {
+            if let cachedFamilies { return cachedFamilies }
+            let f = Set(NSFontManager.shared.availableFontFamilies)
+            cachedFamilies = f
+            return f
+        }
+        var seenURLs = Set<URL>()
         func list(_ urls: [URL], builtIn: Bool) -> [Entry] {
             urls.filter { $0.pathExtension == "json" }
                 .map { url -> Entry in
+                    seenURLs.insert(url)
                     let id = url.deletingPathExtension().lastPathComponent
-                    let look = Self.loadFile(url, families: families)?.theme
-                    return Entry(id: id, title: look?.name ?? id, builtIn: builtIn, look: look ?? .standard)
+                    if let stamp = Self.fileStamp(url),
+                       let hit = parsedEntries[url],
+                       hit.stamp == stamp,
+                       hit.entry.builtIn == builtIn {
+                        return hit.entry
+                    }
+                    let look = Self.loadFile(url, families: families())?.theme
+                    let entry = Entry(id: id, title: look?.name ?? id, builtIn: builtIn, look: look ?? .standard)
+                    if let stamp = Self.fileStamp(url) {
+                        parsedEntries[url] = (stamp, entry)
+                    }
+                    return entry
                 }
                 .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
@@ -280,6 +333,7 @@ final class ThemeStore {
         let entries = list(shipped, builtIn: true).filter { theme in
             !own.contains { $0.id.caseInsensitiveCompare(theme.id) == .orderedSame }
         } + own
+        parsedEntries = parsedEntries.filter { seenURLs.contains($0.key) }
         var name = (try? String(contentsOf: activeFile, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if name?.hasSuffix(".json") == true { name = name.map { String($0.dropLast(5)) } }
@@ -291,7 +345,7 @@ final class ThemeStore {
         var problems: [String] = []
         var source: URL?
         if let themeFile = previewThemeFile,
-           let loaded = Self.loadFile(themeFile, families: families) {
+           let loaded = Self.loadFile(themeFile, families: families()) {
             // Explicit read-only theme file for isolated preview runs.
             (next, problems) = loaded
             source = themeFile
@@ -299,7 +353,7 @@ final class ThemeStore {
             // A name, never a path out of the themes folder.
             if name.contains("/") || name.hasPrefix(".") {
                 problems = ["active.txt must hold a theme's file name, not a path."]
-            } else if let loaded = Self.loadFile(file(for: name), families: families) {
+            } else if let loaded = Self.loadFile(file(for: name), families: families()) {
                 (next, problems) = loaded
                 source = file(for: name)
             } else {
@@ -311,11 +365,12 @@ final class ThemeStore {
         if issues != problems { issues = problems }
         currentDirectory = source?.deletingLastPathComponent()
         // A picture can change under the same name.
-        if !images.isEmpty {
-            images = [:]
+        if hasCachedImages || !missingImages.isEmpty {
+            clearImageCache()
             imageVersion += 1
         }
         guard next != theme else { return }
+        themeRevision &+= 1
         // A changed file crossfades in, unless the theme or the system turned motion off.
         let calm = next.motion.preset == .none || next.motion.durationScale == 0
             || (next.motion.respectReduceMotion && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)

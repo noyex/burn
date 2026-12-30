@@ -93,17 +93,58 @@ struct CodexLimitsFetcher: LimitsFetcher {
             }
         }
         for (url, _) in files.sorted(by: { $0.1 > $1.1 }).prefix(5) {
-            guard let data = try? Data(contentsOf: url) else { continue }
-            let needle = Data("\"rate_limits\"".utf8)
-            var end = data.endIndex
-            while end > data.startIndex {
-                let lineStart = data[data.startIndex..<end].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
-                let line = data[lineStart..<end]
-                if line.range(of: needle) != nil, let l = parseSnapshot(Data(line)) { return l }
-                if lineStart == data.startIndex { break }
-                end = lineStart - 1
+            if let snapshot = readLatestSnapshotReverse(path: url.path) { return snapshot }
+        }
+        return nil
+    }
+
+    /// Scans a Codex session file backwards in 256 KB chunks so offline fallback never loads a huge log into RAM.
+    private static func readLatestSnapshotReverse(path: String) -> ProviderLimits? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_size > 0 else { return nil }
+
+        let needle = Array("\"rate_limits\"".utf8)
+        let chunkSize = 256 * 1024
+        var offset = Int64(st.st_size)
+        var tail: [UInt8] = []
+        var buf = [UInt8](repeating: 0, count: chunkSize)
+
+        func checkLine(_ bytes: [UInt8]) -> ProviderLimits? {
+            guard bytes.count > needle.count else { return nil }
+            let found = bytes.withUnsafeBytes { raw -> Bool in
+                guard let base = raw.baseAddress else { return false }
+                return memmem(base, raw.count, needle, needle.count) != nil
+            }
+            guard found else { return nil }
+            return autoreleasepool { parseSnapshot(Data(bytes)) }
+        }
+
+        while offset > 0 {
+            let readLen = Int(min(Int64(chunkSize), offset))
+            offset -= Int64(readLen)
+            let got = buf.withUnsafeMutableBytes { raw in
+                pread(fd, raw.baseAddress, readLen, off_t(offset))
+            }
+            guard got > 0 else { break }
+            var combined = Array(buf[0..<Int(got)])
+            if !tail.isEmpty { combined.append(contentsOf: tail); tail.removeAll(keepingCapacity: true) }
+
+            var end = combined.count
+            while end > 0 {
+                if let nl = combined[0..<end].lastIndex(of: 0x0A) {
+                    let lineStart = nl + 1
+                    if lineStart < end, let l = checkLine(Array(combined[lineStart..<end])) { return l }
+                    end = nl
+                } else {
+                    tail = Array(combined[0..<end])
+                    break
+                }
             }
         }
+        if !tail.isEmpty, let l = checkLine(tail) { return l }
         return nil
     }
 

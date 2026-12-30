@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -57,6 +58,8 @@ final class AppModel {
 
     @ObservationIgnored private let db: UsageDatabase?
     @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored private var sleepObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var displayAsleep = false
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
     @ObservationIgnored private let layoutPersistence: LayoutPersistence?
@@ -97,6 +100,7 @@ final class AppModel {
         usage = fixtureUsage?[.all]
         shelf = ShelfStore(settings: settings, directory: shelfDirectory, isolated: isolated)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
+        settings.onShelfCaptureChange = { [weak self] in self?.shelf.updateCapturePolling() }
         proxy.onAccountsChanged = { [weak self] in
             Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
         }
@@ -141,11 +145,13 @@ final class AppModel {
         layout = nil
         settings.classicPanel = true
         shelf.prune()
+        shelf.updateCapturePolling()
     }
 
     func useLayoutPanel() {
         settings.classicPanel = false
         loadLayout()
+        shelf.updateCapturePolling()
     }
 
     /// Re-reads `layout.json`, e.g. after a `.burn` import replaced it. Edits not yet written are
@@ -238,12 +244,36 @@ final class AppModel {
             if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
             if importingUsage { await sync() }
         }
-        schedule(every: 120) { [weak self] in await self?.refreshLimits() }
+        schedule(every: 120) { [weak self] in
+            guard let self, !self.displayAsleep else { return }
+            await self.refreshLimits()
+        }
         if importingUsage {
             // The menu bar only shows limits; opening the panel already syncs if usage is >60s old.
             // Syncing every 30 min in the background keeps logs archived before CLIs prune them at 6x lower cost.
-            schedule(every: 1800) { [weak self] in await self?.sync() }
+            schedule(every: 1800) { [weak self] in
+                guard let self, !self.displayAsleep else { return }
+                await self.sync()
+            }
         }
+        let center = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.displayAsleep = true
+                    self.shelf.setDisplayAsleep(true)
+                }
+            },
+            center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.displayAsleep = false
+                    self.shelf.setDisplayAsleep(false)
+                    Task { await self.refreshLimits(staleAfter: .seconds(60)) }
+                }
+            },
+        ]
         self.checkingUpdates = checkingUpdates
         if checkingUpdates {
             // Same schedule as the Windows app: a minute in, so the first check doesn't compete

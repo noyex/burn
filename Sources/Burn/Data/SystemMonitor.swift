@@ -24,6 +24,7 @@ final class SystemMonitor {
 
     @ObservationIgnored private let sampler = SystemSampler()
     @ObservationIgnored private var liveTask: Task<Void, Never>?
+    @ObservationIgnored private var activeMetrics: SystemMetricMask = []
     @ObservationIgnored private var alertTimer: Timer?
     @ObservationIgnored private var lastSample: Date?
 
@@ -40,22 +41,39 @@ final class SystemMonitor {
         cpuHistory = history
     }
 
-    /// Starts or stops the fast readings behind the System tab.
-    func setLive(_ live: Bool) {
-        guard !pinned, live != (liveTask != nil) else { return }
-        liveTask?.cancel()
-        liveTask = nil
-        guard live else { return }
+    /// Starts or stops the fast readings behind visible system widgets, sampling only requested metrics.
+    func setLive(_ live: Bool, metrics: SystemMetricMask = .all) {
+        let requested: SystemMetricMask = live ? metrics : []
+        guard !pinned else { return }
+        if requested.isEmpty {
+            guard liveTask != nil else { return }
+            liveTask?.cancel()
+            liveTask = nil
+            activeMetrics = []
+            return
+        }
+        if liveTask != nil {
+            activeMetrics = requested
+            return
+        }
+        activeMetrics = requested
         // A gap in the line would read as a drop; start it over after a pause.
         if (lastSample.map { Date.now.timeIntervalSince($0) > 10 }) ?? true { cpuHistory = [] }
         liveTask = Task { [weak self, sampler] in
             await sampler.reset()
             // A quick first pair, so the rates show up right away.
             var delay: Duration = .milliseconds(600)
+            var tick = 0
             while !Task.isCancelled {
-                let snap = await sampler.sample(apps: Self.appCount)
-                guard !Task.isCancelled, let self else { return }
+                guard let self else { return }
+                let mask = self.activeMetrics
+                guard !mask.isEmpty else { return }
+                // Enumerate processes on the first two ticks (for initial rate) and every 2nd tick (~4 s) thereafter.
+                let includeApps = tick < 2 || tick % 2 == 0
+                let snap = await sampler.sample(apps: Self.appCount, metrics: mask, includeApps: includeApps)
+                guard !Task.isCancelled else { return }
                 self.apply(snap)
+                tick += 1
                 try? await Task.sleep(for: delay)
                 delay = .seconds(2)
             }
