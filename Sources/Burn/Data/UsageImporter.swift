@@ -7,6 +7,14 @@ struct ImportProgress: Sendable {
     let total: Int
 }
 
+struct ImportOutcome: Sendable {
+    let parsedFiles: Int
+    let newRows: Int
+    let totalRows: Int
+    /// True whenever at least one row was inserted, updated or deleted in `usage`.
+    let changed: Bool
+}
+
 /// Imports Claude Code / Codex usage from local session logs (and T3 Code's caches) into Burn's own store.
 actor UsageImporter {
     static let shared = UsageImporter()
@@ -34,21 +42,39 @@ actor UsageImporter {
         + " WHERE (" + UsageStore.columns.dropFirst().map { "excluded.\($0) IS NOT usage.\($0)" }.joined(separator: " OR ") + ")"
         + " AND (excluded.origin < usage.origin OR (excluded.origin = usage.origin AND (excluded.source = usage.source"
         + " OR excluded.ts_ms < usage.ts_ms OR (excluded.ts_ms = usage.ts_ms AND excluded.source < usage.source))))"
-    private static let concurrency = 6
+    private static var concurrency: Int { min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)) }
+    private var activeRates: ModelRates?
+    /// Stat-only rate stamp captured immediately BEFORE `activeRates` was loaded, so mid-run file changes
+    /// are never accidentally recorded under the old rate table.
+    private var activeRatesStamp: String?
 
-    func run(progress: @escaping @Sendable (ImportProgress) -> Void) async throws -> (parsedFiles: Int, newRows: Int, totalRows: Int) {
+    private func getRates() async -> ModelRates {
+        if let activeRates { return activeRates }
+        let preStamp = ModelRates.sourceStamp()
+        let loaded = await ModelRates.load()
+        activeRates = loaded
+        activeRatesStamp = preStamp
+        return loaded
+    }
+
+    func run(countRows: Bool = false, progress: @escaping @Sendable (ImportProgress) -> Void) async throws -> ImportOutcome {
+        defer {
+            activeRates = nil
+            activeRatesStamp = nil
+            ModelRates.clearCache()
+        }
         try FileManager.default.createDirectory(atPath: (UsageStore.dbPath as NSString).deletingLastPathComponent,
                                                 withIntermediateDirectories: true)
         let conn = try SQLiteConnection(path: UsageStore.dbPath)
         _ = try conn.scalarText("PRAGMA journal_mode=WAL")
         try conn.exec("PRAGMA synchronous=NORMAL")
         guard try Self.migrate(conn) else {
-            let existing = try conn.scalarInt("SELECT count(*) FROM usage")
-            return (0, 0, existing)
+            let existing = countRows ? try conn.scalarInt("SELECT count(*) FROM usage") : 0
+            return ImportOutcome(parsedFiles: 0, newRows: 0, totalRows: existing, changed: false)
         }
-        let before = try conn.scalarInt("SELECT count(*) FROM usage")
+        let before = countRows ? try conn.scalarInt("SELECT count(*) FROM usage") : 0
+        var usageChanges = 0
 
-        let rates = await ModelRates.load()
         let known = try knownFiles(conn)
         let home = NSHomeDirectory()
         // CLIProxy profiles keep separate transcripts. Use the same row IDs as the default profiles.
@@ -67,111 +93,170 @@ actor UsageImporter {
 
         let upsertStmt = try conn.prepare(Self.upsert)
         let fileStmt = try conn.prepare("INSERT OR REPLACE INTO files VALUES (?,?,?)")
-        let clearStmt = try conn.prepare("DELETE FROM usage WHERE source = ? AND origin = 'log'")
-        defer { sqlite3_finalize(upsertStmt); sqlite3_finalize(fileStmt); sqlite3_finalize(clearStmt) }
+        let existingIdsStmt = try conn.prepare("SELECT id FROM usage WHERE source = ? AND origin = 'log'")
+        let deleteRowStmt = try conn.prepare("DELETE FROM usage WHERE id = ? AND source = ? AND origin = 'log'")
+        let deleteFileStmt = try conn.prepare("DELETE FROM files WHERE path = ?")
+        defer {
+            sqlite3_finalize(upsertStmt)
+            sqlite3_finalize(fileStmt)
+            sqlite3_finalize(existingIdsStmt)
+            sqlite3_finalize(deleteRowStmt)
+            sqlite3_finalize(deleteFileStmt)
+        }
         let batch = Batch(conn)
 
-        // Logs: parsed concurrently, written serially. Raw logs are the source of truth, so a changed file replaces its rows.
+        // Logs: parsed concurrently, written serially using diff-based updates so appending to a large transcript
+        // only inserts new rows instead of deleting and re-indexing the entire file history.
         var parsedFiles = 0
+        var unreadableLogs = Set<String>()
         do {
-        try await withThrowingTaskGroup(of: Parsed.self) { group in
-            var iterator = jobs.makeIterator()
-            func spawn() {
-                guard let job = iterator.next() else { return }
-                group.addTask {
-                    let records: [UsageRecord]? = switch job.kind {
-                    case .claude: try? parseClaudeRecords(path: job.path)
-                    case .codex: try? parseCodexRecords(path: job.path)
-                    case .antigravity: try? AntigravityUsage.parseDatabase(path: job.path)
-                    }
-                    let project = job.kind == .claude ? URL(fileURLWithPath: job.path).deletingLastPathComponent().lastPathComponent : nil
-                    return Parsed(job: job, rows: records.map { makeRows($0, path: job.path, origin: "log", project: project, rates: rates) })
-                }
-            }
-            for _ in 0..<Self.concurrency { spawn() }
-            while let r = try await group.next() {
-                spawn()
-                done += 1
-                if let rows = r.rows {
-                    try batch.open()
-                    bindText(clearStmt, 1, r.job.path)
-                    try conn.run(clearStmt)
-                    for row in rows { try Self.bind(upsertStmt, row); try conn.run(upsertStmt) }
-                    try Self.recordFile(fileStmt, r.job.path, r.job.size, r.job.mtime, conn)
-                    parsedFiles += 1
-                    try batch.fileDone()
-                }
-                progress(ImportProgress(done: done, total: total))
-            }
-        }
-        try batch.commit()
-
-        // T3 caches, newest format first. They only contribute transcripts that are gone from disk (T3 does the same
-        // for retained history), and never override log rows. Their rows depend only on the cache files and on which
-        // log paths exist, so nothing is re-read when neither changed and no log was (re)parsed.
-        var covered = Set(all.map(\.path))
-        let cacheSig = Self.digest(
-            ["t3-cache-v\(maxT3CacheVersion)"]
-            + caches.map { "\($0.path)|\($0.size)|\($0.mtime)" }
-            + ["--"]
-            + covered.sorted()
-        )
-        if jobs.isEmpty, try conn.scalarText("SELECT value FROM meta WHERE key='cache_sig'") == cacheSig {
-            done += caches.count
-            progress(ImportProgress(done: done, total: total))
-        } else {
-        try conn.exec("BEGIN")
-        for c in caches {
-            if let files = try? parseT3Cache(path: c.path) {
-                for f in files where !covered.contains(f.path) {
-                    let project = f.provider == "claude" ? URL(fileURLWithPath: f.path).deletingLastPathComponent().lastPathComponent : nil
-                    for row in makeRows(f.records, path: f.path, origin: "t3-cache", project: project, rates: rates) {
-                        try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
-                    }
-                }
-                // A path seen in a newer cache is not taken again from an older one.
-                covered.formUnion(files.map(\.path))
-                parsedFiles += 1
-            }
-            done += 1
-            progress(ImportProgress(done: done, total: total))
-        }
-        try conn.exec("INSERT OR REPLACE INTO meta VALUES ('cache_sig', '\(cacheSig)')")
-        try conn.exec("COMMIT")
-        }
-        if let cursorCache {
-            let sig = Self.digest(["\(cursorCache.path)|\(cursorCache.size)|\(cursorCache.mtime)"])
-            if try conn.scalarText("SELECT value FROM meta WHERE key='cursor_cache_sig'") != sig {
-                try conn.exec("BEGIN")
-                if let batches = try? CursorUsage.parseT3AccountCache(path: cursorCache.path) {
-                    for b in batches {
-                        let src = "cursor-account:\(b.accountKey)"
-                        for row in makeRows(b.records, path: src, origin: "t3-cache", project: nil, rates: rates) {
-                            try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
+            if !jobs.isEmpty {
+                let rates = await getRates()
+                try await withThrowingTaskGroup(of: Parsed.self) { group in
+                    var iterator = jobs.makeIterator()
+                    func spawn() {
+                        guard let job = iterator.next() else { return }
+                        group.addTask {
+                            let records: [UsageRecord]? = switch job.kind {
+                            case .claude: try? parseClaudeRecords(path: job.path)
+                            case .codex: try? parseCodexRecords(path: job.path)
+                            case .antigravity: try? AntigravityUsage.parseDatabase(path: job.path)
+                            }
+                            let project = job.kind == .claude ? URL(fileURLWithPath: job.path).deletingLastPathComponent().lastPathComponent : nil
+                            return Parsed(job: job, rows: records.map { makeRows($0, path: job.path, origin: "log", project: project, rates: rates) })
                         }
                     }
-                    parsedFiles += 1
+                    for _ in 0..<Self.concurrency { spawn() }
+                    while let r = try await group.next() {
+                        spawn()
+                        done += 1
+                        if let rows = r.rows {
+                            try batch.open()
+                            let changesBefore = conn.totalChanges
+                            var existingIds = Set<String>()
+                            bindText(existingIdsStmt, 1, r.job.path)
+                            while sqlite3_step(existingIdsStmt) == SQLITE_ROW {
+                                if let c = sqlite3_column_text(existingIdsStmt, 0) {
+                                    existingIds.insert(String(cString: c))
+                                }
+                            }
+                            sqlite3_reset(existingIdsStmt)
+
+                            for row in rows {
+                                existingIds.remove(row.id)
+                                try Self.bind(upsertStmt, row)
+                                try conn.run(upsertStmt)
+                            }
+                            if !existingIds.isEmpty {
+                                // Keep the retry marker durable if the app exits before the cache pass.
+                                try conn.exec("DELETE FROM meta WHERE key='cache_files_sig'")
+                            }
+                            for vanished in existingIds {
+                                bindText(deleteRowStmt, 1, vanished)
+                                bindText(deleteRowStmt, 2, r.job.path)
+                                try conn.run(deleteRowStmt)
+                            }
+                            usageChanges += conn.totalChanges - changesBefore
+                            try Self.recordFile(fileStmt, r.job.path, r.job.size, r.job.mtime, conn)
+                            parsedFiles += 1
+                            try batch.fileDone()
+                        } else {
+                            unreadableLogs.insert(r.job.path)
+                        }
+                        progress(ImportProgress(done: done, total: total))
+                    }
                 }
-                let metaStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)")
-                defer { sqlite3_finalize(metaStmt) }
-                bindText(metaStmt, 1, sig)
-                try conn.run(metaStmt)
+                try batch.commit()
+            }
+
+            // T3 caches, newest format first. They only contribute transcripts missing from disk and never override
+            // log rows. Skip them whenever the cache files themselves did not change, no previously tracked log
+            // disappeared from disk, and no log row was removed (which could uncover a fallback cache row).
+            var covered = Set(all.map(\.path))
+            let deletedPaths = known.keys.filter { !covered.contains($0) }
+            // Failed reads have no files entry to report a later disappearance.
+            let cacheFilesSig = Self.digest(
+                ["t3-cache-v\(maxT3CacheVersion)"]
+                + caches.map { "\($0.path)|\($0.size)|\($0.mtime)" }
+                + unreadableLogs.sorted()
+            )
+            let savedCacheSig = try conn.scalarText("SELECT value FROM meta WHERE key='cache_files_sig'")
+            if deletedPaths.isEmpty, savedCacheSig == cacheFilesSig {
+                done += caches.count
+                progress(ImportProgress(done: done, total: total))
+            } else {
+                let rates = caches.isEmpty ? nil : await getRates()
+                try conn.exec("BEGIN")
+                let changesBefore = conn.totalChanges
+                var complete = true
+                for c in caches {
+                    if let rates, let files = try? parseT3Cache(path: c.path, excluding: covered) {
+                        for f in files {
+                            let project = f.provider == "claude" ? URL(fileURLWithPath: f.path).deletingLastPathComponent().lastPathComponent : nil
+                            for row in makeRows(f.records, path: f.path, origin: "t3-cache", project: project, rates: rates) {
+                                try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
+                            }
+                        }
+                        // A path seen in a newer cache is not taken again from an older one.
+                        covered.formUnion(files.map(\.path))
+                        parsedFiles += 1
+                    } else {
+                        complete = false
+                    }
+                    done += 1
+                    progress(ImportProgress(done: done, total: total))
+                }
+                usageChanges += conn.totalChanges - changesBefore
+                for path in deletedPaths {
+                    bindText(deleteFileStmt, 1, path)
+                    try conn.run(deleteFileStmt)
+                }
+                let sigStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('cache_files_sig', ?)")
+                defer { sqlite3_finalize(sigStmt) }
+                bindText(sigStmt, 1, complete ? cacheFilesSig : "")
+                try conn.run(sigStmt)
                 try conn.exec("COMMIT")
             }
-            done += 1
-            progress(ImportProgress(done: done, total: total))
-        }
+
+            if let cursorCache {
+                let sig = Self.digest(["\(cursorCache.path)|\(cursorCache.size)|\(cursorCache.mtime)"])
+                if try conn.scalarText("SELECT value FROM meta WHERE key='cursor_cache_sig'") != sig {
+                    let rates = await getRates()
+                    try conn.exec("BEGIN")
+                    let changesBefore = conn.totalChanges
+                    let parsed = try? CursorUsage.parseT3AccountCache(path: cursorCache.path)
+                    if let batches = parsed {
+                        for b in batches {
+                            let src = "cursor-account:\(b.accountKey)"
+                            for row in makeRows(b.records, path: src, origin: "t3-cache", project: nil, rates: rates) {
+                                try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
+                            }
+                        }
+                        parsedFiles += 1
+                    }
+                    usageChanges += conn.totalChanges - changesBefore
+                    let metaStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)")
+                    defer { sqlite3_finalize(metaStmt) }
+                    bindText(metaStmt, 1, parsed == nil ? "" : sig)
+                    try conn.run(metaStmt)
+                    try conn.exec("COMMIT")
+                }
+                done += 1
+                progress(ImportProgress(done: done, total: total))
+            }
         } catch {
             try? conn.exec("ROLLBACK")   // no-op error when no transaction is open
             throw error
         }
 
-        try await importCursorAPI(conn, rates: rates, upsertStmt: upsertStmt)
-        try resolveTiers(conn, rates)
-        try reprice(conn, rates)
-        let after = try conn.scalarInt("SELECT count(*) FROM usage")
-        _ = try? conn.scalarText("PRAGMA wal_checkpoint(PASSIVE)")
-        return (parsedFiles, after - before, after)
+        usageChanges += try await importCursorAPI(conn, upsertStmt: upsertStmt)
+        usageChanges += try await resolveTiers(conn)
+        usageChanges += try await reprice(conn)
+        let after = countRows ? try conn.scalarInt("SELECT count(*) FROM usage") : 0
+        if usageChanges > 0 {
+            _ = try? conn.scalarText("PRAGMA wal_checkpoint(PASSIVE)")
+        }
+        return ImportOutcome(parsedFiles: parsedFiles, newRows: after - before, totalRows: after, changed: usageChanges > 0)
     }
 
     // MARK: - Steps
@@ -195,7 +280,7 @@ actor UsageImporter {
                 if current == "3" || current == "4" {
                     try conn.exec("DELETE FROM usage WHERE provider = 'antigravity'")
                 }
-                try conn.exec("DELETE FROM files; DELETE FROM meta WHERE key IN ('cache_sig', 'rates_hash')")
+                try conn.exec("DELETE FROM files; DELETE FROM meta WHERE key IN ('cache_sig', 'cache_files_sig', 'rates_hash', 'rates_stamp')")
                 try conn.exec("INSERT OR REPLACE INTO meta VALUES ('schema_version', '\(UsageStore.schemaVersion)')")
                 try conn.exec("COMMIT")
             } catch {
@@ -220,8 +305,8 @@ actor UsageImporter {
 
     /// Incrementally syncs Cursor billed usage events from Cursor's DashboardService API.
     /// Failures are logged and ignored so offline or signed-out states never break local log imports.
-    private func importCursorAPI(_ conn: SQLiteConnection, rates: ModelRates, upsertStmt: OpaquePointer) async throws {
-        guard let token = await CursorUsage.resolveAccessToken() else { return }
+    private func importCursorAPI(_ conn: SQLiteConnection, upsertStmt: OpaquePointer) async throws -> Int {
+        guard let token = await CursorUsage.resolveAccessToken() else { return 0 }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let savedAccount = try conn.scalarText("SELECT value FROM meta WHERE key='cursor_sync_account'")
         let savedUntil = try conn.scalarText("SELECT value FROM meta WHERE key='cursor_sync_until_ms'").flatMap(Int64.init)
@@ -229,7 +314,7 @@ actor UsageImporter {
         let jwtAccount = CursorUsage.accountKey(fromJWT: token)
 
         if let jwtAccount, savedAccount == jwtAccount, let savedAt, nowMs - savedAt < CursorUsage.minRefreshIntervalMs {
-            return
+            return 0
         }
         let sameAccount = jwtAccount == nil ? (savedAccount != nil) : (savedAccount == jwtAccount)
         var sinceMs: Int64 = sameAccount ? min(nowMs, max(0, (savedUntil ?? 0) - CursorUsage.overlapMs)) : 0
@@ -245,24 +330,39 @@ actor UsageImporter {
             }
         } catch {
             NSLog("Burn: cursor usage sync failed: \(error)")
-            return
+            return 0
         }
 
+        let rates = await getRates()
         let source = "cursor-account:\(batch.accountKey)"
-        let clearCursor = try conn.prepare("DELETE FROM usage WHERE source = ? AND origin = 'api' AND ts_ms >= ? AND ts_ms <= ?")
+        let existingStmt = try conn.prepare("SELECT id FROM usage WHERE source = ? AND origin = 'api' AND ts_ms >= ? AND ts_ms <= ?")
+        let deleteRow = try conn.prepare("DELETE FROM usage WHERE id = ? AND source = ? AND origin = 'api'")
         let metaStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)")
-        defer { sqlite3_finalize(clearCursor); sqlite3_finalize(metaStmt) }
+        defer { sqlite3_finalize(existingStmt); sqlite3_finalize(deleteRow); sqlite3_finalize(metaStmt) }
 
         try conn.exec("BEGIN")
         do {
-            bindText(clearCursor, 1, source)
-            sqlite3_bind_int64(clearCursor, 2, sinceMs)
-            sqlite3_bind_int64(clearCursor, 3, nowMs)
-            try conn.run(clearCursor)
+            let changesBefore = conn.totalChanges
+            var existingIds = Set<String>()
+            bindText(existingStmt, 1, source)
+            sqlite3_bind_int64(existingStmt, 2, sinceMs)
+            sqlite3_bind_int64(existingStmt, 3, nowMs)
+            while sqlite3_step(existingStmt) == SQLITE_ROW {
+                if let c = sqlite3_column_text(existingStmt, 0) { existingIds.insert(String(cString: c)) }
+            }
+            sqlite3_reset(existingStmt)
 
+            var newIds = Set<String>(minimumCapacity: batch.records.count)
             for row in makeRows(batch.records, path: source, origin: "api", project: nil, rates: rates) {
+                newIds.insert(row.id)
                 try Self.bind(upsertStmt, row); try conn.run(upsertStmt)
             }
+            for vanished in existingIds where !newIds.contains(vanished) {
+                bindText(deleteRow, 1, vanished)
+                bindText(deleteRow, 2, source)
+                try conn.run(deleteRow)
+            }
+            let delta = conn.totalChanges - changesBefore
 
             for (k, v) in [
                 ("cursor_sync_account", batch.accountKey),
@@ -273,6 +373,7 @@ actor UsageImporter {
                 try conn.run(metaStmt)
             }
             try conn.exec("COMMIT")
+            return delta
         } catch {
             try? conn.exec("ROLLBACK")
             throw error
@@ -280,10 +381,24 @@ actor UsageImporter {
     }
 
     /// Fills in the speed of Codex turns that carry no `thread_settings_applied`, from T3's database.
-    private func resolveTiers(_ conn: SQLiteConnection, _ rates: ModelRates) throws {
+    private func resolveTiers(_ conn: SQLiteConnection) async throws -> Int {
+        // Covering scan on `usage_pending_tier` avoids touching the main table when nothing changed.
+        let idQuery = try conn.prepare("SELECT id FROM usage WHERE tier_turn IS NOT NULL AND session_id IS NOT NULL ORDER BY id")
+        var pendingIds: [String] = []
+        while sqlite3_step(idQuery) == SQLITE_ROW {
+            if let c = sqlite3_column_text(idQuery, 0) { pendingIds.append(String(cString: c)) }
+        }
+        sqlite3_finalize(idQuery)
+        guard !pendingIds.isEmpty else { return 0 }
+
+        let dbStamp = CodexTierResolver.dbStamp()
+        let currentSig = Self.digest([dbStamp] + pendingIds)
+        if try conn.scalarText("SELECT value FROM meta WHERE key='tier_sig'") == currentSig { return 0 }
+
         let find = try conn.prepare("SELECT id, session_id, tier_turn, model, rate_model, input, cache_read, cache_write, cache_write_1h, output, reported_cost FROM usage WHERE tier_turn IS NOT NULL AND session_id IS NOT NULL")
         struct Pending { let id, session, turn, model: String; let rateModel: String?; let t: [Int64]; let reported: Double? }
         var pending: [Pending] = []
+        pending.reserveCapacity(pendingIds.count)
         while sqlite3_step(find) == SQLITE_ROW {
             func t(_ i: Int32) -> String? { sqlite3_column_text(find, i).map { String(cString: $0) } }
             pending.append(Pending(id: t(0)!, session: t(1)!, turn: t(2)!, model: t(3) ?? "", rateModel: t(4),
@@ -291,23 +406,19 @@ actor UsageImporter {
                                    reported: sqlite3_column_type(find, 10) == SQLITE_NULL ? nil : sqlite3_column_double(find, 10)))
         }
         sqlite3_finalize(find)
-        guard !pending.isEmpty else { return }
-        // Only ask T3 again when its database changed or the set of unresolved rows did.
-        func signature(_ rows: [Pending]) -> String {
-            Self.digest([CodexTierResolver.dbStamp()] + rows.map(\.id).sorted())
-        }
-        if try conn.scalarText("SELECT value FROM meta WHERE key='tier_sig'") == signature(pending) { return }
         let resolved = CodexTierResolver.resolve(Set(pending.map { CodexTierResolver.Request(session: $0.session, turn: $0.turn, model: $0.model) }).sorted { $0.turn < $1.turn })
         let remaining = pending.filter { resolved[CodexTierResolver.Request(session: $0.session, turn: $0.turn, model: $0.model)] == nil }
-        let sig = signature(remaining)
+        let sig = Self.digest([dbStamp] + remaining.map(\.id).sorted())
         guard !resolved.isEmpty else {
             try conn.exec("INSERT OR REPLACE INTO meta VALUES ('tier_sig', '\(sig)')")
-            return
+            return 0
         }
+        let rates = await getRates()
         let update = try conn.prepare("UPDATE usage SET speed=?, tier_turn=NULL, cost_usd=? WHERE id=?")
         defer { sqlite3_finalize(update) }
         try conn.exec("BEGIN")
         do {
+            let changesBefore = conn.totalChanges
             for p in pending {
                 guard let speed = resolved[CodexTierResolver.Request(session: p.session, turn: p.turn, model: p.model)] else { continue }
                 let cost = rates.cost(model: p.model, rateModel: p.rateModel, speed: speed, uncached: p.t[0], cached: p.t[1],
@@ -315,8 +426,10 @@ actor UsageImporter {
                 bindText(update, 1, speed.rawValue); sqlite3_bind_double(update, 2, cost); bindText(update, 3, p.id)
                 try conn.run(update)
             }
+            let delta = conn.totalChanges - changesBefore
             try conn.exec("INSERT OR REPLACE INTO meta VALUES ('tier_sig', '\(sig)')")
             try conn.exec("COMMIT")
+            return delta
         } catch {
             try? conn.exec("ROLLBACK")
             throw error
@@ -324,13 +437,30 @@ actor UsageImporter {
     }
 
     /// Recomputes every stored cost when the rate table (or T3's price overrides) changed since the last import.
-    private func reprice(_ conn: SQLiteConnection, _ rates: ModelRates) throws {
-        if try conn.scalarText("SELECT value FROM meta WHERE key='rates_hash'") == rates.hash { return }
+    private func reprice(_ conn: SQLiteConnection) async throws -> Int {
+        // Check stamp only when rates weren't already loaded earlier in this run.
+        let currentStamp = activeRates == nil ? ModelRates.sourceStamp() : activeRatesStamp
+        let storedHash = try conn.scalarText("SELECT value FROM meta WHERE key='rates_hash'")
+        if activeRates == nil, let currentStamp, let storedHash,
+           try conn.scalarText("SELECT value FROM meta WHERE key='rates_stamp'") == "\(currentStamp)|\(storedHash)" {
+            return 0
+        }
+        let rates = await getRates()
+        let preLoadStamp = activeRatesStamp
+        if storedHash == rates.hash {
+            if let preLoadStamp {
+                let s = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)")
+                defer { sqlite3_finalize(s) }
+                bindText(s, 1, "\(preLoadStamp)|\(rates.hash)")
+                try conn.run(s)
+            }
+            return 0
+        }
         // An unusable table (offline, no cache) must not zero out costs that were priced earlier. Rows imported now
         // are unpriced, so forget the stored hash: the next run with real rates re-prices everything.
         if rates.table.isEmpty {
-            try conn.exec("DELETE FROM meta WHERE key='rates_hash'")
-            return
+            try conn.exec("DELETE FROM meta WHERE key IN ('rates_hash', 'rates_stamp')")
+            return 0
         }
         let find = try conn.prepare("SELECT id, model, rate_model, speed, input, cache_read, cache_write, cache_write_1h, output, reported_cost, cost_usd FROM usage")
         let update = try conn.prepare("UPDATE usage SET cost_usd=? WHERE id=?")
@@ -349,12 +479,23 @@ actor UsageImporter {
         sqlite3_finalize(find)
         try conn.exec("BEGIN")
         do {
+            let changesBefore = conn.totalChanges
             for (id, cost) in changes {
                 sqlite3_bind_double(update, 1, cost); bindText(update, 2, id)
                 try conn.run(update)
             }
+            let delta = conn.totalChanges - changesBefore
             try conn.exec("INSERT OR REPLACE INTO meta VALUES ('rates_hash', '\(rates.hash)')")
+            if let preLoadStamp {
+                let s = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('rates_stamp', ?)")
+                defer { sqlite3_finalize(s) }
+                bindText(s, 1, "\(preLoadStamp)|\(rates.hash)")
+                try conn.run(s)
+            } else {
+                try conn.exec("DELETE FROM meta WHERE key='rates_stamp'")
+            }
             try conn.exec("COMMIT")
+            return delta
         } catch {
             try? conn.exec("ROLLBACK")
             throw error

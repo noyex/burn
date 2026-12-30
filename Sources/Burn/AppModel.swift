@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -57,10 +58,15 @@ final class AppModel {
 
     @ObservationIgnored private let db: UsageDatabase?
     @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored private var sleepObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var displayAsleep = false
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
     @ObservationIgnored private let layoutPersistence: LayoutPersistence?
-    @ObservationIgnored private var layoutUsageTask: Task<Void, Never>?
+    @ObservationIgnored private var usageReadGeneration = 0
+    /// Calendar hour + timezone identifier of the last loaded usage summary, so unchanged syncs
+    /// skip rebuilding summaries unless a day/hour or timezone boundary passed.
+    @ObservationIgnored private var usageBucketKey: String?
     private(set) var layoutUsage: [Period: UsageSummary] = [:]
     let fixtureMode: Bool
 
@@ -79,14 +85,14 @@ final class AppModel {
     init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
          persistence: LayoutPersistence? = nil,
          system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
-         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false) {
+         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false, usageDatabase: UsageDatabase? = nil) {
         self.accounts = accounts
         self.settings = settings
         let proxy = proxy ?? CLIProxyController(environment: .offline)
         self.proxy = proxy
         self.system = system
         self.isIsolated = isolated
-        db = isolated ? nil : UsageDatabase()
+        db = isolated ? nil : (usageDatabase ?? UsageDatabase())
         self.updater = Updater(disabled: isolated)
         layoutPersistence = persistence
         fixtureMode = fixtureUsage != nil
@@ -94,6 +100,7 @@ final class AppModel {
         usage = fixtureUsage?[.all]
         shelf = ShelfStore(settings: settings, directory: shelfDirectory, isolated: isolated)
         shelf.layoutPolicy = { [weak self] in self?.activeShelfSemantics }
+        settings.onShelfCaptureChange = { [weak self] in self?.shelf.updateCapturePolling() }
         proxy.onAccountsChanged = { [weak self] in
             Task { await self?.refreshLimits(sourceIDs: [CLIProxyAccounts.sourceID]) }
         }
@@ -117,7 +124,7 @@ final class AppModel {
         model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
         layout = model
         hasSavedLayout = true
-        if loadingUsage, !fixtureMode { Task { await loadLayoutUsage() } }
+        if loadingUsage, !fixtureMode { Task { await loadUsage() } }
     }
 
     /// The "Edit layout" entry of the classic panel: converts it to a layout once, then edits it.
@@ -136,13 +143,16 @@ final class AppModel {
             layout.endEditing()
         }
         layout = nil
+        if !fixtureMode { layoutUsage = [:] }
         settings.classicPanel = true
         shelf.prune()
+        shelf.updateCapturePolling()
     }
 
     func useLayoutPanel() {
         settings.classicPanel = false
         loadLayout()
+        shelf.updateCapturePolling()
     }
 
     /// Re-reads `layout.json`, e.g. after a `.burn` import replaced it. Edits not yet written are
@@ -191,6 +201,7 @@ final class AppModel {
             settings.shelfCaptureEnabled = localShelfPolicy.captureEnabled
         }
         layout?.showProfile(profileId)
+        shelf.updateCapturePolling()
     }
 
     /// Lets later features (proxy, imports) add sources and library entries to the editor.
@@ -225,6 +236,7 @@ final class AppModel {
     func start(capturingClipboard: Bool = true, checkingUpdates: Bool = true, importingUsage: Bool = true) {
         guard !isIsolated else { return }
         shelf.start(capturing: capturingClipboard)
+        observeShelfCapture()
         system.onAlertChange = { [weak self] in self?.onMenuBarChange?() }
         system.watchAlerts(settings.resourceAlerts)
         self.importingUsage = importingUsage
@@ -232,13 +244,39 @@ final class AppModel {
         // Looks for a local CLIProxyAPI without a key; once connected it refreshes its accounts.
         Task { await proxy.refresh() }
         Task {
-            if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
+            await loadUsage()
             if importingUsage { await sync() }
         }
-        schedule(every: 120) { [weak self] in await self?.refreshLimits() }
-        if importingUsage {
-            schedule(every: 300) { [weak self] in await self?.sync() }
+        schedule(every: 120) { [weak self] in
+            guard let self, !self.displayAsleep else { return }
+            await self.refreshLimits()
         }
+        if importingUsage {
+            // The menu bar only shows limits; opening the panel already syncs if usage is >60s old.
+            // Syncing every 30 min in the background keeps logs archived before CLIs prune them at 6x lower cost.
+            schedule(every: 1800) { [weak self] in
+                guard let self, !self.displayAsleep else { return }
+                await self.sync()
+            }
+        }
+        let center = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.displayAsleep = true
+                    self.shelf.setDisplayAsleep(true)
+                }
+            },
+            center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.displayAsleep = false
+                    self.shelf.setDisplayAsleep(false)
+                    Task { await self.refreshLimits(staleAfter: .seconds(60)) }
+                }
+            },
+        ]
         self.checkingUpdates = checkingUpdates
         if checkingUpdates {
             // Same schedule as the Windows app: a minute in, so the first check doesn't compete
@@ -388,65 +426,73 @@ final class AppModel {
     private func sync() async {
         guard !syncing, !fixtureMode, !isIsolated else { return }
         syncing = true
+        var changed = true
+        let throttle = ProgressThrottle()
         do {
-            _ = try await UsageImporter.shared.run { [weak self] p in
+            let outcome = try await UsageImporter.shared.run { [weak self] p in
                 guard p.total > 0 else { return }
                 let pct = p.done * 100 / p.total
+                guard throttle.shouldPublish(pct) else { return }
                 Task { @MainActor in
                     // Hops can land after sync() finished; ignore them then.
                     if let self, self.syncing, self.importPercent != pct { self.importPercent = pct }
                 }
             }
+            changed = outcome.changed
             lastSync = .now
         } catch {
             NSLog("Burn: import failed: \(error)")
         }
         syncing = false
         importPercent = nil
-        if layout == nil { await loadUsage() }
-        else { await loadLayoutUsage() }
+        let currentKey = Self.calendarBucketKey()
+        let needsReload = changed || usage == nil || usageError != nil || usageBucketKey != currentKey
+            || (layout != nil && layoutUsage.count < Period.allCases.count)
+        guard needsReload else { return }
+        await loadUsage()
     }
 
-    private func loadLayoutUsage() async {
-        guard !fixtureMode, let db else { return }
-        if let layoutUsageTask {
-            await layoutUsageTask.value
-            return
-        }
-        let task = Task {
-            let result = await Task.detached {
-                Result {
-                    let now = Date.now
-                    let summaries = try Period.allCases.map { ($0, try db.summary(for: $0, now: now)) }
-                    return (Dictionary(uniqueKeysWithValues: summaries), try db.hasAnyUsage())
-                }
-            }.value
-            switch result {
-            case .success(let (summaries, hasUsage)):
-                self.hasUsage = hasUsage
-                layoutUsage = summaries
-                usage = summaries[period]
-                usageError = nil
-            case .failure(let error):
-                usageError = error.localizedDescription
+    /// Re-arms observation whenever layout or profile shelf capture settings change so clipboard polling
+    /// restarts immediately without waiting for sleep/wake or panel mode switches.
+    private func observeShelfCapture() {
+        withObservationTracking {
+            _ = activeShelfSemantics?.captureEnabled
+            _ = settings.shelfCaptureEnabled
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.shelf.updateCapturePolling()
+                self.observeShelfCapture()
             }
         }
-        layoutUsageTask = task
-        await task.value
-        layoutUsageTask = nil
     }
 
-    private func loadUsage() async {
+    private static func calendarBucketKey(now: Date = .now) -> String {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month, .day, .hour], from: now)
+        return "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)-\(comps.hour ?? 0)|\(cal.timeZone.identifier)"
+    }
+
+    func loadUsage() async {
         guard !fixtureMode, let db else { return }
-        let period = period
-        let (result, any) = await Task.detached {
-            (Result { try db.summary(for: period) }, (try? db.hasAnyUsage()) ?? false)
+        // A post-import read must supersede any scan that began before the last commit.
+        usageReadGeneration &+= 1
+        let generation = usageReadGeneration
+        let periods = layout == nil ? [period] : Period.allCases
+        let bucketKey = Self.calendarBucketKey()
+        let result = await Task.detached {
+            Result { try db.summaries(for: periods, now: .now) }
         }.value
-        hasUsage = any
-        guard period == self.period else { return }
+        guard generation == usageReadGeneration, periods.contains(period) else { return }
         switch result {
-        case .success(let s): usage = s; usageError = nil
-        case .failure(let e): usageError = e.localizedDescription
+        case .success(let (summaries, any)):
+            hasUsage = any
+            if layout != nil, periods.count == Period.allCases.count { layoutUsage = summaries }
+            usage = summaries[period]
+            usageError = nil
+            usageBucketKey = bucketKey
+        case .failure(let e):
+            usageError = e.localizedDescription
         }
     }
 
@@ -455,5 +501,24 @@ final class AppModel {
         t.tolerance = seconds * 0.1
         RunLoop.main.add(t, forMode: .common)
         timers.append(t)
+    }
+}
+
+/// Coalesces import progress callbacks before hopping to the main actor.
+private final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastPercent = -1
+    private var lastSent: ContinuousClock.Instant?
+
+    func shouldPublish(_ percent: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard percent != lastPercent else { return false }
+        let now = ContinuousClock.now
+        if percent < 100, let last = lastSent, last.duration(to: now) < .milliseconds(200) {
+            return false
+        }
+        lastPercent = percent
+        lastSent = now
+        return true
     }
 }

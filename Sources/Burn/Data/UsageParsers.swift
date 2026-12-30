@@ -118,28 +118,76 @@ private func int(_ v: Any?) -> Int64 { num(v).flatMap(toInt64) ?? 0 }
 private func str(_ v: Any?) -> String? { v as? String }
 private func timestamp(_ v: Any?) -> Int64? { (v as? String).flatMap(isoToMs) }
 
-/// Calls `body` with the JSON object of every line that contains at least one needle.
-private func scanLines(_ data: Data, needles: [String], _ body: ([String: Any]) -> Void) {
+/// Streams a JSONL file in fixed-size chunks and calls `body` with the JSON object of every matching line.
+/// Bounds peak memory on large transcripts and drains ObjC autorelease objects per parsed line.
+private func scanFile(path: String, needles: [String], _ body: ([String: Any]) -> Void) throws {
+    let fd = open(path, O_RDONLY)
+    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    defer { close(fd) }
+    _ = fcntl(fd, F_RDAHEAD, 1)
+
     let pats = needles.map { Array($0.utf8) }
-    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-        guard let base = raw.baseAddress else { return }
-        let n = raw.count
-        var pos = 0
-        while pos < n {
-            let p = base + pos
-            let end = memchr(p, 10, n - pos).map { base.distance(to: UnsafeRawPointer($0)) } ?? n
-            let len = end - pos
-            if len > 2, pats.contains(where: { memmem(p, len, $0, $0.count) != nil }) {
-                let line = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: p), count: len, deallocator: .none)
-                if let d = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] { body(d) }
+    let chunkSize = 256 * 1024
+    var chunk = [UInt8](repeating: 0, count: chunkSize)
+    var carry: [UInt8] = []
+
+    func processLine(_ ptr: UnsafeRawPointer, _ len: Int) {
+        guard len > 2, pats.contains(where: { memmem(ptr, len, $0, $0.count) != nil }) else { return }
+        autoreleasepool {
+            let line = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: len, deallocator: .none)
+            if let d = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] { body(d) }
+        }
+    }
+
+    while true {
+        let n = chunk.withUnsafeMutableBytes { buf in
+            Darwin.read(fd, buf.baseAddress, chunkSize)
+        }
+        if n < 0 {
+            if errno == EINTR { continue }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        if n == 0 { break }
+
+        chunk.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var pos = 0
+            if !carry.isEmpty {
+                if let nl = memchr(base, 10, n) {
+                    let prefixLen = base.distance(to: UnsafeRawPointer(nl))
+                    carry.append(contentsOf: raw.prefix(prefixLen))
+                    carry.withUnsafeBytes { cRaw in
+                        if let cBase = cRaw.baseAddress { processLine(cBase, cRaw.count) }
+                    }
+                    carry.removeAll(keepingCapacity: carry.capacity <= chunkSize)
+                    pos = prefixLen + 1
+                } else {
+                    carry.append(contentsOf: raw.prefix(n))
+                    return
+                }
             }
-            pos = end + 1
+            while pos < n {
+                let p = base + pos
+                if let nl = memchr(p, 10, n - pos) {
+                    let end = base.distance(to: UnsafeRawPointer(nl))
+                    processLine(p, end - pos)
+                    pos = end + 1
+                } else {
+                    carry.append(contentsOf: raw[pos..<n])
+                    break
+                }
+            }
+        }
+    }
+    if !carry.isEmpty {
+        carry.withUnsafeBytes { cRaw in
+            if let cBase = cRaw.baseAddress { processLine(cBase, cRaw.count) }
         }
     }
 }
 
 private func readFile(_ path: String) throws -> Data {
-    try Data(contentsOf: URL(fileURLWithPath: path), options: [])
+    try Data(contentsOf: URL(fileURLWithPath: path), options: [.mappedIfSafe])
 }
 
 // MARK: - Claude
@@ -195,7 +243,7 @@ private func claudeRecords(_ d: [String: Any]) -> [UsageRecord] {
 /// Records of one Claude transcript, in file order, repeats of a `dedupeKey` merged by max token counts (like T3's `mergeUsageCopies`).
 func parseClaudeRecords(path: String) throws -> [UsageRecord] {
     var out: [UsageRecord] = []
-    scanLines(try readFile(path), needles: ["\"usage\""]) { d in
+    try scanFile(path: path, needles: ["\"usage\""]) { d in
         out.append(contentsOf: claudeRecords(d))
     }
     return dedupeWithinFile(out)
@@ -376,7 +424,7 @@ private func codexRecord(_ rec: [String: Any], _ s: inout CodexScanState) -> Usa
 func parseCodexRecords(path: String) throws -> [UsageRecord] {
     var state = CodexScanState()
     var out: [UsageRecord] = []
-    scanLines(try readFile(path), needles: ["\"token_count\"", "\"turn_context\"", "\"thread_settings_applied\"", "\"session_meta\""]) { d in
+    try scanFile(path: path, needles: ["\"token_count\"", "\"turn_context\"", "\"thread_settings_applied\"", "\"session_meta\""]) { d in
         if let r = codexRecord(d, &state) { out.append(r) }
     }
     return out
@@ -429,58 +477,64 @@ func t3CacheVersion(_ name: String) -> Int {
 let maxT3CacheVersion = 19
 
 /// Decodes T3's usage-scan-cache*.json (`decodeScanCache`). Entries that fail validation are skipped, like T3 does.
-func parseT3Cache(path: String) throws -> [T3CacheFile] {
-    guard let d = try JSONSerialization.jsonObject(with: readFile(path)) as? [String: Any],
-          let version = num(d["version"]), version >= 4, version <= Double(maxT3CacheVersion),
-          let models = d["models"] as? [String], let sessions = d["sessions"] as? [String],
-          let files = d["files"] as? [String: Any] else { return [] }
+/// Pass `excluding` to skip transcripts already present on disk before decoding their record arrays.
+func parseT3Cache(path: String, excluding: Set<String> = []) throws -> [T3CacheFile] {
+    try autoreleasepool {
+        guard let d = try JSONSerialization.jsonObject(with: readFile(path)) as? [String: Any],
+              let version = num(d["version"]), version >= 4, version <= Double(maxT3CacheVersion),
+              let models = d["models"] as? [String], let sessions = d["sessions"] as? [String],
+              let files = d["files"] as? [String: Any] else { return [] }
 
-    func decode(_ rows: [Any], _ provider: String, _ src: String) -> [UsageRecord]? {
-        var out: [UsageRecord] = []
-        for case let r as [Any] in rows {
-            // [ts_ms, model, session, uncached, cached, cacheCreation, output, reasoning, dedupeKey, reportedCost, speed, rateModel, tierTurn?, cacheCreation1h?]
-            guard r.count >= 11, let ts = num(r[0]).flatMap(toInt64), let mi = num(r[1]).flatMap(toInt), mi >= 0, mi < models.count,
-                  let u = num(r[3]).flatMap(toInt64), let c = num(r[4]).flatMap(toInt64), let w = num(r[5]).flatMap(toInt64),
-                  let o = num(r[6]).flatMap(toInt64), let re = num(r[7]).flatMap(toInt64),
-                  let si = num(r[10]).flatMap(toInt), si >= 0, si < Speed.cacheOrder.count else { return nil }
-            var rateModel: String?
-            if r.count > 11, !(r[11] is NSNull), r[11] as? NSNumber != nil {
-                guard let ri = num(r[11]).flatMap(toInt), ri >= 0, ri < models.count else { return nil }
-                rateModel = models[ri]
+        func decode(_ rows: [Any], _ provider: String, _ src: String) -> [UsageRecord]? {
+            var out: [UsageRecord] = []
+            out.reserveCapacity(rows.count)
+            let project = provider == "claude" ? URL(fileURLWithPath: src).deletingLastPathComponent().lastPathComponent : nil
+            for case let r as [Any] in rows {
+                // [ts_ms, model, session, uncached, cached, cacheCreation, output, reasoning, dedupeKey, reportedCost, speed, rateModel, tierTurn?, cacheCreation1h?]
+                guard r.count >= 11, let ts = num(r[0]).flatMap(toInt64), let mi = num(r[1]).flatMap(toInt), mi >= 0, mi < models.count,
+                      let u = num(r[3]).flatMap(toInt64), let c = num(r[4]).flatMap(toInt64), let w = num(r[5]).flatMap(toInt64),
+                      let o = num(r[6]).flatMap(toInt64), let re = num(r[7]).flatMap(toInt64),
+                      let si = num(r[10]).flatMap(toInt), si >= 0, si < Speed.cacheOrder.count else { return nil }
+                var rateModel: String?
+                if r.count > 11, !(r[11] is NSNull), r[11] as? NSNumber != nil {
+                    guard let ri = num(r[11]).flatMap(toInt), ri >= 0, ri < models.count else { return nil }
+                    rateModel = models[ri]
+                }
+                var tier: String?
+                if version >= 7, r.count > 12, !(r[12] is NSNull) {
+                    guard let t = r[12] as? String else { return nil }
+                    tier = t
+                }
+                var cache1h: Int64 = 0
+                if r.count > 13, !(r[13] is NSNull) {
+                    guard let d = num(r[13]), let n = toInt64(d.rounded(.towardZero)) else { return nil }
+                    cache1h = max(0, n)
+                }
+                let model = models[mi]
+                if provider == "claude" && model == "<synthetic>" { continue }
+                let sess = num(r[2]).flatMap(toInt).flatMap { $0 >= 0 && $0 < sessions.count ? sessions[$0] : nil } ?? ""
+                out.append(UsageRecord(
+                    provider: provider, tsMs: ts, model: model, rateModel: rateModel, sessionId: sess,
+                    project: project,
+                    totals: TokenTotals(uncached: u, cached: c, cacheCreation: w, cacheCreation1h: cache1h, output: o, reasoning: re),
+                    reportedCost: num(r[9]), speed: Speed.cacheOrder[si],
+                    dedupeKey: r[8] as? String, tierTurn: tier))
             }
-            var tier: String?
-            if version >= 7, r.count > 12, !(r[12] is NSNull) {
-                guard let t = r[12] as? String else { return nil }
-                tier = t
-            }
-            var cache1h: Int64 = 0
-            if r.count > 13, !(r[13] is NSNull) {
-                guard let d = num(r[13]), let n = toInt64(d.rounded(.towardZero)) else { return nil }
-                cache1h = max(0, n)
-            }
-            let model = models[mi]
-            if provider == "claude" && model == "<synthetic>" { continue }
-            let sess = num(r[2]).flatMap(toInt).flatMap { $0 >= 0 && $0 < sessions.count ? sessions[$0] : nil } ?? ""
-            out.append(UsageRecord(
-                provider: provider, tsMs: ts, model: model, rateModel: rateModel, sessionId: sess,
-                project: provider == "claude" ? URL(fileURLWithPath: src).deletingLastPathComponent().lastPathComponent : nil,
-                totals: TokenTotals(uncached: u, cached: c, cacheCreation: w, cacheCreation1h: cache1h, output: o, reasoning: re),
-                reportedCost: num(r[9]), speed: Speed.cacheOrder[si],
-                dedupeKey: r[8] as? String, tierTurn: tier))
+            return out
         }
-        return out
-    }
 
-    var out: [T3CacheFile] = []
-    for (src, e) in files {
-        guard let entry = e as? [String: Any], let provider = str(entry["p"]),
-              provider == "claude" || provider == "codex" || provider == "antigravity",
-              num(entry["s"]) != nil, num(entry["m"]) != nil,
-              let r = entry["r"] as? [Any], let t = entry["t"] as? [Any],
-              let rec = decode(r, provider, src), let tail = decode(t, provider, src) else { continue }
-        // `records` and `tailRecords` are deduped with one shared set.
-        let merged = provider == "claude" ? dedupeWithinFile(rec + tail) : rec + tail
-        out.append(T3CacheFile(path: src, provider: provider, size: num(entry["s"]).flatMap(toInt64) ?? -1, records: merged))
+        var out: [T3CacheFile] = []
+        for (src, e) in files {
+            guard !excluding.contains(src) else { continue }
+            guard let entry = e as? [String: Any], let provider = str(entry["p"]),
+                  provider == "claude" || provider == "codex" || provider == "antigravity",
+                  num(entry["s"]) != nil, num(entry["m"]) != nil,
+                  let r = entry["r"] as? [Any], let t = entry["t"] as? [Any],
+                  let rec = decode(r, provider, src), let tail = decode(t, provider, src) else { continue }
+            // `records` and `tailRecords` are deduped with one shared set.
+            let merged = provider == "claude" ? dedupeWithinFile(rec + tail) : rec + tail
+            out.append(T3CacheFile(path: src, provider: provider, size: num(entry["s"]).flatMap(toInt64) ?? -1, records: merged))
+        }
+        return out.sorted { $0.path < $1.path }
     }
-    return out.sorted { $0.path < $1.path }
 }

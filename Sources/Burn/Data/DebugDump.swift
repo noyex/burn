@@ -26,7 +26,7 @@ func runDebugImport() async {
     let tick = ProgressTicker()
     let t0 = Date()
     do {
-        let r = try await UsageImporter.shared.run { p in tick.report(p) }
+        let r = try await UsageImporter.shared.run(countRows: true) { p in tick.report(p) }
         let secs = Date().timeIntervalSince(t0)
         print("import: \(r.parsedFiles) files parsed, \(r.newRows) new rows, \(r.totalRows) total in \(String(format: "%.2f", secs)) s -> \(UsageStore.dbPath)")
     } catch {

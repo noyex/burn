@@ -47,7 +47,7 @@
   import type { LayoutProfile, LayoutWidget } from "./lib/layoutEngine";
   import type { ThemeDocument } from "./lib/themeStudio";
   import { appearance, setAppearanceMode } from "./lib/appearance.svelte";
-  import { clock } from "./lib/clock.svelte";
+  import { clock, setClockActive } from "./lib/clock.svelte";
   import { demoCurrentThemeState, demoLookOf, demoTheme, demoUsage, refreshDemoBar } from "./lib/demo";
   import { synced } from "./lib/format";
   import {
@@ -101,6 +101,7 @@
   /** Shared on-demand Windows system metrics sampler + cached CLIProxyAPI status via PanelExternalDataProvider. */
   const systemMetrics = createReactiveSystemMetrics();
   const hostData = systemMetrics.asProvider({
+    currentSnapshot: () => snap,
     resolveProxyStatus: (targetId, scope) =>
       resolveProxyStatusReading(isTauri ? snap?.proxy : (demoProxyOverride ?? snap?.proxy), targetId, scope),
   });
@@ -615,18 +616,57 @@
     (async () => {
       // Labels are measured (segmented control, panel size): wait for the brand font first.
       await document.fonts.ready;
+      let lastCatalogSig = "";
+      const limitMeta = (state: Snapshot["limits"][ProviderId]) => {
+        if (!state) return null;
+        if (state.state === "loaded" || state.state === "failed") {
+          const lim = state.state === "loaded" ? state.limits : state.last;
+          return [state.state, lim?.plan ?? null, lim?.windows.map((w) => [w.id, w.label]) ?? null];
+        }
+        return [state.state];
+      };
+      const catalogSignature = (s: Snapshot) =>
+        JSON.stringify({
+          period: s.period,
+          cardColors: s.settings.cardColors,
+          cardWindows: s.settings.cardWindows,
+          providerOrder: s.settings.providerOrder,
+          panelHidden: s.settings.panelHidden,
+          retention: s.settings.shelfRetentionDays,
+          accountSettings: s.settings.accountSettings,
+          connected: s.connected,
+          limits: Object.entries(s.limits).map(([p, st]) => [p, limitMeta(st)]),
+          accounts: Object.entries(s.accounts).map(([id, entry]) => [
+            id,
+            entry?.account.provider ?? null,
+            entry?.account.label ?? null,
+            entry?.account.sourceID ?? null,
+            entry?.account.lastUsedAt != null,
+            entry ? limitMeta(entry.state) : null,
+          ]),
+          proxy: s.proxy?.status ?? null,
+        });
+
       const first = await getState();
       if (cancelled) return;
       snap = first;
+      lastCatalogSig = catalogSignature(first);
       const ctrl = createHostController(first);
       controller = ctrl;
+      let reconciledDocument = ctrl.document;
 
       await onState((s) => {
         if (s.theme.selected === pickedTheme) pickedTheme = undefined;
         snap = s;
         if (controller) {
-          controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
-          controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
+          const nextSig = catalogSignature(s);
+          // Reset, undo and import can replace the layout without changing account metadata.
+          if (nextSig !== lastCatalogSig || controller.document !== reconciledDocument) {
+            lastCatalogSig = nextSig;
+            controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
+            controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
+            reconciledDocument = controller.document;
+          }
         }
       });
 
@@ -638,6 +678,7 @@
       await onPanel(
         () => {
           clock.now = Date.now();
+          setClockActive(true);
           panelOpen = true;
           setPatternsActive(true);
           visible = false;
@@ -645,6 +686,7 @@
         },
         () => {
           panelOpen = false;
+          setClockActive(false);
           systemMetrics.stop();
           setPatternsActive(false);
           visible = false;
@@ -710,6 +752,7 @@
       cancelled = true;
       unlistenBurnOpen?.();
       panelOpen = false;
+      setClockActive(false);
       systemMetrics.stop();
       clearTimeout(clearTimer);
       clearTimeout(copiedTimer);

@@ -24,8 +24,9 @@ final class SystemMonitor {
 
     @ObservationIgnored private let sampler = SystemSampler()
     @ObservationIgnored private var liveTask: Task<Void, Never>?
+    @ObservationIgnored private var activeMetrics: SystemMetricMask = []
     @ObservationIgnored private var alertTimer: Timer?
-    @ObservationIgnored private var lastSample: Date?
+    @ObservationIgnored private var lastCPUSample: Date?
 
     @ObservationIgnored private var pinned = false
 
@@ -40,22 +41,45 @@ final class SystemMonitor {
         cpuHistory = history
     }
 
-    /// Starts or stops the fast readings behind the System tab.
-    func setLive(_ live: Bool) {
-        guard !pinned, live != (liveTask != nil) else { return }
-        liveTask?.cancel()
-        liveTask = nil
-        guard live else { return }
+    /// Starts or stops the fast readings behind visible system widgets, sampling only requested metrics.
+    func setLive(_ live: Bool, metrics: SystemMetricMask = .all) {
+        let requested: SystemMetricMask = live ? metrics : []
+        guard !pinned else { return }
+        if requested.isEmpty {
+            guard liveTask != nil else { return }
+            liveTask?.cancel()
+            liveTask = nil
+            activeMetrics = []
+            return
+        }
+        if liveTask != nil {
+            let added = !requested.subtracting(activeMetrics).isEmpty
+            activeMetrics = requested
+            // If the user switched to a screen showing more metrics (e.g. Dashboard -> System),
+            // restart immediately with the 600 ms warm-up so newly requested readings populate right away.
+            guard added else { return }
+            liveTask?.cancel()
+            liveTask = nil
+        } else {
+            activeMetrics = requested
+        }
         // A gap in the line would read as a drop; start it over after a pause.
-        if (lastSample.map { Date.now.timeIntervalSince($0) > 10 }) ?? true { cpuHistory = [] }
+        if (lastCPUSample.map { Date.now.timeIntervalSince($0) > 10 }) ?? true { cpuHistory = [] }
         liveTask = Task { [weak self, sampler] in
             await sampler.reset()
             // A quick first pair, so the rates show up right away.
             var delay: Duration = .milliseconds(600)
+            var tick = 0
             while !Task.isCancelled {
-                let snap = await sampler.sample(apps: Self.appCount)
-                guard !Task.isCancelled, let self else { return }
+                guard let self else { return }
+                let mask = self.activeMetrics
+                guard !mask.isEmpty else { return }
+                // Enumerate processes on the first two ticks (for initial rate) and every 2nd tick (~4 s) thereafter.
+                let includeApps = tick < 2 || tick % 2 == 0
+                let snap = await sampler.sample(apps: Self.appCount, metrics: mask, includeApps: includeApps)
+                guard !Task.isCancelled else { return }
                 self.apply(snap)
+                tick += 1
                 try? await Task.sleep(for: delay)
                 delay = .seconds(2)
             }
@@ -71,12 +95,16 @@ final class SystemMonitor {
         if next.disk == nil { next.disk = snapshot.disk }
         if next.memory == nil { next.memory = snapshot.memory }
         snapshot = next
-        lastSample = .now
         if let cpu = snap.cpu {
+            lastCPUSample = .now
             cpuHistory.append(cpu)
             if cpuHistory.count > Self.historyLength { cpuHistory.removeFirst(cpuHistory.count - Self.historyLength) }
         }
-        setAlert(SystemAlert(disk: next.disk, pressure: next.memory?.pressure ?? .normal, margin: diskMargin))
+        // Only recompute the menu bar alert when both disk and memory were freshly sampled on this tick;
+        // otherwise leave it to the 60 s alert check so partial sampling never clears or replays stale warnings.
+        if let disk = snap.disk, let memory = snap.memory {
+            setAlert(SystemAlert(disk: disk, pressure: memory.pressure, margin: diskMargin))
+        }
     }
 
     // MARK: Menu bar warning

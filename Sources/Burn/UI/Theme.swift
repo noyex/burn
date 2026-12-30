@@ -13,12 +13,34 @@ struct Theme {
     let presentation: ThemePresentation?
     let reduceMotion: Bool
 
+    private static var cachedRevision: UInt64 = .max
+    private static var cachedResolutions: [ThemeScopeContext: ThemeResolution] = [:]
+
     init(_ scheme: ColorScheme, context: ThemeScopeContext = .global,
          presentation: ThemePresentation? = nil, reduceMotion: Bool = false) {
         self.scheme = scheme
         self.presentation = presentation
         self.reduceMotion = reduceMotion
-        let resolution = (presentation?.look ?? ThemeStore.shared.theme).resolution(for: context)
+        let resolution: ThemeResolution
+        if let presentation {
+            resolution = presentation.look.resolution(for: context)
+        } else {
+            let store = ThemeStore.shared
+            let active = store.theme
+            let rev = store.themeRevision
+            if Self.cachedRevision != rev {
+                Self.cachedRevision = rev
+                Self.cachedResolutions.removeAll(keepingCapacity: true)
+            }
+            if let hit = Self.cachedResolutions[context] {
+                resolution = hit
+            } else {
+                let computed = active.resolution(for: context)
+                if Self.cachedResolutions.count > 128 { Self.cachedResolutions.removeAll(keepingCapacity: true) }
+                Self.cachedResolutions[context] = computed
+                resolution = computed
+            }
+        }
         style = resolution.theme
         origins = resolution.origins
     }

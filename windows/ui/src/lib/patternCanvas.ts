@@ -77,6 +77,12 @@ class DotBuckets {
     this.points = Array.from({ length: steps }, () => []);
     this.radii = Array.from({ length: steps }, () => []);
   }
+  reset() {
+    for (let i = 0; i < this.steps; i++) {
+      this.points[i].length = 0;
+      this.radii[i].length = 0;
+    }
+  }
   /** `alpha` in 0..1 is rounded up to the nearest step. */
   dot(px: number, py: number, radius: number, alpha: number) {
     if (!(alpha > 0.01) || !(radius > 0)) return;
@@ -101,13 +107,17 @@ class DotBuckets {
   }
 }
 
+const sharedBuckets4 = new DotBuckets(4);
+const sharedBuckets16 = new DotBuckets(16);
+
 type Painter = (x: CanvasRenderingContext2D, W: number, H: number, t: number, s: Scene) => void;
 
 /** Rows of dots in perspective over the lower part, rolling like a sea; crests in the highlight. */
 const drawWave: Painter = (x, W, H, t, s) => {
   const rows = 14;
   const top = 0.42;
-  const crests = new DotBuckets(4);
+  const crests = sharedBuckets4;
+  crests.reset();
   for (let r = 0; r < rows; r++) {
     const p = r / (rows - 1);
     const y0 = H * top + p * p * H * (1 - top) * 1.02;
@@ -147,7 +157,8 @@ const drawLevel: Painter = (x, W, H, t, s) => {
   for (let px = 0; px <= W; px += 4) x.lineTo(px, surface(px));
   x.lineTo(W, H);
   x.fill();
-  const below = new DotBuckets();
+  const below = sharedBuckets16;
+  below.reset();
   const top: number[] = [];
   for (const px of span(sp / 2, W, sp)) {
     const sy = surface(px);
@@ -165,7 +176,8 @@ const drawLevel: Painter = (x, W, H, t, s) => {
 /** A dot grid whose dots swell and shrink in slowly drifting patches. */
 const drawHalftone: Painter = (x, W, H, t, s) => {
   const sp = s.spacing;
-  const dotsAt = new DotBuckets();
+  const dotsAt = sharedBuckets16;
+  dotsAt.reset();
   for (const px of span(sp / 2, W, sp)) {
     for (const py of span(sp / 2, H, sp)) {
       const n = (Math.sin(px * 0.04 + t * 0.7 + s.seed) + Math.sin(py * 0.06 - t * 0.5) + Math.sin((px + py) * 0.025 + t * 0.35)) / 3;
@@ -180,7 +192,8 @@ const drawHalftone: Painter = (x, W, H, t, s) => {
 const drawRain: Painter = (x, W, H, t, s) => {
   const sp = s.spacing;
   const r = s.size / 2;
-  const trail = new DotBuckets();
+  const trail = sharedBuckets16;
+  trail.reset();
   const heads: number[] = [];
   let col = 0;
   for (const px of span(sp / 2, W, sp)) {
@@ -246,8 +259,8 @@ function draw(e: Entry, now: number) {
   const x = e.canvas.getContext("2d");
   const paint = PAINTERS[pattern.type];
   if (!x || !paint || e.width === 0 || e.height === 0) return;
-  // Tokens follow light/dark, so colors are looked up again about twice a second.
-  if (!e.dot || now - e.resolvedAt > 500) {
+  // Re-resolve only when invalidated via `refreshPatternColors` (theme or appearance change).
+  if (!e.dot || e.resolvedAt === 0) {
     e.dot = resolve(e.canvas, pattern.color);
     e.accent = resolve(e.canvas, pattern.highlight ?? pattern.color);
     e.resolvedAt = now;
@@ -284,6 +297,13 @@ function loop(now: number) {
 }
 
 function sync() {
+  if (!running()) {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    return;
+  }
   if (isStill()) {
     if (frame) {
       cancelAnimationFrame(frame);
@@ -293,7 +313,7 @@ function sync() {
     drawAll(performance.now());
     return;
   }
-  if (!frame && entries.size > 0 && running()) {
+  if (!frame && entries.size > 0) {
     lastTick = 0;
     frame = requestAnimationFrame(loop);
   }
@@ -321,7 +341,7 @@ function listen() {
 /** Forces every mounted pattern canvas to re-resolve CSS token colors (after theme or appearance changes). */
 export function refreshPatternColors() {
   for (const e of entries) e.resolvedAt = 0;
-  if (entries.size > 0 && (isStill() || !running())) {
+  if (entries.size > 0 && running() && isStill()) {
     drawAll(performance.now());
   }
 }

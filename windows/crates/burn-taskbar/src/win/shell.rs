@@ -198,7 +198,8 @@ pub fn start(host: Rc<dyn Host>, entries: Vec<Entry>, tray_only: bool) -> window
 /// New values for the widget.
 pub fn set_entries(entries: Vec<Entry>) {
     with_shell(|s| {
-        if s.entries != entries {
+        let same = s.entries.len() == entries.len() && s.entries.iter().zip(&entries).all(|(a, b)| a.display_eq(b));
+        if !same {
             s.entries = entries;
             s.refresh(false);
         }

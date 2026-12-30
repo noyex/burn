@@ -17,6 +17,7 @@ use std::io::{ErrorKind, Read};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -41,7 +42,7 @@ fn secrets() -> Secrets {
     Secrets::default()
 }
 
-pub struct Proxy(Mutex<Connection>, Arc<Mutex<View>>);
+pub struct Proxy(Mutex<Connection>, Arc<Mutex<View>>, Arc<AtomicBool>);
 
 struct Connection {
     settings: PathBuf,
@@ -57,6 +58,7 @@ struct Connection {
     accounts_checked: Option<Instant>,
     quotas: HashMap<String, QuotaRead>,
     login: Option<(LoginSession, Instant)>,
+    login_active: Arc<AtomicBool>,
     process: Option<Child>,
     service: Option<(PathBuf, PathBuf)>,
     cached: Arc<Mutex<View>>,
@@ -71,7 +73,7 @@ struct QuotaRead {
     failure: Option<(CliProxyError, i64)>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountView {
     key: String,
@@ -84,7 +86,7 @@ pub struct AccountView {
     weight: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     endpoint: Option<String>,
@@ -184,12 +186,20 @@ impl Proxy {
             accounts_checked: None,
             quotas: HashMap::new(),
             login: None,
+            login_active: Arc::new(AtomicBool::new(false)),
             process: None,
             service: None,
             cached: cached.clone(),
             clock: io.clock,
         };
-        Arc::new(Self(Mutex::new(connection), cached))
+        let login_active = connection.login_active.clone();
+        Arc::new(Self(Mutex::new(connection), cached, login_active))
+    }
+
+    /// True while an OAuth sign-in flow is awaiting browser completion; keeps WebView2 from suspending mid-login.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn has_active_login(&self) -> bool {
+        self.2.load(Ordering::Relaxed)
     }
 
     /// Returns the last observed proxy status without sending any network request or probing ports.
@@ -436,6 +446,7 @@ impl Connection {
 
     fn cancel_login(&mut self) -> Result<()> {
         if let Some((session, _)) = self.login.take() {
+            self.login_active.store(false, Ordering::Relaxed);
             self.client()
                 .and_then(|client| client.cancel_login(&session.state, &UserAction::confirmed("Cancel sign-in")))
                 .map_err(proxy_error)?;
@@ -583,6 +594,7 @@ impl Connection {
                     return Err(error);
                 }
                 self.login = Some((session, Instant::now()));
+                self.login_active.store(true, Ordering::Relaxed);
                 json!("waiting")
             }
             Request::PollLogin => {
@@ -595,10 +607,12 @@ impl Connection {
                     Ok(LoginStatus::Waiting) => json!("waiting"),
                     Ok(LoginStatus::Completed { .. }) => {
                         self.login = None;
+                        self.login_active.store(false, Ordering::Relaxed);
                         json!("done")
                     }
                     Ok(LoginStatus::Failed(_)) => {
                         self.login = None;
+                        self.login_active.store(false, Ordering::Relaxed);
                         return Err("Sign-in failed. Try again.".into());
                     }
                     Err(error) => {

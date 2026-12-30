@@ -36,8 +36,9 @@ enum CursorUsage {
     ) -> Bool {
         if let t = env["CURSOR_AUTH_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return true }
         if let k = env["CURSOR_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty { return true }
-        if useKeychain, keychainItemExists(service: "cursor-access-token", account: "cursor-user") { return true }
-        return itemValue("cursorAuth/accessToken", dbPath: dbPath) != nil
+        // Check local SQLite first to avoid spawning `/usr/bin/security` when Cursor stores auth in state.vscdb.
+        if itemValue("cursorAuth/accessToken", dbPath: dbPath) != nil { return true }
+        return useKeychain && keychainItemExists(service: "cursor-access-token", account: "cursor-user")
     }
 
     static func resolveAccessToken(

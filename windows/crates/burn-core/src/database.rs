@@ -85,17 +85,33 @@ impl UsageDatabase {
         let mut tokens: i64 = 0;
         let mut total = 0.0;
         if let Some(db) = &db {
+            // Single sequential pass via `usage_ts` (no TEMP B-TREE sort) with zero-alloc provider borrow
+            // and a monotonic bucket cursor.
             let mut stmt = db.prepare(
-                "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output FROM usage WHERE ts_ms >= ? AND ts_ms < ?",
+                "SELECT ts_ms, provider, cost_usd, input + cache_read + cache_write + output \
+                 FROM usage WHERE ts_ms >= ? AND ts_ms < ?",
             )?;
             let mut rows = stmt.query([starts[0], end])?;
+            let mut cursor = 0usize;
             while let Some(r) = rows.next()? {
-                let provider: Option<String> = r.get(1)?;
-                let Some(p) = provider.as_deref().and_then(ProviderId::parse) else { continue };
+                let Ok(provider) = r.get_ref(1)?.as_str() else { continue };
+                let Some(p) = ProviderId::parse(provider) else { continue };
                 let ts: i64 = r.get(0)?;
                 let cost: f64 = r.get(2)?;
-                // Last bucket whose start <= ts.
-                let i = starts.partition_point(|&s| s <= ts).saturating_sub(1);
+                // Fast monotonic advance when rows arrive ordered by `usage_ts`, with binary-search fallback.
+                let i = if starts[cursor] <= ts {
+                    if cursor + 1 < starts.len() && starts[cursor + 1] <= ts {
+                        if cursor + 2 < starts.len() && starts[cursor + 2] <= ts {
+                            cursor = starts.partition_point(|&s| s <= ts).saturating_sub(1);
+                        } else {
+                            cursor += 1;
+                        }
+                    }
+                    cursor
+                } else {
+                    cursor = starts.partition_point(|&s| s <= ts).saturating_sub(1);
+                    cursor
+                };
                 *costs[i].entry(p).or_default() += cost;
                 *by_provider.entry(p).or_default() += cost;
                 total += cost;

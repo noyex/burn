@@ -96,8 +96,13 @@ final class Settings {
     var shelfRetentionDays: Int {
         didSet { defaults.set(shelfRetentionDays, forKey: "shelf.retentionDays") }
     }
+    @ObservationIgnored var onShelfCaptureChange: (() -> Void)?
+
     var shelfCaptureEnabled: Bool {
-        didSet { defaults.set(shelfCaptureEnabled, forKey: "shelf.captureEnabled") }
+        didSet {
+            defaults.set(shelfCaptureEnabled, forKey: "shelf.captureEnabled")
+            if shelfCaptureEnabled != oldValue { onShelfCaptureChange?() }
+        }
     }
 
     init(defaults: UserDefaults = .standard, managesLoginItem: Bool = true, initialTabOverride: PopoverTab? = nil) {

@@ -93,6 +93,8 @@ export interface ExternalMetricReading {
  * custom refresh/URL handlers) without coupling them into App.svelte or inventing fake data.
  */
 export interface PanelExternalDataProvider {
+  /** Live values can change between structural catalog rebuilds. */
+  currentSnapshot?: () => Snapshot | null;
   resolveSystemMetric?: (targetId: string, scope?: string) => ExternalMetricReading | null;
   resolveProxyStatus?: (targetId: string, scope?: string) => ExternalMetricReading | null;
   onRefreshSource?: (widget: LayoutWidget) => void | Promise<void>;
@@ -670,7 +672,7 @@ export function buildLivePanelCatalog(
     templates,
     surfaceTokens: DEFAULT_SURFACE_TOKEN_OPTIONS,
     icons: DEFAULT_ICON_OPTIONS,
-    resolvePreviewDatum: (widget) => resolveLiveWidgetDatum(widget, snap, hostData),
+    resolvePreviewDatum: (widget) => resolveLiveWidgetDatum(widget, hostData?.currentSnapshot?.() ?? snap, hostData),
   };
 }
 

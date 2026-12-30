@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE INDEX IF NOT EXISTS usage_day ON usage(day);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts_ms);
 CREATE INDEX IF NOT EXISTS usage_source ON usage(source);
+CREATE INDEX IF NOT EXISTS usage_pending_tier ON usage(id) WHERE tier_turn IS NOT NULL AND session_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER, mtime REAL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE VIEW IF NOT EXISTS daily AS

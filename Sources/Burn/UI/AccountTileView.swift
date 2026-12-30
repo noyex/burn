@@ -91,6 +91,7 @@ private struct AccountGroupTile: View {
     var fills = false
     @State private var expanded = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.patternsMoving) private var liveClock
     @PanelTheme private var panelTheme
 
     private var theme: Theme { panelTheme }
@@ -143,8 +144,12 @@ private struct AccountGroupTile: View {
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(ink)
                                 }
-                            TimelineView(.periodic(from: .now, by: 30)) { context in
-                                availability(at: context.date)
+                            if liveClock {
+                                TimelineView(.periodic(from: .now, by: 30)) { context in
+                                    availability(at: context.date)
+                                }
+                            } else {
+                                availability(at: .now)
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)

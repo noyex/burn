@@ -92,6 +92,7 @@ fn import_matches_the_mac_app() {
     // A second run finds nothing new and changes nothing.
     let second = importer::run(&paths, &|_| {}).unwrap();
     assert_eq!((second.parsed_files, second.new_rows), (0, 0));
+    assert!(!second.changed);
     assert_eq!(actual(&db, &home.to_string_lossy()), want);
 
     // All time covers every row.
@@ -100,4 +101,35 @@ fn import_matches_the_mac_app() {
     assert!((all.cost - total).abs() < 1e-12, "{} vs {total}", all.cost);
     assert!((all.buckets.iter().map(|b| b.total()).sum::<f64>() - all.cost).abs() < 1e-12);
     let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn cache_recovers_a_log_that_disappeared_between_discovery_and_parsing() {
+    let root = temp_dir("vanishing-log");
+    let paths = Paths::with_home(root.join("home"), root.join("data"));
+    std::fs::create_dir_all(paths.claude_projects()).unwrap();
+    std::fs::create_dir_all(paths.t3_userdata()).unwrap();
+    let log = paths.claude_projects().join("gone.jsonl");
+    std::fs::write(&log, "").unwrap();
+    let cache = serde_json::json!({
+        "version": 7, "models": ["test"], "sessions": ["session"],
+        "files": { (log.to_string_lossy()): { "p": "claude", "s": 1, "m": 1,
+            "r": [[1761900000000_i64, 0, 0, 1, 0, 0, 1, 0, "msg:req", null, 0]], "t": [] } }
+    });
+    std::fs::write(paths.t3_userdata().join("usage-scan-cache-v7.json"), cache.to_string()).unwrap();
+    let rates = burn_core::rates::ModelRates::empty();
+    let first = importer::run_with_rates(&paths, &rates, &|p| {
+        if p.done == 0 {
+            std::fs::remove_file(&log).unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(first.total_rows, 0);
+    let second = importer::run_with_rates(&paths, &rates, &|_| {}).unwrap();
+    assert_eq!(second.total_rows, 1);
+    assert!(second.changed);
+    let third = importer::run_with_rates(&paths, &rates, &|_| {}).unwrap();
+    assert!(!third.changed);
+    assert_eq!(third.parsed_files, 0);
+    std::fs::remove_dir_all(root).unwrap();
 }
