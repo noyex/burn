@@ -27,6 +27,19 @@ import {
 } from "./index";
 
 describe("panelHost migration, scopes, accounts, and persistence", () => {
+  it("uses the latest spending snapshot even when the catalog is reused", () => {
+    let snap = demoSnapshot(null);
+    const doc = createInitialPanelDocument(snap);
+    const widget = doc.profiles[0].screens.flatMap((screen) => screen.widgets)
+      .find((widget) => widget.id === "w-usage-spend")!;
+    const catalog = buildLivePanelCatalog(snap, doc, { currentSnapshot: () => snap });
+    const before = catalog.resolvePreviewDatum!(widget);
+    snap = { ...snap, usage: { ...snap.usage!, cost: snap.usage!.cost + 50 } };
+    const after = catalog.resolvePreviewDatum!(widget);
+    expect(after.primaryValue).not.toBe(before.primaryValue);
+    expect(after).toEqual(resolveLiveWidgetDatum(widget, snap));
+  });
+
   it("migrates legacy Windows settings without loss while preserving default Usage and Shelf", () => {
     const snap = demoSnapshot(null);
     snap.settings.panelHidden = ["cursor"];

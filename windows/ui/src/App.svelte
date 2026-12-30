@@ -101,6 +101,7 @@
   /** Shared on-demand Windows system metrics sampler + cached CLIProxyAPI status via PanelExternalDataProvider. */
   const systemMetrics = createReactiveSystemMetrics();
   const hostData = systemMetrics.asProvider({
+    currentSnapshot: () => snap,
     resolveProxyStatus: (targetId, scope) =>
       resolveProxyStatusReading(isTauri ? snap?.proxy : (demoProxyOverride ?? snap?.proxy), targetId, scope),
   });
@@ -626,6 +627,11 @@
       };
       const catalogSignature = (s: Snapshot) =>
         JSON.stringify({
+          period: s.period,
+          cardColors: s.settings.cardColors,
+          cardWindows: s.settings.cardWindows,
+          providerOrder: s.settings.providerOrder,
+          panelHidden: s.settings.panelHidden,
           retention: s.settings.shelfRetentionDays,
           accountSettings: s.settings.accountSettings,
           connected: s.connected,
@@ -635,6 +641,7 @@
             entry?.account.provider ?? null,
             entry?.account.label ?? null,
             entry?.account.sourceID ?? null,
+            entry?.account.lastUsedAt != null,
             entry ? limitMeta(entry.state) : null,
           ]),
           proxy: s.proxy?.status ?? null,
@@ -646,16 +653,19 @@
       lastCatalogSig = catalogSignature(first);
       const ctrl = createHostController(first);
       controller = ctrl;
+      let reconciledDocument = ctrl.document;
 
       await onState((s) => {
         if (s.theme.selected === pickedTheme) pickedTheme = undefined;
         snap = s;
         if (controller) {
           const nextSig = catalogSignature(s);
-          if (nextSig !== lastCatalogSig) {
+          // Reset, undo and import can replace the layout without changing account metadata.
+          if (nextSig !== lastCatalogSig || controller.document !== reconciledDocument) {
             lastCatalogSig = nextSig;
             controller.reconcileDocument((doc) => reconcileSnapshotWithDocument(doc, s));
             controller.setCatalog(buildLivePanelCatalog(s, controller.document, hostData));
+            reconciledDocument = controller.document;
           }
         }
       });
