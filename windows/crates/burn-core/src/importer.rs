@@ -200,7 +200,7 @@ fn import_files(
     let mut delete_file_stmt = conn.prepare("DELETE FROM files WHERE path = ?")?;
     let mut parsed_files = 0;
     let mut usage_changes: u64 = 0;
-    let mut removed_any_log_row = false;
+    let mut unreadable_logs = HashSet::new();
 
     // Logs: parsed concurrently, written serially using diff-based updates so appending to a large log
     // only inserts new rows instead of deleting and re-indexing its entire history.
@@ -232,22 +232,26 @@ fn import_files(
                 if let Some(rows) = rows {
                     batch.open(conn)?;
                     let changes_before = conn.total_changes();
-                    let existing_ids: HashSet<String> = existing_ids_stmt
+                    let mut existing_ids: HashSet<String> = existing_ids_stmt
                         .query_map([&job.key], |r| r.get::<_, String>(0))?
                         .collect::<rusqlite::Result<_>>()?;
-                    let mut new_ids: HashSet<&str> = HashSet::with_capacity(rows.len());
                     for row in &rows {
-                        new_ids.insert(row.id.as_str());
+                        existing_ids.remove(&row.id);
                         bind_row(&mut upsert, row)?;
                     }
-                    for vanished in existing_ids.iter().filter(|id| !new_ids.contains(id.as_str())) {
+                    if !existing_ids.is_empty() {
+                        // Keep the retry marker durable if the app exits before the cache pass.
+                        conn.execute("DELETE FROM meta WHERE key='cache_files_sig'", [])?;
+                    }
+                    for vanished in existing_ids {
                         delete_row_stmt.execute(params![vanished, &job.key])?;
-                        removed_any_log_row = true;
                     }
                     usage_changes += conn.total_changes().saturating_sub(changes_before);
                     file_stmt.execute(params![job.key, job.size, job.mtime])?;
                     parsed_files += 1;
                     batch.file_done(conn)?;
+                } else {
+                    unreadable_logs.insert(job.key.clone());
                 }
                 progress(ImportProgress { done: *done, total });
             }
@@ -263,15 +267,20 @@ fn import_files(
     let deleted_paths: Vec<&String> = known.keys().filter(|k| !covered.contains(k.as_str())).collect();
     let mut sig_parts: Vec<String> = vec![format!("t3-cache-v{}", parsers::MAX_T3_CACHE_VERSION)];
     sig_parts.extend(caches.iter().map(|c| format!("{}|{}|{}", c.key, c.size, swift_double(c.mtime))));
+    // Failed reads have no files entry to report a later disappearance.
+    let mut unreadable: Vec<_> = unreadable_logs.into_iter().collect();
+    unreadable.sort_unstable();
+    sig_parts.extend(unreadable);
     let cache_files_sig = digest(&sig_parts);
     let stored: Option<String> =
         conn.query_row("SELECT value FROM meta WHERE key='cache_files_sig'", [], |r| r.get(0)).optional()?;
-    if !removed_any_log_row && deleted_paths.is_empty() && stored.as_deref() == Some(cache_files_sig.as_str()) {
+    if deleted_paths.is_empty() && stored.as_deref() == Some(cache_files_sig.as_str()) {
         *done += caches.len();
         progress(ImportProgress { done: *done, total });
     } else {
         conn.execute_batch("BEGIN")?;
         let changes_before = conn.total_changes();
+        let mut complete = true;
         for c in caches {
             let rates = lazy_rates.get();
             if let Ok(files) = parsers::parse_t3_cache_excluding(&c.path, &covered) {
@@ -284,6 +293,8 @@ fn import_files(
                 // A path seen in a newer cache is not taken again from an older one.
                 covered.extend(files.into_iter().map(|f| f.path));
                 parsed_files += 1;
+            } else {
+                complete = false;
             }
             *done += 1;
             progress(ImportProgress { done: *done, total });
@@ -292,7 +303,8 @@ fn import_files(
         for path in deleted_paths {
             delete_file_stmt.execute([path])?;
         }
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('cache_files_sig', ?)", [&cache_files_sig])?;
+        let signature = if complete { cache_files_sig.as_str() } else { "" };
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('cache_files_sig', ?)", [signature])?;
         conn.execute_batch("COMMIT")?;
     }
 
@@ -304,7 +316,9 @@ fn import_files(
             let rates = lazy_rates.get();
             conn.execute_batch("BEGIN")?;
             let changes_before = conn.total_changes();
-            if let Ok(batches) = crate::cursor::parse_t3_account_cache(&c.path) {
+            let parsed = crate::cursor::parse_t3_account_cache(&c.path);
+            let signature = if parsed.is_ok() { sig.as_str() } else { "" };
+            if let Ok(batches) = parsed {
                 for b in batches {
                     let src = format!("cursor-account:{}", b.account_key);
                     for row in parsers::make_rows(&b.records, &src, "t3-cache", None, rates) {
@@ -314,7 +328,7 @@ fn import_files(
                 parsed_files += 1;
             }
             usage_changes += conn.total_changes().saturating_sub(changes_before);
-            conn.execute("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)", [&sig])?;
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)", [signature])?;
             conn.execute_batch("COMMIT")?;
         }
         *done += 1;

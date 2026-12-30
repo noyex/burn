@@ -108,7 +108,7 @@ actor UsageImporter {
         // Logs: parsed concurrently, written serially using diff-based updates so appending to a large transcript
         // only inserts new rows instead of deleting and re-indexing the entire file history.
         var parsedFiles = 0
-        var removedAnyLogRow = false
+        var unreadableLogs = Set<String>()
         do {
             if !jobs.isEmpty {
                 let rates = await getRates()
@@ -142,22 +142,26 @@ actor UsageImporter {
                             }
                             sqlite3_reset(existingIdsStmt)
 
-                            var newIds = Set<String>(minimumCapacity: rows.count)
                             for row in rows {
-                                newIds.insert(row.id)
+                                existingIds.remove(row.id)
                                 try Self.bind(upsertStmt, row)
                                 try conn.run(upsertStmt)
                             }
-                            for vanished in existingIds where !newIds.contains(vanished) {
+                            if !existingIds.isEmpty {
+                                // Keep the retry marker durable if the app exits before the cache pass.
+                                try conn.exec("DELETE FROM meta WHERE key='cache_files_sig'")
+                            }
+                            for vanished in existingIds {
                                 bindText(deleteRowStmt, 1, vanished)
                                 bindText(deleteRowStmt, 2, r.job.path)
                                 try conn.run(deleteRowStmt)
-                                removedAnyLogRow = true
                             }
                             usageChanges += conn.totalChanges - changesBefore
                             try Self.recordFile(fileStmt, r.job.path, r.job.size, r.job.mtime, conn)
                             parsedFiles += 1
                             try batch.fileDone()
+                        } else {
+                            unreadableLogs.insert(r.job.path)
                         }
                         progress(ImportProgress(done: done, total: total))
                     }
@@ -170,18 +174,21 @@ actor UsageImporter {
             // disappeared from disk, and no log row was removed (which could uncover a fallback cache row).
             var covered = Set(all.map(\.path))
             let deletedPaths = known.keys.filter { !covered.contains($0) }
+            // Failed reads have no files entry to report a later disappearance.
             let cacheFilesSig = Self.digest(
                 ["t3-cache-v\(maxT3CacheVersion)"]
                 + caches.map { "\($0.path)|\($0.size)|\($0.mtime)" }
+                + unreadableLogs.sorted()
             )
             let savedCacheSig = try conn.scalarText("SELECT value FROM meta WHERE key='cache_files_sig'")
-            if !removedAnyLogRow, deletedPaths.isEmpty, savedCacheSig == cacheFilesSig {
+            if deletedPaths.isEmpty, savedCacheSig == cacheFilesSig {
                 done += caches.count
                 progress(ImportProgress(done: done, total: total))
             } else {
                 let rates = caches.isEmpty ? nil : await getRates()
                 try conn.exec("BEGIN")
                 let changesBefore = conn.totalChanges
+                var complete = true
                 for c in caches {
                     if let rates, let files = try? parseT3Cache(path: c.path, excluding: covered) {
                         for f in files {
@@ -193,6 +200,8 @@ actor UsageImporter {
                         // A path seen in a newer cache is not taken again from an older one.
                         covered.formUnion(files.map(\.path))
                         parsedFiles += 1
+                    } else {
+                        complete = false
                     }
                     done += 1
                     progress(ImportProgress(done: done, total: total))
@@ -204,7 +213,7 @@ actor UsageImporter {
                 }
                 let sigStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('cache_files_sig', ?)")
                 defer { sqlite3_finalize(sigStmt) }
-                bindText(sigStmt, 1, cacheFilesSig)
+                bindText(sigStmt, 1, complete ? cacheFilesSig : "")
                 try conn.run(sigStmt)
                 try conn.exec("COMMIT")
             }
@@ -215,7 +224,8 @@ actor UsageImporter {
                     let rates = await getRates()
                     try conn.exec("BEGIN")
                     let changesBefore = conn.totalChanges
-                    if let batches = try? CursorUsage.parseT3AccountCache(path: cursorCache.path) {
+                    let parsed = try? CursorUsage.parseT3AccountCache(path: cursorCache.path)
+                    if let batches = parsed {
                         for b in batches {
                             let src = "cursor-account:\(b.accountKey)"
                             for row in makeRows(b.records, path: src, origin: "t3-cache", project: nil, rates: rates) {
@@ -227,7 +237,7 @@ actor UsageImporter {
                     usageChanges += conn.totalChanges - changesBefore
                     let metaStmt = try conn.prepare("INSERT OR REPLACE INTO meta VALUES ('cursor_cache_sig', ?)")
                     defer { sqlite3_finalize(metaStmt) }
-                    bindText(metaStmt, 1, sig)
+                    bindText(metaStmt, 1, parsed == nil ? "" : sig)
                     try conn.run(metaStmt)
                     try conn.exec("COMMIT")
                 }
