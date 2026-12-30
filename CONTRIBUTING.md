@@ -57,9 +57,8 @@ for example `fix: show Codex limits after the token rotates`.
 If you change something that already exists, show it before and after. Light and dark mode both matter
 when you touch colors.
 
-A check enforces this: PRs that touch `Sources/Burn/UI/`, `Sources/Burn/Shelf/`, `assets/` or `docs/screenshot.png` fail
-until the description has an image or video. If you only refactored UI code and nothing visible changed,
-say so in the description and a maintainer will add the `no-ui` label.
+This applies to PRs that touch `Sources/Burn/UI/`, `Sources/Burn/Shelf/`, `assets/` or `docs/screenshot.png`.
+If you only refactored UI code and nothing visible changed, say so in the description.
 
 `.build/debug/Burn --preview` opens the popover in a plain window, which is the easiest way to capture it.
 Add `--dark` or `--light` to force an appearance, `--settings` to open it on Settings, `--themes` on the theme page and `--menu-bar` on the menu bar page. `--demo-accounts` adds multiple synthetic accounts and `--demo-bar` seeds a custom bar. `--render-bar <prefix>` writes light and dark menu bar PNGs and exits.
@@ -84,8 +83,8 @@ Comments explain why, not what.
 
 Users restyle Burn with their own [theme files](docs/themes.md), so views never hardcode a color,
 a block radius or a font. Read them from `Theme`, `Bento` and `Font.brand`, and add a token when
-none fits. The full rules are in [AGENTS.md](AGENTS.md); `scripts/check-theme-literals.sh` and
-`swift test` enforce them in CI.
+none fits. The full rules are in [AGENTS.md](AGENTS.md); run `scripts/check-theme-literals.sh` and
+`swift test` before you open a PR, there is no CI.
 
 ## Releases
 
