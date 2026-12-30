@@ -256,6 +256,30 @@ struct PanelLayoutIntegrationTests {
         #expect(shelf.items.allSatisfy { $0.url.resolvingSymlinksInPath().path.hasPrefix(root) })
     }
 
+    @Test func classicPanelDropsLayoutSummariesBeforeFurtherImports() async throws {
+        let sandbox = await PanelLayoutDemo.makeSandbox()
+        defer { sandbox.discard() }
+        let db = UsageDatabase(path: sandbox.directory.appendingPathComponent("usage.sqlite").path)
+        let conn = try SQLiteConnection(path: db.path)
+        try conn.exec(UsageStore.schema)
+        let app = AppModel(accounts: sandbox.model.accounts, settings: sandbox.model.settings,
+                           shelfDirectory: sandbox.directory.appendingPathComponent("Shelf"), usageDatabase: db)
+        app.loadLayout(loadingUsage: false)
+        await app.loadUsage()
+        #expect(app.layoutUsage[.today]?.cost == 0)
+        app.useClassicPanel()
+        try conn.exec("""
+            INSERT INTO usage (id, provider, model, ts_ms, ts, day, cost_usd, origin) VALUES
+              ('a', 'claude', '', unixepoch() * 1000, '', '', 1, 'log'),
+              ('b', 'codex', 'Unknown model', unixepoch() * 1000, '', '', 2, 'log')
+            """)
+        await app.loadUsage()
+        #expect(app.layoutUsage.isEmpty)
+        #expect(app.usage?.costByModel["Unknown model"] == 3)
+        app.period = .today
+        #expect(app.usage?.cost != 0)
+    }
+
     @Test func groupDetailClosesWithClassicPanel() async throws {
         let sandbox = await PanelLayoutDemo.makeSandbox()
         defer { sandbox.discard() }

@@ -142,6 +142,7 @@ struct State {
     synced_at: Option<Instant>,
     /// Calendar hour + local offset of the last loaded usage summary, to skip unchanged reloads.
     usage_bucket_key: Option<(i32, u32, u32, u32, i32)>,
+    usage_read_generation: u64,
 }
 
 /// Called after every change, from whichever thread made it.
@@ -197,6 +198,7 @@ impl Model {
                 accounts: AccountCache::default(),
                 synced_at: None,
                 usage_bucket_key: None,
+                usage_read_generation: 0,
             }),
             shelf_dir: Shelf::new(&paths.data_dir).dir().to_path_buf(),
             shelf: Mutex::new(Shelf::new(&paths.data_dir)),
@@ -572,18 +574,22 @@ impl Model {
     }
 
     fn load_usage(&self) {
-        let period = lock(&self.state).snap.period;
+        let (period, generation) = {
+            let mut s = lock(&self.state);
+            s.usage_read_generation += 1;
+            (s.snap.period, s.usage_read_generation)
+        };
         let bucket_key = current_bucket_key();
         let db = UsageDatabase::new(self.paths.db_path());
         let result = db.summary(period);
         let any = db.has_any_usage().unwrap_or(false);
         {
             let mut s = lock(&self.state);
-            s.snap.has_usage = any;
-            // The user picked another period meanwhile; its own load will land.
-            if s.snap.period != period {
+            // A newer read may already include an import committed during this scan.
+            if s.snap.period != period || s.usage_read_generation != generation {
                 return;
             }
+            s.snap.has_usage = any;
             match result {
                 Ok(u) => {
                     s.snap.usage = Some(u);

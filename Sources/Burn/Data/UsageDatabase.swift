@@ -224,8 +224,9 @@ final class UsageDatabase: Sendable {
             var tokensByModel: [String: Int64] = [:]
             for idx in plan.costByModelIdx.indices where plan.costByModelIdx[idx] != 0 || plan.tokensByModelIdx[idx] != 0 {
                 let name = modelNames[idx]
-                costByModel[name] = plan.costByModelIdx[idx]
-                tokensByModel[name] = plan.tokensByModelIdx[idx]
+                // Different byte strings can share a display key, including the missing-model fallback.
+                costByModel[name, default: 0] += plan.costByModelIdx[idx]
+                tokensByModel[name, default: 0] += plan.tokensByModelIdx[idx]
             }
             let buckets = zip(plan.starts, plan.costs).map { UsageBucket(start: $0, cost: $1) }
             result[plan.period] = UsageSummary(

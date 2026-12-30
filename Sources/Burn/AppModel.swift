@@ -63,7 +63,7 @@ final class AppModel {
     @ObservationIgnored private var checkingUpdates = false
     @ObservationIgnored private var importingUsage = true
     @ObservationIgnored private let layoutPersistence: LayoutPersistence?
-    @ObservationIgnored private var layoutUsageTask: Task<Void, Never>?
+    @ObservationIgnored private var usageReadGeneration = 0
     /// Calendar hour + timezone identifier of the last loaded usage summary, so unchanged syncs
     /// skip rebuilding summaries unless a day/hour or timezone boundary passed.
     @ObservationIgnored private var usageBucketKey: String?
@@ -85,14 +85,14 @@ final class AppModel {
     init(accounts: AccountStore, settings: Settings, proxy: CLIProxyController? = nil,
          persistence: LayoutPersistence? = nil,
          system: SystemMonitor = SystemMonitor(), fixtureUsage: [Period: UsageSummary]? = nil,
-         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false) {
+         shelfDirectory: URL = ShelfStore.directory, isolated: Bool = false, usageDatabase: UsageDatabase? = nil) {
         self.accounts = accounts
         self.settings = settings
         let proxy = proxy ?? CLIProxyController(environment: .offline)
         self.proxy = proxy
         self.system = system
         self.isIsolated = isolated
-        db = isolated ? nil : UsageDatabase()
+        db = isolated ? nil : (usageDatabase ?? UsageDatabase())
         self.updater = Updater(disabled: isolated)
         layoutPersistence = persistence
         fixtureMode = fixtureUsage != nil
@@ -124,7 +124,7 @@ final class AppModel {
         model.onEvent = { [weak self] event in self?.handleLayoutEvent(event) }
         layout = model
         hasSavedLayout = true
-        if loadingUsage, !fixtureMode { Task { await loadLayoutUsage() } }
+        if loadingUsage, !fixtureMode { Task { await loadUsage() } }
     }
 
     /// The "Edit layout" entry of the classic panel: converts it to a layout once, then edits it.
@@ -143,6 +143,7 @@ final class AppModel {
             layout.endEditing()
         }
         layout = nil
+        if !fixtureMode { layoutUsage = [:] }
         settings.classicPanel = true
         shelf.prune()
         shelf.updateCapturePolling()
@@ -243,7 +244,7 @@ final class AppModel {
         // Looks for a local CLIProxyAPI without a key; once connected it refreshes its accounts.
         Task { await proxy.refresh() }
         Task {
-            if layout == nil { await loadUsage() } else { await loadLayoutUsage() }
+            await loadUsage()
             if importingUsage { await sync() }
         }
         schedule(every: 120) { [weak self] in
@@ -448,8 +449,7 @@ final class AppModel {
         let needsReload = changed || usage == nil || usageError != nil || usageBucketKey != currentKey
             || (layout != nil && layoutUsage.count < Period.allCases.count)
         guard needsReload else { return }
-        if layout == nil { await loadUsage() }
-        else { await loadLayoutUsage() }
+        await loadUsage()
     }
 
     /// Re-arms observation whenever layout or profile shelf capture settings change so clipboard polling
@@ -473,44 +473,21 @@ final class AppModel {
         return "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)-\(comps.hour ?? 0)|\(cal.timeZone.identifier)"
     }
 
-    private func loadLayoutUsage() async {
+    func loadUsage() async {
         guard !fixtureMode, let db else { return }
-        if let layoutUsageTask {
-            await layoutUsageTask.value
-            return
-        }
-        let bucketKey = Self.calendarBucketKey()
-        let task = Task {
-            let result = await Task.detached {
-                Result { try db.summaries(for: Period.allCases, now: .now) }
-            }.value
-            switch result {
-            case .success(let (summaries, hasUsage)):
-                self.hasUsage = hasUsage
-                layoutUsage = summaries
-                usage = summaries[period]
-                usageError = nil
-                usageBucketKey = bucketKey
-            case .failure(let error):
-                usageError = error.localizedDescription
-            }
-        }
-        layoutUsageTask = task
-        await task.value
-        layoutUsageTask = nil
-    }
-
-    private func loadUsage() async {
-        guard !fixtureMode, let db else { return }
-        let period = period
+        // A post-import read must supersede any scan that began before the last commit.
+        usageReadGeneration &+= 1
+        let generation = usageReadGeneration
+        let periods = layout == nil ? [period] : Period.allCases
         let bucketKey = Self.calendarBucketKey()
         let result = await Task.detached {
-            Result { try db.summaries(for: [period], now: .now) }
+            Result { try db.summaries(for: periods, now: .now) }
         }.value
-        guard period == self.period else { return }
+        guard generation == usageReadGeneration, periods.contains(period) else { return }
         switch result {
         case .success(let (summaries, any)):
             hasUsage = any
+            if layout != nil, periods.count == Period.allCases.count { layoutUsage = summaries }
             usage = summaries[period]
             usageError = nil
             usageBucketKey = bucketKey
